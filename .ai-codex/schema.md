@@ -426,22 +426,36 @@ to go and look at.
 
 ⛔ **No retention.** Restarts are a handful per year, so this stays in the low hundreds of rows.
 
-### threat_indicators / indicator_hits   (indicator watchlist Phase 1, added 2026-11-30)
+### threat_indicators / indicator_hits   (indicator watchlist, added 2026-11-30)
 
 The IOC watchlist, and the permanent hit rows it produces, matched **AT INGEST** instead of by a
-hunt-time sweep. Roadmap row 71 carries the measured justification; the full design and the later
-phases are in `.ai-codex/indicator-watchlist-proposal.md`. The decision is
-`lib/syslog/indicatorMatch.js` (pure); the reads and the upsert are `lib/syslog/indicatorStore.js`.
+hunt-time sweep. Roadmap row 71 carries the measured justification; the full design is in
+`.ai-codex/indicator-watchlist-proposal.md`. The decision is `lib/syslog/indicatorMatch.js` (pure);
+the reads and the writes are `lib/syslog/indicatorStore.js`.
 
-⛔ **PHASE 1 IS THESE TWO TABLES AND THOSE TWO MODULES, AND NOTHING ELSE.** No UI, no API route, no
-work-queue source, no alert type, no feed. A reader looking for the surface that renders these rows
-will not find one — today they are reachable only by SQL, which is why the coverage caveat at the
-bottom of this entry matters here and not only on a future page.
+**Phase 1** (v2.238.0, deployed and verified on production) is these two tables, those two modules
+and the collector hook — `domain` and `ip`, exact match only. **Phase 2** adds TWO inexact types
+(`domain_suffix`, `hostname_prefix`) and an IPv6 canonicalisation fix, and **adds no table**:
+`cidr` is deferred to Phase 2b, and the distinct-value cap designed for the inexact types was
+measured and REFUSED (both below).
+⛔ **So this feature is TWO tables, not three.** An `indicator_hit_overflow` table was built and
+reverted on the same day; if you are looking for it because something referenced it, it never
+shipped.
+
+⛔ **THERE IS STILL NO SURFACE OF ANY KIND.** No UI, no API route, no work-queue source, no alert
+type, no feed. A reader looking for the page that renders these rows will not find one — today they
+are reachable only by SQL, which is why the coverage caveat near the bottom of this entry matters
+here and not only on a future page.
 
 ```
 threat_indicators
 id                UUID PK DEFAULT gen_random_uuid()
-indicator_type    TEXT NOT NULL      -- Phase 1: 'domain' | 'ip' ONLY; the inexact types are Phase 2
+indicator_type    TEXT NOT NULL      -- FOUR types: 'domain' | 'ip' (exact, Phase 1) +
+                                     -- 'domain_suffix' | 'hostname_prefix' (inexact, Phase 2).
+                                     -- 'cidr' is Phase 2b and is NOT accepted. No CHECK
+                                     -- constraint: the vocabulary is INDICATOR_TYPES in
+                                     -- indicatorMatch.js, and an unrecognised type must match
+                                     -- NOTHING rather than fall through to a default
 value             TEXT NOT NULL      -- the operator's own spelling, kept for display
 value_normalised  TEXT NOT NULL      -- THE MATCH KEY: lowercased, port and path stripped
 label             TEXT               -- 'SleeperWidget C2'
@@ -481,7 +495,18 @@ CONSTRAINT indicator_hits_grain UNIQUE NULLS NOT DISTINCT
 Indexes: `idx_indicator_hits_recent (last_seen_at DESC)`, `idx_indicator_hits_indicator
 (indicator_id, hit_date DESC)`, `idx_indicator_hits_device (device_id, hit_date DESC) WHERE
 device_id IS NOT NULL` — the two reads a surface will make ("what is new", "everything for this
-indicator"), both cheap because this table is sized by FINDINGS, not by traffic.
+indicator").
+
+⛔ **"SIZED BY FINDINGS, NOT BY TRAFFIC" IS TRUE AT THE SHIPPED SCOPE AND IS NOT A PROPERTY OF THE
+TABLE.** `schema.sql` justifies both of those indexes with that sentence, and it holds for `domain`,
+`ip`, `domain_suffix` and `hostname_prefix` — the whole hostname axis is ~4 MB/day. It **breaks the
+day `cidr` lands**: `~5.4M rows/day ≈ 816 MB/day` on `dst_ip` is sized by TRAFFIC, and at that scale
+these are indexes on a high-volume table rather than on a findings table.
+⛔ **AND THE TABLE IS PERMANENT AND APPEARS IN NO RETENTION JOB** — `roadmap.md` row 74. Harmless at
+the shipped scope and **298 GB/year at the `cidr` scope**, which is why row 75 requires row 74 closed
+first. ⛔ **Both this sentence and the retention gap must be corrected in the SAME COMMIT as the
+first inexact IP type**, which is exactly the trap row 74 records: a justification that is true when
+written and silently false after an unrelated feature ships.
 
 ⛔ **WRITE COST IS ZERO ON A CLEAN FLEET.** Nothing is written unless an indicator matches, which is
 what makes this unlike every rollup beside it: those write continuously whatever happens. The
@@ -492,6 +517,23 @@ that the matcher is broken — see the acceptance note in `lib.md`.
 legitimately NULL for an unmatched sender and `src_ip` can be absent, and under plain NULLS DISTINCT
 every flush inserts another "unknown device" row instead of incrementing one. The usual workaround —
 an `'unknown'` sentinel — is the fabricated-value pattern this schema bans everywhere else.
+
+⛔ **AND `SET NULL` + `NULLS NOT DISTINCT` IS WHY DELETING A FIREWALL RAISES 23505 HERE, AND WHY
+THESE ROWS ARE *FOLDED* RATHER THAN DELETED.** When a device goes, the FK sets `device_id` to NULL —
+which, under NULLS NOT DISTINCT, can now EQUAL an already-unattributed row at the same grain and
+violate `indicator_hits_grain`. `lib/engines/deviceDeletion.js` handles that club of tables, and for
+the rollups its mop-up is a DELETE; `FOLDING_HIT_TABLE` exists because that answer is wrong here.
+A hit row is the permanent record that an internal host contacted a known indicator on a given day
+and `syslog_events` has long aged out, so there is nothing left to reconstruct it from —
+**decommissioning a firewall must not erase what it saw.** The colliding row's counts and timestamps
+are merged into the surviving unattributed row and only the duplicate is removed, which is
+semantically honest and not merely convenient: once the device row is gone, this firewall's hits and
+an unmanaged sender's hits mean the same thing, which is exactly what a NULL `device_id` already
+means. The non-colliding majority is left to the FK's own `SET NULL`.
+⛔ **`deviceDeletion.js` SIZES ITS FOLD BATCHES ON "hundreds to tens of thousands of rows per
+device", AND THAT IS THE SAME CONDITIONAL CLAIM.** True at the shipped scope, false once `cidr` can
+put millions of rows a day in here — so it joins the index justification above as something to
+re-derive in the SAME commit as the first inexact IP type, not afterwards.
 
 ⛔ **`ON DELETE RESTRICT` ON `indicator_id` IS DELIBERATE, AND IT OWES AN APP-LEVEL REFUSAL.**
 CASCADE would destroy the evidence an indicator found the moment somebody tidies the watchlist —
@@ -556,19 +598,59 @@ present it as a precise number of requests.
 bare `EXCLUDED.x`** — the `vpn_sessions` rule: a field one event omits must not erase one an earlier
 event reported.
 
-⛔ **PHASE 1 IS EXACT MATCH ONLY, AND THAT IS WHAT MAKES THE GRAIN SAFE.** With `domain` and `ip`
-only, `observed_value` always equals the indicator's `value_normalised`, so there is no cardinality
-risk at all. `domain_suffix` / `hostname_prefix` / `cidr` are Phase 2 precisely because one suffix
-indicator can match thousands of DGA subdomains in a day — those need a cap per (indicator, device,
-day) whose overflow is DISCLOSED on a sentinel row, the `PER_SOURCE_CAP` rule.
+⛔ **THE INEXACT TYPES ADD NO CARDINALITY RISK AT THE SHIPPED SCOPE, WHICH IS WHY NOTHING BOUNDS
+THEM.** Under `domain`/`ip` alone, `observed_value` always equalled the indicator's
+`value_normalised`, so one indicator on one firewall produced at most one row per day. A type that
+matches a SET looks like the end of that property — but the whole HOSTNAME axis, every suffix and
+prefix indicator against every hostname event on the fleet, measures **~27,000 grains/day ≈ 4 MB/day**
+(576 distinct hostnames/hour; `com` matches only 2.7% of hostname events). There is nothing there
+worth bounding.
+
+⛔ **A PER-DAY DISTINCT-VALUE CAP AND AN `indicator_hit_overflow` TABLE WERE DESIGNED, BUILT,
+MEASURED AND REFUSED — AND THIS NOTE USED TO PRESCRIBE THEM.** It read "whose overflow is DISCLOSED
+on a sentinel row", and was then briefly rewritten to describe the table that replaced the sentinel.
+**Neither shipped.** `roadmap.md` row 73 holds the measurement; the three faults, each fatal on its
+own:
+- **The seed and the cap measured different units.** The seed was `count(*)` — ROWS — while the cap
+  counted DISTINCT VALUES, and `indicator_hits_grain` also carries `src_ip` and `matched_field`, so
+  the seed over-stated by the distinct-source multiplier, **measured at up to 12,856 per
+  device-day**. Against the Phase 1 plant verified an hour earlier (`www.bing.com`: 84 rows, **ONE**
+  distinct value, 84 sources) `count(*) = 84 > 50`, so it declared an EXACT-type indicator
+  overflowing after ~54 seconds. ⛔ **The cap fired hardest on precisely the two types that have no
+  cardinality risk at all.**
+- **It protected the wrong axis by 201×** — it bounded that 4 MB/day hostname axis and left `cidr`
+  on `dst_ip`, **~5.4M rows/day ≈ 816 MB/day**, unbounded.
+- **`suppressed_distinct NOT NULL` was unfillable.** A count-based cap cannot tell a new suppressed
+  value from a repeat, so the only available number double-counts — up to **43,200×/day** — i.e. a
+  fabricated figure in the column whose entire job was honest disclosure.
+
+⛔ **DO NOT RE-PROPOSE A CAP WITHOUT READING ROW 73 FIRST; measured-and-refused is a RESULT here**,
+and this entry has now prescribed the same wrong mechanism twice. ⛔ **The sentinel-row ban stands on
+its own terms** and is why a future cap may not take the cheap route: `observed_value` records what
+was ACTUALLY seen, and a fabricated `'(overflow)'` is indistinguishable from a real observation to
+every reader and every query — the same ban that keeps an `'unknown'` sentinel out of the rollups'
+grouping keys.
+
+⛔ **`cidr` IS DEFERRED TO PHASE 2b, AND A `/0`-ONLY REFUSAL IS THE WRONG SHAPE OF GUARD** —
+`roadmap.md` row 75. The property degrades CONTINUOUSLY (`0.0.0.0/1` alone catches `10.x`, `100.64.x`
+and `127.x`), so refusing one value is decorative; what it needs is a BUDGET keyed on
+`matched_field`, not a floor, because `dst_ip` and `src_ip` differ by **100× within one indicator**.
+Row 74 must be closed first.
 
 ⛔ **ZERO ROWS IS NOT PROOF OF ABSENCE, AND A READER QUERYING THESE TABLES DIRECTLY GETS NO
 COVERAGE STATEMENT.** Measured 2026-11-27: only **7 of 17 firewalls** send hostname-bearing logs
 with usable volume, and Palo Alto writes a URL row only for `block-url` and `alert` — **no
-plain-allow row exists** — so a `url_hostname` watchlist sees blocked and alerted requests, not all
-web traffic. IP indicators read `src_ip`/`dst_ip`, which every traffic row carries, so they reach
-materially more of the fleet; ⛔ **state the two types' coverage SEPARATELY and never average them**
-into one reassuring number. Any future surface must render that in words.
+plain-allow row exists** — so a hostname watchlist sees blocked and alerted requests, not all web
+traffic. ⛔ **The coverage axis is the MATCHED FIELD, not the indicator type**, and Phase 2 is what
+makes that worth saying: `domain`, `domain_suffix` and `hostname_prefix` all read `url_hostname` and
+inherit that 7-of-17 limit, while `ip` and `cidr` read `src_ip`/`dst_ip`, which every traffic row
+carries, so they reach materially more of the fleet. ⛔ **State the two FIELDS' coverage separately
+and never average them** into one reassuring number. Any future surface must render that in words.
+
+⛔ **PRODUCTION HOLDS 0 INDICATORS AND 0 HITS (2026-11-30), THE ACCEPTANCE PLANTS HAVING BEEN
+REMOVED — AN EMPTY TABLE IS THE EXPECTED STEADY STATE, NOT EVIDENCE OF A BROKEN MATCHER.** Because
+nothing is written unless something matches, "no rows" and "not wired" are indistinguishable from
+SQL alone. What tells them apart is the live plant recorded in `lib.md`, never the row count.
 
 Both tables are granted `SELECT` to `claude_readonly` AND `nocvault_readonly` in
 `lib/schema-grants.sql` — per-table, never a blanket grant. Neither holds a SECRET, so neither needs

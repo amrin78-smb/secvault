@@ -343,12 +343,33 @@ async function refreshIndicators() {
     const next = buildIndicatorIndex(rows);
     // ⛔ A ROW THE INDEX COULD NOT USE IS AN INDICATOR THE OPERATOR BELIEVES
     // IS ARMED AND IS NOT -- an unknown type, or a value that would not
-    // normalise. buildIndicatorIndex skips it by design and has nowhere to say
-    // so, so the disclosure happens here, by difference. Never silent.
-    const skipped = rows.length - next.size;
-    if (skipped > 0) {
-      log(`WARN indicator watchlist: ${skipped} of ${rows.length} row(s) unusable and NOT armed `
+    // normalise. Never silent.
+    //
+    // ⛔ REJECTED AND DUPLICATE ARE REPORTED SEPARATELY, AND AN EARLIER DRAFT
+    // HERE COLLAPSED THEM INTO `rows.length - size`. That attributes a HARMLESS
+    // collision -- two spellings of one indicator, `evil.com` and `.EVIL.COM.`
+    // -- to a rejection, and sends an operator hunting a curation error that
+    // does not exist. Two facts, two first steps: fix the row, or remove the
+    // duplicate. The same call capacityForecast.js makes between
+    // `bytes_not_summable` and `no_log_coverage`.
+    //
+    // ⛔ AND THE THREE RECONCILE EXACTLY (size + rejected + duplicates ===
+    // rows.length), which is what makes this disclosure CHECKABLE rather than
+    // merely present -- a count that cannot be reconciled is a number nobody
+    // can act on.
+    if (next.rejected > 0) {
+      log(`WARN indicator watchlist: ${next.rejected} of ${rows.length} row(s) REJECTED and NOT armed `
         + '(unreadable value or unknown type) - they will never match anything');
+    }
+    if (next.duplicates > 0) {
+      log(`indicator watchlist: ${next.duplicates} row(s) are duplicate spellings of an already-armed `
+        + 'indicator - harmless, but one of each pair is doing nothing');
+    }
+    const accounted = next.size + next.rejected + next.duplicates;
+    if (accounted !== rows.length) {
+      log(`WARN indicator watchlist: ${rows.length} row(s) read but ${accounted} accounted for `
+        + `(${next.size} armed + ${next.rejected} rejected + ${next.duplicates} duplicate) `
+        + '- the index is not reporting what it did with every row');
     }
     indicatorIndex = next;
     indicatorsLoadedAt = new Date();
@@ -475,10 +496,26 @@ async function processSpoolFile(file) {
     try {
       const skip = failedIndexes.length ? new Set(failedIndexes) : null;
       const raw = [];
+      let matchErrors = 0;
       for (let i = 0; i < events.length; i += 1) {
         if (skip && skip.has(i)) continue;
-        const hits = matchEvent(events[i], indicatorIndex);
-        for (let h = 0; h < hits.length; h += 1) raw.push(hits[h]);
+        // ⛔ THE try IS PER RECORD, NOT PER BATCH. An outer try around the whole
+        // loop means ONE hostile record costs the hits of every other record in
+        // the flush — up to SYSLOG_MAX_BUFFER of them — behind a single log
+        // line, and `syslog_ingest_stats` has no indicator column to record it
+        // in. Phase 1's matcher cannot throw (its contract says so and its
+        // tests exercise it); the inexact matchers are where a throw becomes
+        // plausible, so one bad record must cost one record.
+        try {
+          const hits = matchEvent(events[i], indicatorIndex);
+          for (let h = 0; h < hits.length; h += 1) raw.push(hits[h]);
+        } catch (_) {
+          matchErrors += 1;
+        }
+      }
+      if (matchErrors > 0) {
+        log(`WARN indicator watchlist: ${matchErrors} event(s) threw during matching `
+          + '- those events were NOT checked against the watchlist');
       }
       if (raw.length > 0) {
         const { rows, undatable } = aggregateHits(raw);

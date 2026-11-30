@@ -33,6 +33,8 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const {
   INDICATOR_SELECT_SQL,
@@ -40,6 +42,38 @@ const {
   loadIndicatorRows,
   persistHits,
 } = require('../lib/syslog/indicatorStore');
+
+// ⛔ `tests/sqlColumns.test.js` CANNOT SEE THIS STATEMENT, so the column names
+// in it are validated here instead. That repo-wide guard captures a table
+// reference with `\b(?:FROM|JOIN|INTO|UPDATE)\s+(\w+)`, which on
+// `DO UPDATE SET` captures the word `SET`; `SET` is not a table in the schema,
+// so the whole query is classed unverifiable and SKIPPED. Every
+// `ON CONFLICT ... DO UPDATE SET` in this repo is invisible to it for the same
+// reason. A typo in a hand-made edit to the conflict clause — `log_subype` —
+// would therefore reach production and fail only on the first CONFLICTING
+// hit, which on a clean watchlist could be weeks later.
+const SCHEMA_SQL = fs.readFileSync(path.join(__dirname, '..', 'lib', 'schema.sql'), 'utf8');
+
+/** Columns of one table, from its CREATE TABLE body plus any later ALTERs. */
+function schemaColumns(table) {
+  const cols = new Set();
+  const create = new RegExp(
+    `CREATE TABLE IF NOT EXISTS\\s+${table}\\s*\\(([\\s\\S]*?)\\n\\)[^;]*;`, 'i'
+  ).exec(SCHEMA_SQL);
+  if (create) {
+    for (const line of create[1].replace(/--[^\n]*/g, '').split('\n')) {
+      const m = /^\s*([a-z_][a-z0-9_]*)\s+[A-Za-z]/.exec(line);
+      if (!m) continue;
+      if (['primary', 'unique', 'foreign', 'constraint', 'check'].includes(m[1].toLowerCase())) continue;
+      cols.add(m[1]);
+    }
+  }
+  const alter = new RegExp(
+    `ALTER TABLE\\s+(?:IF EXISTS\\s+)?${table}\\s+ADD COLUMN IF NOT EXISTS\\s+([a-z_][a-z0-9_]*)`, 'gi'
+  );
+  for (const m of SCHEMA_SQL.matchAll(alter)) cols.add(m[1]);
+  return cols;
+}
 
 // ── helpers ─────────────────────────────────────────────────────────────────
 
@@ -389,6 +423,52 @@ describe('persistHits — the generated statement', () => {
     assert.match(sql, /ON CONFLICT ON CONSTRAINT indicator_hits_grain DO UPDATE SET/i);
   });
 
+  it('⛔ every column assigned in DO UPDATE SET is a real indicator_hits column', async () => {
+    const live = schemaColumns('indicator_hits');
+    // A guard on the guard: a parse that found nothing would make every
+    // assertion below pass vacuously.
+    assert.ok(live.size >= 14, `schema parse found only ${live.size} columns of indicator_hits`);
+    assert.ok(live.has('log_subtype') && live.has('hit_count'));
+
+    const { sql } = await generated();
+    const setBody = flat(sql).split(/DO UPDATE SET/i)[1];
+    assert.ok(setBody, 'the statement must carry a DO UPDATE SET clause');
+
+    // Split on top-level commas only — LEAST(a, b) carries its own.
+    const assignments = [];
+    let depth = 0;
+    let cur = '';
+    for (const ch of setBody) {
+      if (ch === '(') depth += 1;
+      else if (ch === ')') depth -= 1;
+      if (ch === ',' && depth === 0) { assignments.push(cur); cur = ''; continue; }
+      cur += ch;
+    }
+    assignments.push(cur);
+
+    const assigned = assignments.map((a) => {
+      const m = /^\s*([a-z_][a-z0-9_]*)\s*=/.exec(a);
+      assert.ok(m, `unparseable assignment: ${a.trim()}`);
+      return m[1];
+    });
+
+    // Every target exists, so a typo cannot wait for the first conflict.
+    for (const col of assigned) {
+      assert.ok(live.has(col), `${col} is assigned but is not a column of indicator_hits`);
+    }
+    // And the clause is exactly the intended set — nothing silently added and
+    // nothing silently dropped. A conflict-KEY column appearing here would be
+    // a no-op at best; a missing one is the gap this clause exists to close.
+    assert.deepEqual(assigned, [
+      'hit_count', 'first_seen_at', 'last_seen_at',
+      'src_user', 'action', 'dst_ip', 'log_class', 'log_subtype',
+    ]);
+    // ⛔ The SET clause carries NO bind parameter, so adding to it can never
+    // shift the placeholder numbering the VALUES tuples depend on. That is why
+    // the v2.238.0 two-line edit left the parameter count untouched.
+    assert.doesNotMatch(setBody, /\$\d/, 'the SET clause must bind no parameter');
+  });
+
   it('⛔ increments hit_count and says nothing idempotent about it', async () => {
     const { sql } = await generated();
     assert.match(sql, /hit_count = indicator_hits\.hit_count \+ EXCLUDED\.hit_count/i);
@@ -413,9 +493,29 @@ describe('persistHits — the generated statement', () => {
     assert.doesNotMatch(sql, /last_seen_at = EXCLUDED\.last_seen_at/i);
   });
 
-  it('⛔ COALESCE(EXCLUDED.x, existing) for src_user, action and dst_ip — never a bare EXCLUDED.x', async () => {
+  // ⛔ ALL FIVE NON-KEY NULLABLE COLUMNS, DERIVED RATHER THAN TYPED OUT.
+  // `log_class`/`log_subtype` were added to the clause in v2.238.0 and this
+  // loop still listed three names, so a bare `EXCLUDED.log_class` was GREEN —
+  // the 42 tests passing was not evidence about the two new fields, because
+  // nothing referred to them. The set is now computed from HIT_COLUMNS minus
+  // the conflict key and minus the three columns with their own rules above,
+  // so a column added to the table later cannot be silently uncovered the same
+  // way.
+  const CONFLICT_KEY_COLUMNS = ['indicator_id', 'device_id', 'src_ip', 'matched_field', 'observed_value', 'hit_date'];
+  const OWN_RULE_COLUMNS = ['hit_count', 'first_seen_at', 'last_seen_at'];
+  const COALESCED = HIT_COLUMNS.filter(
+    (c) => !CONFLICT_KEY_COLUMNS.includes(c) && !OWN_RULE_COLUMNS.includes(c)
+  );
+
+  it('the derived COALESCE set is the five non-key nullable columns', () => {
+    // A guard on the guard: if the derivation came out empty, the loop below
+    // would pass vacuously — the quietest way for a test to stop working.
+    assert.deepEqual(COALESCED, ['src_user', 'dst_ip', 'action', 'log_class', 'log_subtype']);
+  });
+
+  it('⛔ COALESCE(EXCLUDED.x, existing) for every one of them — never a bare EXCLUDED.x', async () => {
     const { sql } = await generated();
-    for (const col of ['src_user', 'action', 'dst_ip']) {
+    for (const col of COALESCED) {
       assert.match(
         sql,
         new RegExp(`${col} = COALESCE\\(EXCLUDED\\.${col}, indicator_hits\\.${col}\\)`, 'i'),

@@ -7,6 +7,13 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.239.0': [
+    'The indicator watchlist can now match PART of a hostname: any subdomain of a watched domain (including the domain itself), or any hostname starting with a given label \u2014 the shape real advisories publish, such as "etailers." or "prompt.".',
+    'Two bugs in last release\u0027s matcher are fixed, and they mattered: ANY indicator that was not an exact domain was filed into the wrong internal list, where it could never match \u2014 while still being REPORTED as armed. It could also displace a working address indicator. Nothing on this fleet was affected, because no such indicator could be entered until now.',
+    'A watchlist row the system cannot use is now reported separately from a row that merely duplicates another one. Those are different problems: the first needs correcting, the second is harmless. Previously both read as "unusable".',
+    'Address RANGES were planned for this release and were deliberately left out. Measured on this fleet, watching a range of destination addresses would write about 5.4 million rows a day \u2014 roughly 200 times everything the hostname matching can produce \u2014 and the table has no cleanup yet. It needs a storage budget first.',
+    'Also removed before shipping: a per-day cap on how many matches were recorded. Measured against real traffic it would have fired on ORDINARY exact-domain indicators, silently stopping them recording after about a minute \u2014 including the one used to verify the feature last release.',
+  ],
   '2.238.0': [
     'New: an indicator watchlist. Add a domain or an address worth watching for, and every firewall log is checked against it as it arrives \u2014 no scheduled scan, and a hit is recorded permanently.',
     'It exists because the question was effectively unanswerable. Asking whether anything on the fleet had contacted a set of domains meant scanning the raw log table at 4 to 10 minutes PER DAY of history; the attempt on 27 November was abandoned after 2 of 51 days. The permanence matters more than the speed: hostname data is discarded with the 30-day logs, so until now the answer got more expensive and then impossible.',

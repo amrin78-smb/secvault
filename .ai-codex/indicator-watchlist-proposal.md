@@ -248,15 +248,36 @@ WIRED, which is the defect this repo names most often.
 - Remove both plants afterwards; record the measured per-flush latency delta from
   `syslog_ingest_stats`.
 
-### Phase 2 — the inexact types
-`domain_suffix`, `hostname_prefix` (the SleeperWidget indicators included bare prefixes
-`etailers.` `prompt.` `raceway.`), `cidr`. Suffix is a walk up the labels against the same Set;
-prefix is a small bounded loop, run only on the 1.3% of events carrying a hostname; CIDR buckets by
-prefix length, one masked lookup per distinct length.
-⛔ **These reintroduce cardinality risk** — one suffix indicator can match thousands of DGA
-subdomains in a day. Cap distinct `observed_value` per (indicator, device, day) and ⛔ **DISCLOSE
-the overflow on a sentinel row**, the `PER_SOURCE_CAP` rule: a truncated list that looks complete
-is the more insidious failure.
+### Phase 2 — the inexact HOSTNAME types only (re-scoped 2026-11-30 after measurement)
+`domain_suffix` (apex included; apex-first walk bounded by `maxSuffixLabels`, so cost is bounded by
+the INDICATOR LIST and not the hostname) and `hostname_prefix` (minimum 3 characters; the real
+SleeperWidget set included bare prefixes `etailers.` `prompt.` `raceway.`), plus IPv6
+canonicalisation in `normaliseIp`, which closes a hole in the SHIPPED exact matcher.
+
+⛔ **NO CAP, AND NO OVERFLOW TABLE. BOTH WERE DESIGNED, BUILT INTO FOUR FILES, MEASURED AND
+REVERTED ON THE SAME DAY** — `roadmap.md` row 73 has the three faults in full. The two numbers that
+decided it: the ENTIRE hostname axis, every suffix and prefix indicator matching every hostname
+event on the fleet, is **~27,000 grains/day ≈ 4 MB/day**; and the cap's seed counted ROWS while the
+cap counted DISTINCT VALUES, which differ by **up to 12,856× (measured distinct `src_ip` per
+device-day)** — enough that it would have declared the already-verified `www.bing.com` plant, an
+indicator with exactly ONE distinct value, to be overflowing after 54 seconds.
+
+⛔ **`cidr` IS DEFERRED TO PHASE 2b** (`roadmap.md` row 75), not because it is hard but because
+`cidr` on `dst_ip` measures **~5.4M rows/day ≈ 816 MB/day** against ~50,313 on `src_ip` — a 100×
+split inside one indicator, because `matched_field` is in the grain. Refusing `/0` alone is
+decorative: `0.0.0.0/1` plus `128.0.0.0/1` covers all of IPv4. It needs a row budget and
+`roadmap.md` row 74 (retention) closed first. The originating use case never needed it — the
+SleeperWidget indicators published no IP addresses at all.
+
+⛔ **AND TWO BUGS IN THE SHIPPED PHASE 1 MATCHER MAKE A PHASE 2-ONLY WATCHLIST SILENTLY INERT**, so
+they are the priority of this phase rather than a tidy-up. `buildIndicatorIndex`'s
+`type === DOMAIN ? domains : ips` files every non-`domain` type into the EXACT IP map, where it can
+never match — while `size` still increments, so the collector's `skipped` disclosure reports it as
+ARMED. Worse, `INDICATOR_SELECT_SQL` orders by `indicator_type` and the builder is first-row-wins,
+and `cidr` < `domain` < `domain_suffix` < `hostname_prefix` < `ip` alphabetically, so a mis-filed
+row is inserted BEFORE a genuine `ip` row and silently EVICTS it — then blames the wrong row in the
+skipped count. And `matchEvent` carries a SECOND independent gate, so fixing `isEmpty()` alone
+leaves it returning `[]`: a fix applied to one of two gates is the v2.228.10 trap.
 
 ### Phase 3 — the read surface
 Hit list, per-indicator and per-firewall, with the coverage sentence above rendered rather than

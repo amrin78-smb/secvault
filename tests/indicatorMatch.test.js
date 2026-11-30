@@ -206,28 +206,56 @@ describe('normaliseIp: address-shaped or null', () => {
     }
   });
 
-  it('⛔ refuses CIDR — a prefix is Phase 2, not an exact indicator', () => {
-    // Accepting the syntax would silently treat 10.0.0.0/8 as one host out of
-    // sixteen million and report that as coverage.
+  it('⛔ refuses CIDR — ranges are Phase 2b, and this is not one', () => {
+    // Accepting the syntax here would silently treat 10.0.0.0/8 as one host
+    // out of sixteen million and report that as range coverage.
     assert.equal(normaliseIp('10.0.0.0/8'), null);
     assert.equal(normaliseIp('192.168.1.0/24'), null);
     assert.equal(normaliseIp('2001:db8::/32'), null);
   });
 
   it('strips surrounding brackets and a %zone', () => {
-    assert.equal(normaliseIp('[2001:db8::1]'), '2001:db8::1');
-    assert.equal(normaliseIp('fe80::1%eth0'), 'fe80::1');
-    assert.equal(normaliseIp('[fe80::1%eth0]'), 'fe80::1');
+    assert.equal(normaliseIp('[2001:db8::1]'), '2001:db8:0:0:0:0:0:1');
+    assert.equal(normaliseIp('fe80::1%eth0'), 'fe80:0:0:0:0:0:0:1');
+    assert.equal(normaliseIp('[fe80::1%eth0]'), 'fe80:0:0:0:0:0:0:1');
     // The zone names an interface, not an address: both links are one address.
     assert.equal(normaliseIp('fe80::1%eth0'), normaliseIp('fe80::1%eth1'));
   });
 
-  it('lowercases IPv6 but does NOT canonicalise it (stated under-report)', () => {
-    assert.equal(normaliseIp('2001:DB8::1'), '2001:db8::1');
-    // Documented in the module header: two spellings are two keys. The
-    // consequence is a MISS, never a mismatch — the safe direction — and this
-    // assertion exists so the limitation is visible rather than discovered.
-    assert.notEqual(normaliseIp('2001:0db8::1'), normaliseIp('2001:db8::1'));
+  it('⛔ CANONICALISES IPv6 — the Phase 1 hole, closed (v2.239.0)', () => {
+    // These assertions are the INVERSE of the ones they replace. Phase 1
+    // lowercased and stopped, so '2001:0db8::1' and '2001:db8::1' were two
+    // keys and an indicator typed in one spelling missed an event written in
+    // the other — a silent false negative, pinned at the time as a stated
+    // under-report rather than left to be discovered.
+    assert.equal(normaliseIp('2001:0db8::1'), normaliseIp('2001:db8::1'));
+    assert.equal(normaliseIp('2001:DB8::1'), '2001:db8:0:0:0:0:0:1');
+    assert.equal(normaliseIp('::1'), '0:0:0:0:0:0:0:1');
+    assert.equal(normaliseIp('::'), '0:0:0:0:0:0:0:0');
+    assert.equal(normaliseIp('0:0:0:0:0:0:0:1'), '0:0:0:0:0:0:0:1');
+    // Every spelling of the loopback is ONE key.
+    const loopback = new Set([normaliseIp('::1'), normaliseIp('0::1'),
+      normaliseIp('0:0:0:0:0:0:0:1'), normaliseIp('[::1]'), normaliseIp('::0001')]);
+    assert.equal(loopback.size, 1, `one address, ${loopback.size} keys`);
+  });
+
+  it('an embedded IPv4 tail is read, not refused', () => {
+    // How a v4-mapped address is written everywhere; reading it as "not an
+    // address" would refuse a real one. ffff:c0a8:0101 == 192.168.1.1.
+    assert.equal(normaliseIp('::ffff:192.168.1.1'), '0:0:0:0:0:ffff:c0a8:101');
+    assert.equal(normaliseIp('::ffff:192.168.1.1'), normaliseIp('::ffff:c0a8:101'));
+    // And the embedded quad obeys the same leading-zero refusal.
+    assert.equal(normaliseIp('::ffff:192.168.010.1'), null);
+  });
+
+  it('⛔ a MALFORMED IPv6 literal is now REFUSED, where Phase 1 armed a dead key', () => {
+    // An unmatchable key and a refusal have the same effect on matching and
+    // very different effects on what an operator can find out: a refusal is
+    // counted by the collector's post-refresh warning, a dead key is not.
+    for (const bad of ['1:2:3:4:5:6:7:8:9', '1:2:3:4:5:6:7', '::1::2', '1:2:3:4:5:6:7::8',
+      'g::1', '12345::1', '2001:db8:::1', ':::', '1:2:3:4:5:6:7:8:', '::ffff:1.2.3']) {
+      assert.equal(normaliseIp(bad), null, `expected null for ${bad}`);
+    }
   });
 
   it('returns null for an unreadable or empty value, never a sentinel', () => {
@@ -258,10 +286,12 @@ describe('normaliseIndicatorValue: dispatch, and no fallback', () => {
   });
 
   it('⛔ an unrecognised type matches NOTHING and does not fall back to a host', () => {
-    // Phase 2's types must not be quietly demoted to exact matching: a suffix
-    // indicator entered against a bare parent domain matches almost nothing,
-    // so the watchlist would report itself as watching something it was not.
-    for (const type of ['domain_suffix', 'hostname_prefix', 'cidr', 'DOMAIN', 'ip ', '', null, undefined, 0, {}]) {
+    // A fallback would quietly demote one type to another: a suffix read as
+    // an exact domain matches almost nothing, a CIDR read as an exact address
+    // matches nothing at all, so the watchlist would report itself as watching
+    // something it was not. Note the case variants — the comparison is exact.
+    for (const type of ['domain_prefix', 'hostname_suffix', 'url', 'regex', 'DOMAIN',
+      'ip ', 'Domain_Suffix', '', null, undefined, 0, {}]) {
       assert.equal(
         normaliseIndicatorValue(type, 'evil.com'),
         null,
@@ -324,10 +354,12 @@ describe('buildIndicatorIndex: a row it cannot read is skipped, never defaulted'
     assert.equal(ix.size, 0);
   });
 
-  it('skips a row whose type has no Phase 1 matcher', () => {
+  it('skips a row whose type has no matcher at all', () => {
     const ix = indexOf(
-      { id: UUID_A, indicatorType: 'domain_suffix', valueNormalised: 'evil.com' },
-      { id: UUID_B, indicatorType: 'cidr', valueNormalised: '10.0.0.0/8' }
+      { id: UUID_A, indicatorType: 'domain_prefix', valueNormalised: 'evil.com' },
+      { id: UUID_B, indicatorType: 'url', valueNormalised: 'http://evil.com/x' },
+      { id: UUID_A, indicatorType: 'regex', valueNormalised: '.*evil.*' },
+      { id: UUID_B, indicatorType: 'Domain_Suffix', valueNormalised: 'evil.com' }
     );
     assert.equal(ix.size, 0);
   });
@@ -338,7 +370,13 @@ describe('buildIndicatorIndex: a row it cannot read is skipped, never defaulted'
       { id: UUID_B, indicatorType: 'ip', valueNormalised: '[2001:DB8::1]' }
     );
     assert.equal(ix.domains.get('evil.com'), UUID_A);
-    assert.equal(ix.ips.get('2001:db8::1'), UUID_B);
+    // ⛔ AND THIS IS ALSO THE PHASE 1 -> PHASE 2 MIGRATION. A key stored under
+    // the old compressed form is re-normalised at every index build, so an
+    // IPv6 indicator armed before v2.239.0 starts matching again rather than
+    // sitting dead in the table — which is only a free migration because the
+    // normaliser is idempotent and the index is rebuilt every 5 minutes.
+    assert.equal(ix.ips.get('2001:db8:0:0:0:0:0:1'), UUID_B);
+    assert.equal(ix.ips.get('2001:db8::1'), undefined);
   });
 
   it('re-normalising is idempotent over an already-normalised value', () => {
@@ -876,6 +914,696 @@ describe('matchEvent + aggregateHits together', () => {
   });
 });
 
+// ═══════════════════════════════════════════════ PHASE 2: the inexact types
+
+const SUFFIX = INDICATOR_TYPES.DOMAIN_SUFFIX;
+const PREFIX = INDICATOR_TYPES.HOSTNAME_PREFIX;
+const UUID_C = '33333333-3333-4333-8333-333333333333';
+const UUID_D = '44444444-4444-4444-8444-444444444444';
+
+describe('domain_suffix normalisation', () => {
+  const norm = (v) => normaliseIndicatorValue(SUFFIX, v);
+
+  it('keeps an ordinary apex', () => {
+    assert.equal(norm('viewpoint3dearth.com'), 'viewpoint3dearth.com');
+    assert.equal(norm('  VIEWPOINT3DEARTH.com  '), 'viewpoint3dearth.com');
+  });
+
+  it('⛔ strips a LEADING dot — how half the industry writes "any subdomain of"', () => {
+    assert.equal(norm('.viewpoint3dearth.com'), 'viewpoint3dearth.com');
+    assert.equal(norm('...evil.com'), 'evil.com');
+  });
+
+  it('⛔ strips ALL trailing dots, unlike normaliseHost', () => {
+    // A hostname's trailing dot is the root label and exactly one is dropped;
+    // a suffix's carries nothing. Armed with one, 'evil.com.' could never
+    // equal any normalised hostname — a dead indicator the operator believes
+    // is live.
+    assert.equal(norm('evil.com.'), 'evil.com');
+    assert.equal(norm('evil.com..'), 'evil.com');
+    assert.equal(normaliseHost('evil.com..'), 'evil.com.', 'the host rule is deliberately different');
+  });
+
+  it('allows a ONE-label suffix, which is an accepted risk rather than an oversight', () => {
+    // 'corp' is a real internal domain; 'com' is a real entry too and would
+    // match most of the fleet's web traffic. What bounds the damage is the
+    // distinct-value cap, not a shape rule here — a shape rule cannot tell
+    // the two apart.
+    assert.equal(norm('corp'), 'corp');
+    assert.equal(norm('com'), 'com');
+  });
+
+  it('cuts a pasted path', () => {
+    assert.equal(norm('evil.com/some/path'), 'evil.com');
+  });
+
+  // ── the "could not measure" cases ──────────────────────────────────────
+  it('⛔ a suffix with ZERO labels is refused', () => {
+    for (const bad of ['', '   ', '.', '..', '....', '/', '/path', '\t']) {
+      assert.equal(norm(bad), null, `expected null for ${JSON.stringify(bad)}`);
+    }
+  });
+
+  it('⛔ an EMPTY INTERIOR LABEL is refused, not armed as a dead key', () => {
+    // 'evil..com' cannot match any well-formed hostname, so arming it is an
+    // indicator that is silently dead for ever; refusing makes the row show up
+    // in the collector's count of rows it could not use.
+    for (const bad of ['evil..com', 'a..b..c', '.evil..com.']) {
+      assert.equal(norm(bad), null, bad);
+    }
+  });
+
+  it('refuses whitespace inside, and every non-string', () => {
+    assert.equal(norm('evil .com'), null);
+    assert.equal(norm('a b'), null);
+    for (const bad of [null, undefined, 0, 42, true, {}, [], ['evil.com'], () => {}]) {
+      assert.equal(norm(bad), null, String(bad));
+    }
+  });
+
+  it('is idempotent', () => {
+    for (const v of ['.EVIL.com.', 'evil.com', 'corp']) {
+      assert.equal(norm(norm(v)), norm(v), v);
+    }
+  });
+});
+
+describe('hostname_prefix normalisation', () => {
+  const norm = (v) => normaliseIndicatorValue(PREFIX, v);
+
+  it('⛔ PRESERVES THE TRAILING DOT — it is the label anchor, not noise', () => {
+    // The real SleeperWidget indicators were bare prefixes: 'etailers.',
+    // 'prompt.', 'raceway.'. Strip the dot and 'etailers' would also match
+    // 'etailersupply.example.com', which is a different organisation.
+    assert.equal(norm('etailers.'), 'etailers.');
+    assert.equal(norm('PROMPT.'), 'prompt.');
+    assert.equal(norm('  raceway.  '), 'raceway.');
+  });
+
+  it('takes a prefix literally, with no leading-dot handling', () => {
+    // normaliseHost CAN return a value starting with '.', so '.etailers' is
+    // not provably dead and this function is not entitled to guess at intent.
+    assert.equal(norm('.etailers'), '.etailers');
+  });
+
+  // ── the "could not measure" cases ──────────────────────────────────────
+  it('⛔ REFUSES a prefix shorter than 3 characters', () => {
+    // A one-character prefix matches a large fraction of every hostname on the
+    // fleet, so it would turn every flush into thousands of writes — and the
+    // one property this feature sells is that it costs NOTHING when it finds
+    // nothing.
+    assert.equal(norm('a'), null, '1 char');
+    assert.equal(norm('ab'), null, '2 chars');
+    assert.equal(norm('a.'), null, '2 chars including the dot');
+    assert.equal(norm('abc'), 'abc', 'exactly 3 is the boundary and is allowed');
+    assert.equal(norm('ab.'), 'ab.', 'the dot counts toward the minimum');
+  });
+
+  it('measures the minimum AFTER normalisation, not before', () => {
+    assert.equal(norm('  ab  '), null, 'whitespace does not count toward the minimum');
+    assert.equal(norm('ab/xyz'), null, 'nor does a cut path');
+  });
+
+  it('refuses an empty, whitespace-bearing or non-string value', () => {
+    for (const bad of ['', '    ', 'a b c', '/', '/path', null, undefined, 0, 12345, {}, [], () => {}]) {
+      assert.equal(norm(bad), null, `expected null for ${JSON.stringify(bad)}`);
+    }
+  });
+
+  it('is idempotent', () => {
+    for (const v of ['ETAILERS.', 'etailers.', 'abc']) {
+      assert.equal(norm(norm(v)), norm(v), v);
+    }
+  });
+});
+
+describe('the index, with five types', () => {
+  it('⛔ B1: each type lands in ITS OWN bucket, and every one counts in size', () => {
+    // ⛔ THE REGRESSION TEST FOR THE SHIPPED PHASE 1 BUG. The builder
+    // dispatched `type === DOMAIN ? domains : ips`, which was harmless with
+    // two types and became four silent faults with four: a suffix row filed
+    // into `ips` could never match, `size` still counted it as ARMED, the
+    // loader's `ORDER BY indicator_type` put it BEFORE a genuine `ip` row so
+    // first-row-wins EVICTED the real IP indicator, and a normalised CIDR
+    // network would have become a matchable exact IPv4 key.
+    const ix = indexOf(
+      { id: UUID_A, indicatorType: 'domain', valueNormalised: 'exact.com' },
+      { id: UUID_B, indicatorType: 'ip', valueNormalised: '8.8.8.8' },
+      { id: UUID_C, indicatorType: SUFFIX, valueNormalised: 'evil.com' },
+      { id: UUID_D, indicatorType: PREFIX, valueNormalised: 'etailers.' }
+    );
+    assert.equal(ix.size, 4);
+    assert.equal(ix.isEmpty(), false);
+    assert.equal(ix.domains.get('exact.com'), UUID_A);
+    assert.equal(ix.ips.get('8.8.8.8'), UUID_B);
+    assert.equal(ix.suffixes.get('evil.com'), UUID_C);
+    assert.equal(ix.prefixes.get('etailers.'), UUID_D);
+    // ⛔ AND NOTHING LEAKED INTO THE EXACT MAPS. This is the assertion the old
+    // ternary fails: the suffix and prefix keys must not be reachable there.
+    assert.equal(ix.ips.size, 1, 'only the genuine ip row may be in ips');
+    assert.equal(ix.domains.size, 1);
+    assert.equal(ix.ips.get('evil.com'), undefined);
+    assert.equal(ix.ips.get('etailers.'), undefined);
+  });
+
+  it('⛔ B1: a domain_suffix row is NOT matchable as an exact address', () => {
+    // The shape the ternary produced: a suffix value sitting in `ips`, where a
+    // src/dst address lookup would find it. Here the value is address-shaped
+    // on purpose, so a mis-filed row would be a live false positive rather
+    // than merely a dead key.
+    const ix = indexOf({ id: UUID_A, indicatorType: SUFFIX, valueNormalised: '10.0.0.0' });
+    assert.equal(ix.size, 1);
+    assert.equal(ix.ips.size, 0);
+    assert.deepEqual(matchEvent(evt({ dstIp: '10.0.0.0', srcIp: '10.0.0.0' }), ix), [],
+      'a suffix indicator must never fire on an address field');
+    // And it is still armed for what it IS.
+    assert.equal(matchEvent(evt({ urlHostname: 'x.10.0.0.0' }), ix).length, 1);
+  });
+
+  it('⛔ B1: a mis-filed row cannot EVICT a genuine ip indicator', () => {
+    // INDICATOR_SELECT_SQL ends `ORDER BY indicator_type, value_normalised`,
+    // and `domain_suffix` sorts BEFORE `ip`, so the builder sees the suffix
+    // row first. With one shared map and first-row-wins, the real IP
+    // indicator lost its key and the skip count blamed the wrong row.
+    const ix = indexOf(
+      { id: UUID_A, indicatorType: SUFFIX, valueNormalised: '8.8.8.8' },
+      { id: UUID_B, indicatorType: 'ip', valueNormalised: '8.8.8.8' }
+    );
+    assert.equal(ix.size, 2, 'one spelling, two types, two indicators');
+    assert.equal(ix.duplicates, 0, 'and it is not a duplicate either');
+    assert.equal(ix.ips.get('8.8.8.8'), UUID_B);
+    const hits = matchEvent(evt({ dstIp: '8.8.8.8' }), ix);
+    assert.deepEqual(hits.map((h) => h.indicatorId), [UUID_B]);
+  });
+
+  it('⛔ B2: a suffix-only index still matches — the second gate', () => {
+    // matchEvent had its OWN independent `haveDomains || haveIps` early
+    // return, so fixing `isEmpty()` alone would have left it answering [] for
+    // a watchlist made entirely of the new types. A fix applied to one of two
+    // gates is the trap this repo records from v2.228.10.
+    const suffixOnly = indexOf({ id: UUID_A, indicatorType: SUFFIX, valueNormalised: 'evil.com' });
+    assert.equal(suffixOnly.isEmpty(), false);
+    assert.equal(matchEvent(evt({ urlHostname: 'c2.evil.com' }), suffixOnly).length, 1);
+
+    const prefixOnly = indexOf({ id: UUID_B, indicatorType: PREFIX, valueNormalised: 'etailers.' });
+    assert.equal(prefixOnly.isEmpty(), false);
+    assert.equal(matchEvent(evt({ urlHostname: 'etailers.evil.com' }), prefixOnly).length, 1);
+  });
+
+  it('⛔ the two gates cannot disagree: isEmpty() and matchEvent read one iteration', () => {
+    // Every single-type index must agree with itself on both axes. Naming a
+    // subset of the buckets in either place breaks exactly one row of this.
+    const cases = [
+      ['domain', 'exact.com', { urlHostname: 'exact.com' }],
+      ['ip', '8.8.8.8', { dstIp: '8.8.8.8' }],
+      [SUFFIX, 'evil.com', { urlHostname: 'c2.evil.com' }],
+      [PREFIX, 'etailers.', { urlHostname: 'etailers.evil.com' }],
+    ];
+    for (const [type, value, over] of cases) {
+      const ix = indexOf({ id: UUID_A, indicatorType: type, valueNormalised: value });
+      assert.equal(ix.size, 1, type);
+      assert.equal(ix.isEmpty(), false, `isEmpty disagrees for ${type}`);
+      assert.equal(matchEvent(evt(over), ix).length, 1, `the match gate disagrees for ${type}`);
+    }
+  });
+
+  it('⛔ EVERY declared type has a bucket — the parity guard', () => {
+    // If a type is added to INDICATOR_TYPES and to a normaliser but not to
+    // BUCKET_PROPERTY, it becomes a REJECTED row rather than a silent misfile
+    // — and this test is what says so before it ships.
+    const types = Object.values(INDICATOR_TYPES);
+    const sample = {
+      domain: 'exact.com', ip: '8.8.8.8',
+      domain_suffix: 'evil.com', hostname_prefix: 'etailers.',
+    };
+    const rows = types.map((t, i) => {
+      assert.ok(sample[t], `no fixture value for the new type ${t} — add one`);
+      return { id: `id-${i}`, indicatorType: t, valueNormalised: sample[t] };
+    });
+    const ix = buildIndicatorIndex(rows);
+    assert.equal(ix.size, types.length, 'a declared type with no bucket is not armed');
+    assert.equal(ix.rejected, 0, 'and it would show up here');
+  });
+
+  it('⛔ size is SUMMED OVER EVERY BUCKET, so the collector disclosure stays honest', () => {
+    // services/collector.js compares `size` against the row count it supplied.
+    // A `size` that named two buckets would under-report by the number of
+    // new-type indicators, and that is precisely what reported a mis-filed
+    // suffix row as ARMED in the shipped Phase 1 build.
+    const ix = indexOf(
+      { id: UUID_A, indicatorType: SUFFIX, valueNormalised: 'a.com' },
+      { id: UUID_B, indicatorType: SUFFIX, valueNormalised: 'b.com' },
+      { id: UUID_C, indicatorType: PREFIX, valueNormalised: 'etailers.' }
+    );
+    assert.equal(ix.size, 3, 'no domain and no ip row, and size is still 3');
+    assert.equal(ix.domains.size, 0);
+    assert.equal(ix.ips.size, 0);
+  });
+
+  it('⛔ maxSuffixLabels is the LARGEST armed label count, exactly', () => {
+    const ix = indexOf(
+      { id: UUID_A, indicatorType: SUFFIX, valueNormalised: 'com' },
+      { id: UUID_B, indicatorType: SUFFIX, valueNormalised: 'evil.com' },
+      { id: UUID_C, indicatorType: SUFFIX, valueNormalised: 'a.b.c.evil.com' }
+    );
+    assert.equal(ix.maxSuffixLabels, 5);
+  });
+
+  it('maxSuffixLabels is 0 when nothing suffix-shaped is armed', () => {
+    const ix = indexOf(
+      { id: UUID_A, indicatorType: 'domain', valueNormalised: 'a.b.c.d.e.com' },
+      { id: UUID_B, indicatorType: PREFIX, valueNormalised: 'a.b.c.d.' }
+    );
+    assert.equal(ix.maxSuffixLabels, 0, 'an exact domain is not a suffix, however many labels it has');
+  });
+
+  it('a REFUSED suffix does not raise maxSuffixLabels', () => {
+    // The depth bound must describe what is armed, not what was offered: a
+    // refused 6-label row would otherwise make every event pay six lookups
+    // for an indicator that cannot match.
+    const ix = indexOf(
+      { id: UUID_A, indicatorType: SUFFIX, valueNormalised: 'evil.com' },
+      { id: UUID_B, indicatorType: SUFFIX, valueNormalised: 'a.b..c.d.com' }
+    );
+    assert.equal(ix.size, 1);
+    assert.equal(ix.maxSuffixLabels, 2);
+  });
+
+  it('⛔ skips every unarmable row of the three new types', () => {
+    const ix = indexOf(
+      { id: UUID_A, indicatorType: SUFFIX, valueNormalised: '.' },
+      { id: UUID_A, indicatorType: SUFFIX, valueNormalised: '' },
+      { id: UUID_A, indicatorType: SUFFIX, valueNormalised: null },
+      { id: UUID_B, indicatorType: PREFIX, valueNormalised: 'ab' },
+      { id: UUID_B, indicatorType: PREFIX, valueNormalised: '' },
+      { id: UUID_B, indicatorType: PREFIX, valueNormalised: undefined },
+      { id: UUID_C, indicatorType: 'cidr', valueNormalised: '10.0.0.0/8' },
+      { id: UUID_C, indicatorType: 'cidr', valueNormalised: '10.0.0.0' }
+    );
+    assert.equal(ix.size, 0);
+    assert.equal(ix.isEmpty(), true);
+    assert.equal(ix.maxSuffixLabels, 0);
+    assert.equal(ix.rejected, 8, 'every one is counted, not silently gone');
+    assert.equal(ix.duplicates, 0);
+  });
+
+  it('⛔ `cidr` IS REJECTED, NOT ARMED AND NOT MISFILED — it is Phase 2b', () => {
+    // Measured ~200x the hostname axis (816 MB/day against 4 MB/day), so it
+    // needs a row budget argued on its own cardinality. Until then a cidr row
+    // must be a visible rejection: armed, it would match ONE host while being
+    // reported as range coverage.
+    const ix = indexOf(
+      { id: UUID_A, indicatorType: 'cidr', valueNormalised: '10.0.0.0/8' },
+      { id: UUID_B, indicatorType: 'cidr', valueNormalised: '10.0.0.0' }
+    );
+    assert.equal(ix.size, 0);
+    assert.equal(ix.rejected, 2);
+    assert.equal(ix.ips.size, 0, 'and above all it is not an exact IPv4 key');
+    assert.deepEqual(matchEvent(evt({ dstIp: '10.0.0.0' }), ix), []);
+  });
+
+  it('⛔ `rejected` and `duplicates` are SEPARATE counts that add up', () => {
+    // Different facts with different first steps: a rejection is a curation
+    // problem and an indicator the operator believes is armed; a duplicate is
+    // two spellings of one indicator, working correctly. The caller could
+    // previously only infer `rows.length - size` and would have blamed a
+    // harmless collision on a rejection.
+    const rows = [
+      { id: UUID_A, indicatorType: SUFFIX, valueNormalised: 'evil.com' },
+      { id: UUID_B, indicatorType: SUFFIX, valueNormalised: '.EVIL.COM.' },
+      { id: UUID_C, indicatorType: 'cidr', valueNormalised: '10.0.0.0/8' },
+      { id: null, indicatorType: SUFFIX, valueNormalised: 'other.com' },
+      { id: UUID_D, indicatorType: PREFIX, valueNormalised: 'ab' },
+    ];
+    const ix = buildIndicatorIndex(rows);
+    assert.equal(ix.size, 1);
+    assert.equal(ix.duplicates, 1);
+    assert.equal(ix.rejected, 3);
+    assert.equal(ix.size + ix.rejected + ix.duplicates, rows.length,
+      'the three must account for every row handed in');
+  });
+
+  it('re-normalises each new type, so an unnormalised stored row is not dead', () => {
+    const ix = indexOf(
+      { id: UUID_A, indicatorType: SUFFIX, valueNormalised: '.EVIL.com.' },
+      { id: UUID_B, indicatorType: PREFIX, valueNormalised: '  ETAILERS.  ' },
+      { id: UUID_C, indicatorType: 'ip', valueNormalised: '[2001:DB8::1]' }
+    );
+    assert.equal(ix.suffixes.get('evil.com'), UUID_A);
+    assert.equal(ix.prefixes.get('etailers.'), UUID_B);
+    assert.equal(ix.ips.get('2001:db8:0:0:0:0:0:1'), UUID_C);
+  });
+
+  it('FIRST row wins on a duplicate key in each new structure', () => {
+    const ix = indexOf(
+      { id: UUID_A, indicatorType: SUFFIX, valueNormalised: 'evil.com' },
+      { id: UUID_B, indicatorType: SUFFIX, valueNormalised: '.EVIL.COM.' },
+      { id: UUID_C, indicatorType: PREFIX, valueNormalised: 'etailers.' },
+      { id: UUID_D, indicatorType: PREFIX, valueNormalised: '  ETAILERS.  ' }
+    );
+    assert.equal(ix.suffixes.get('evil.com'), UUID_A);
+    assert.equal(ix.prefixes.get('etailers.'), UUID_C);
+    assert.equal(ix.size, 2);
+    assert.equal(ix.duplicates, 2, 'and both collisions are disclosed');
+  });
+
+  it('the four namespaces are separate: one spelling can be four indicators', () => {
+    const ix = indexOf(
+      { id: UUID_A, indicatorType: 'domain', valueNormalised: 'evil.com' },
+      { id: UUID_B, indicatorType: SUFFIX, valueNormalised: 'evil.com' },
+      { id: UUID_C, indicatorType: PREFIX, valueNormalised: 'evil.com' },
+      { id: UUID_D, indicatorType: 'ip', valueNormalised: '10.0.0.0' }
+    );
+    assert.equal(ix.size, 4);
+    assert.equal(ix.duplicates, 0);
+  });
+
+  it('⛔ a type word that resolves on Object.prototype is rejected, not routed', () => {
+    // `BUCKET_PROPERTY['constructor']` resolves through the PROTOTYPE CHAIN, so
+    // a bare lookup hands back `Object` — truthy — and the row is then routed
+    // to a bucket name that is not a bucket. These values are
+    // address/host-shaped on purpose, so a mis-route would be a live key
+    // rather than merely a crash.
+    const ix = indexOf(
+      { id: UUID_A, indicatorType: 'constructor', valueNormalised: 'evil.com' },
+      { id: UUID_B, indicatorType: '__proto__', valueNormalised: '8.8.8.8' },
+      { id: UUID_C, indicatorType: 'toString', valueNormalised: 'etailers.' },
+      { id: UUID_D, indicatorType: 'valueOf', valueNormalised: 'evil.com' }
+    );
+    assert.equal(ix.size, 0);
+    assert.equal(ix.rejected, 4);
+    assert.equal(ix.domains.size, 0);
+    assert.equal(ix.ips.size, 0);
+    assert.deepEqual(matchEvent(evt({ urlHostname: 'evil.com', dstIp: '8.8.8.8' }), ix), []);
+  });
+
+  it('⛔ an unroutable type is COUNTED, not skipped silently and not filed anywhere', () => {
+    // The branch exists for drift — a type that gains a normaliser and not a
+    // bucket — and `buildIndicatorIndex` routes BEFORE it normalises so that
+    // every unknown type flows through it and the guard is reachable at all.
+    // With the other order it could not fire, and three mutations of it stayed
+    // green.
+    const rows = [
+      { id: UUID_A, indicatorType: 'cidr', valueNormalised: '10.0.0.0/8' },
+      { id: UUID_B, indicatorType: 'url', valueNormalised: 'http://evil.com/x' },
+      { id: UUID_C, indicatorType: 'regex', valueNormalised: '.*evil.*' },
+      { id: UUID_D, indicatorType: 'domain', valueNormalised: 'armed.com' },
+    ];
+    const ix = buildIndicatorIndex(rows);
+    assert.equal(ix.size, 1, 'only the real one is armed');
+    assert.equal(ix.rejected, 3, 'and the other three are DISCLOSED, not gone');
+    assert.equal(ix.duplicates, 0);
+    assert.equal(ix.size + ix.rejected + ix.duplicates, rows.length);
+    // None of them leaked into a bucket where it could match something.
+    assert.deepEqual([...ix.domains.keys()], ['armed.com']);
+    assert.equal(ix.ips.size, 0);
+    assert.equal(ix.suffixes.size, 0);
+    assert.equal(ix.prefixes.size, 0);
+  });
+});
+
+describe('matchEvent: domain_suffix', () => {
+  const ix = indexOf({ id: UUID_A, indicatorType: SUFFIX, valueNormalised: 'viewpoint3dearth.com' });
+
+  it('⛔ matches the APEX, deliberately', () => {
+    // An analyst writing "any subdomain of X" means X too, and the safe
+    // direction on a watchlist is WIDER: a false positive costs a minute, a
+    // false negative is a missed compromise.
+    const hits = matchEvent(evt({ urlHostname: 'viewpoint3dearth.com' }), ix);
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0].indicatorId, UUID_A);
+    assert.equal(hits[0].matchedField, MATCHED_FIELDS.URL_HOSTNAME);
+    assert.equal(hits[0].observedValue, 'viewpoint3dearth.com');
+  });
+
+  it('matches a subdomain at any depth', () => {
+    for (const host of ['etailers.viewpoint3dearth.com', 'a.b.viewpoint3dearth.com',
+      'a.b.c.d.e.f.g.viewpoint3dearth.com']) {
+      const hits = matchEvent(evt({ urlHostname: host }), ix);
+      assert.equal(hits.length, 1, host);
+      // ⛔ observedValue is WHAT WAS SEEN, not the indicator. This is where the
+      // cardinality comes from, and why the cap exists.
+      assert.equal(hits[0].observedValue, host);
+    }
+  });
+
+  it('⛔ matches on the LABEL BOUNDARY, so a lookalike parent does not hit', () => {
+    // Walking labels gives this for free; a `host.endsWith(suffix)` would
+    // match every one of these and file another organisation's traffic as a
+    // compromise.
+    for (const host of ['notviewpoint3dearth.com', 'evilviewpoint3dearth.com',
+      'xviewpoint3dearth.com', 'viewpoint3dearth.com.evil.net', 'viewpoint3dearth.community']) {
+      assert.deepEqual(matchEvent(evt({ urlHostname: host }), ix), [], host);
+    }
+  });
+
+  it('survives the URL forms the vendors actually write', () => {
+    for (const host of ['ETAILERS.VIEWPOINT3DEARTH.COM', 'etailers.viewpoint3dearth.com/a/b',
+      'etailers.viewpoint3dearth.com:443', 'etailers.viewpoint3dearth.com.']) {
+      assert.equal(matchEvent(evt({ urlHostname: host }), ix).length, 1, host);
+    }
+  });
+
+  it('a hostname with FEWER labels than the deepest indicator is simply a miss', () => {
+    const deep = indexOf({ id: UUID_A, indicatorType: SUFFIX, valueNormalised: 'a.b.c.evil.com' });
+    assert.deepEqual(matchEvent(evt({ urlHostname: 'evil.com' }), deep), []);
+    assert.equal(matchEvent(evt({ urlHostname: 'x.a.b.c.evil.com' }), deep).length, 1);
+  });
+
+  it('⛔ a hostname with MORE labels than maxSuffixLabels still matches', () => {
+    // The bound is on the WALK, not on what can match: a 2-label indicator is
+    // reachable from a 50-label hostname by two candidates.
+    const host = `${'x.'.repeat(48)}viewpoint3dearth.com`;
+    assert.equal(host.split('.').length, 50);
+    const hits = matchEvent(evt({ urlHostname: host }), ix);
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0].observedValue, host);
+  });
+
+  it('two suffix indicators at different depths both report', () => {
+    const two = indexOf(
+      { id: UUID_A, indicatorType: SUFFIX, valueNormalised: 'evil.com' },
+      { id: UUID_B, indicatorType: SUFFIX, valueNormalised: 'c2.evil.com' }
+    );
+    const hits = matchEvent(evt({ urlHostname: 'x.c2.evil.com' }), two);
+    assert.equal(hits.length, 2, 'dropping one would be a silent false negative for that analyst');
+    assert.deepEqual(new Set(hits.map((h) => h.indicatorId)), new Set([UUID_A, UUID_B]));
+  });
+
+  it('ONE indicator reachable by two candidates is ONE hit', () => {
+    const dup = indexOf(
+      { id: UUID_A, indicatorType: SUFFIX, valueNormalised: 'com' },
+      { id: UUID_A, indicatorType: SUFFIX, valueNormalised: 'evil.com' }
+    );
+    assert.equal(dup.size, 2);
+    const hits = matchEvent(evt({ urlHostname: 'x.evil.com' }), dup);
+    assert.equal(hits.length, 1, 'the same indicator may not hit one field twice');
+  });
+
+  it('no hostname, no suffix hit', () => {
+    for (const host of [null, undefined, '', '   ', '/path', 0, {}, []]) {
+      assert.deepEqual(matchEvent(evt({ urlHostname: host }), ix), [], JSON.stringify(host));
+    }
+  });
+});
+
+describe('⛔ the suffix walk is bounded by the INDICATOR LIST, observably', () => {
+  // ⛔ MEASURED, NOT ASSERTED IN A COMMENT. A Map subclass that counts get()
+  // passes `instanceof Map`, so the real matcher runs against it and the
+  // lookup count is an observation rather than a claim.
+  class CountingMap extends Map {
+    constructor(entries) { super(entries); this.gets = 0; this.iterations = 0; }
+    get(k) { this.gets += 1; return super.get(k); }
+    [Symbol.iterator]() { this.iterations += 1; return super[Symbol.iterator](); }
+  }
+
+  function indexWith(suffixEntries, maxSuffixLabels, prefixEntries) {
+    const suffixes = new CountingMap(suffixEntries);
+    const prefixes = new CountingMap(prefixEntries || []);
+    return {
+      index: {
+        domains: new Map(), ips: new Map(),
+        suffixes, prefixes, maxSuffixLabels,
+        size: suffixes.size + prefixes.size,
+      },
+      suffixes,
+      prefixes,
+    };
+  }
+
+  const FIFTY_LABELS = `${'x.'.repeat(48)}evil.com`;
+
+  it('a 2-label suffix list costs exactly 2 lookups against a 50-label hostname', () => {
+    const { index, suffixes } = indexWith([['evil.com', UUID_A]], 2);
+    assert.equal(FIFTY_LABELS.split('.').length, 50);
+    const hits = matchEvent(evt({ urlHostname: FIFTY_LABELS }), index);
+    assert.equal(hits.length, 1, 'and it still matches');
+    assert.equal(suffixes.gets, 2, `expected 2 candidate lookups, saw ${suffixes.gets}`);
+  });
+
+  it('the count tracks the INDICATOR list, not the hostname', () => {
+    for (const [depth, expected] of [[1, 1], [2, 2], [3, 3], [5, 5]]) {
+      const { index, suffixes } = indexWith([['evil.com', UUID_A]], depth);
+      matchEvent(evt({ urlHostname: FIFTY_LABELS }), index);
+      assert.equal(suffixes.gets, expected, `maxSuffixLabels=${depth}`);
+    }
+  });
+
+  it('the walk stops at the hostname when the hostname is the shorter of the two', () => {
+    const { index, suffixes } = indexWith([['a.b.c.d.e.evil.com', UUID_A]], 7);
+    matchEvent(evt({ urlHostname: 'evil.com' }), index);
+    assert.equal(suffixes.gets, 2, 'a 2-label hostname cannot yield 7 candidates');
+  });
+
+  it('⛔ an UNREADABLE maxSuffixLabels is recomputed, never treated as zero', () => {
+    // Zero would skip suffix matching altogether — a silent false negative,
+    // the direction this module may not fail in. A hand-built or stale index
+    // pays an O(suffixes) walk instead of losing its matches.
+    for (const bad of [undefined, null, 0, -1, 1.5, NaN, 'two', {}]) {
+      const { index, suffixes } = indexWith([['evil.com', UUID_A]], bad);
+      const hits = matchEvent(evt({ urlHostname: FIFTY_LABELS }), index);
+      assert.equal(hits.length, 1, `maxSuffixLabels=${String(bad)} must still match`);
+      assert.equal(suffixes.gets, 2, `and must still be bounded (${String(bad)})`);
+    }
+  });
+
+  it('⛔ neither hostname matcher is touched when the event carries no hostname', () => {
+    // Measured at 1.3% of the stream. This is what makes the prefix loop — the
+    // one matcher that is not a lookup — affordable at all.
+    const { index, suffixes, prefixes } = indexWith([['evil.com', UUID_A]], 2, [['etailers.', UUID_B]]);
+    matchEvent(evt({ urlHostname: null, dstIp: '8.8.8.8' }), index);
+    assert.equal(suffixes.gets, 0);
+    assert.equal(prefixes.iterations, 0, 'the prefix loop must not run on 98.7% of the stream');
+  });
+
+  it('the prefix loop runs once per hostname-bearing event, not once per candidate', () => {
+    const { index, prefixes } = indexWith([['evil.com', UUID_A]], 2, [['etailers.', UUID_B]]);
+    matchEvent(evt({ urlHostname: FIFTY_LABELS }), index);
+    assert.equal(prefixes.iterations, 1);
+  });
+});
+
+describe('matchEvent: hostname_prefix', () => {
+  const ix = indexOf({ id: UUID_A, indicatorType: PREFIX, valueNormalised: 'etailers.' });
+
+  it('matches a hostname that starts with it', () => {
+    const hits = matchEvent(evt({ urlHostname: 'etailers.viewpoint3dearth.com' }), ix);
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0].indicatorId, UUID_A);
+    assert.equal(hits[0].matchedField, MATCHED_FIELDS.URL_HOSTNAME);
+    assert.equal(hits[0].observedValue, 'etailers.viewpoint3dearth.com');
+  });
+
+  it('⛔ the trailing dot anchors it at a label boundary', () => {
+    assert.deepEqual(matchEvent(evt({ urlHostname: 'etailersupply.example.com' }), ix), []);
+    assert.deepEqual(matchEvent(evt({ urlHostname: 'etailers' }), ix), [],
+      'a bare label does not start with "etailers."');
+  });
+
+  it('does not match in the middle or at the end', () => {
+    for (const host of ['x.etailers.example.com', 'www.etailers.com', 'shop-etailers.com']) {
+      assert.deepEqual(matchEvent(evt({ urlHostname: host }), ix), [], host);
+    }
+  });
+
+  it('matches case-insensitively, through the host normaliser', () => {
+    assert.equal(matchEvent(evt({ urlHostname: 'ETAILERS.VIEWPOINT3DEARTH.COM/x' }), ix).length, 1);
+  });
+
+  it('every matching prefix reports', () => {
+    const many = indexOf(
+      { id: UUID_A, indicatorType: PREFIX, valueNormalised: 'eta' },
+      { id: UUID_B, indicatorType: PREFIX, valueNormalised: 'etailers.' },
+      { id: UUID_C, indicatorType: PREFIX, valueNormalised: 'prompt.' }
+    );
+    const hits = matchEvent(evt({ urlHostname: 'etailers.evil.com' }), many);
+    assert.equal(hits.length, 2);
+    assert.deepEqual(new Set(hits.map((h) => h.indicatorId)), new Set([UUID_A, UUID_B]));
+  });
+
+  it('no hostname, no prefix hit', () => {
+    for (const host of [null, undefined, '', '  ', '/path']) {
+      assert.deepEqual(matchEvent(evt({ urlHostname: host }), ix), [], JSON.stringify(host));
+    }
+  });
+});
+
+describe('matchEvent: all four types on one event', () => {
+  const ix = indexOf(
+    { id: 'exact-domain', indicatorType: 'domain', valueNormalised: 'c2.evil.com' },
+    { id: 'suffix', indicatorType: SUFFIX, valueNormalised: 'evil.com' },
+    { id: 'prefix', indicatorType: PREFIX, valueNormalised: 'c2.' },
+    { id: 'exact-ip', indicatorType: 'ip', valueNormalised: '10.1.2.3' }
+  );
+
+  it('reports every matching indicator, on the field it was seen on', () => {
+    const hits = matchEvent(evt({
+      urlHostname: 'c2.evil.com/payload', dstIp: '10.1.2.3', srcIp: '10.9.9.9',
+    }), ix);
+    // 3 on the hostname, 1 on dst, nothing on src.
+    assert.equal(hits.length, 4);
+    const byField = {};
+    for (const h of hits) {
+      byField[h.matchedField] = byField[h.matchedField] || [];
+      byField[h.matchedField].push(h.indicatorId);
+    }
+    assert.deepEqual(byField[MATCHED_FIELDS.URL_HOSTNAME].sort(),
+      ['exact-domain', 'prefix', 'suffix']);
+    assert.deepEqual(byField[MATCHED_FIELDS.DST_IP], ['exact-ip']);
+    assert.equal(byField[MATCHED_FIELDS.SRC_IP], undefined);
+  });
+
+  it('⛔ MORE THAN THREE HITS IS NOW POSSIBLE — a deliberate widening', () => {
+    // Phase 1 documented "0..3 entries, at most one per field" because only
+    // one exact match per field existed. With five types, two indicators can
+    // legitimately match one field, and reporting only one of them would be a
+    // silent false negative for the other analyst's indicator.
+    const hits = matchEvent(evt({ urlHostname: 'c2.evil.com' }), ix);
+    assert.equal(hits.length, 3, 'three different indicators, one field');
+    assert.equal(new Set(hits.map((h) => h.matchedField)).size, 1);
+  });
+
+  it('every hit carries the same event context', () => {
+    const hits = matchEvent(evt({
+      urlHostname: 'c2.evil.com', dstIp: '10.1.2.3', srcUser: 'alice', action: 'block-url',
+    }), ix);
+    for (const h of hits) {
+      assert.equal(h.deviceId, DEV_A);
+      assert.equal(h.srcUser, 'alice');
+      assert.equal(h.action, 'block-url');
+      assert.equal(h.dstIp, '10.1.2.3');
+      assert.ok(h.at instanceof Date);
+    }
+  });
+
+  it('⛔ a PHASE 1 index — domains and ips only — still works', () => {
+    // A caller that has not been redeployed loses the new types and keeps the
+    // old ones, rather than throwing on the hot path.
+    const phase1 = {
+      domains: new Map([['c2.evil.com', 'exact-domain']]),
+      ips: new Map([['10.1.2.3', 'exact-ip']]),
+      size: 2,
+      isEmpty: () => false,
+    };
+    const hits = matchEvent(evt({ urlHostname: 'c2.evil.com', dstIp: '10.1.2.3' }), phase1);
+    assert.equal(hits.length, 2);
+  });
+
+  it('an index with the new keys present but not Maps contributes nothing and does not throw', () => {
+    const junk = {
+      domains: new Map([['c2.evil.com', 'exact-domain']]),
+      ips: new Map(),
+      suffixes: 'nope', prefixes: 42,
+      maxSuffixLabels: 'two',
+      size: 1,
+    };
+    let hits;
+    assert.doesNotThrow(() => { hits = matchEvent(evt({ urlHostname: 'c2.evil.com' }), junk); });
+    assert.equal(hits.length, 1);
+  });
+
+});
+
 describe('hostile input: nothing in this module may throw', () => {
   // A throw inside doFlush() takes the flush and therefore the spool file.
   const HOSTILE = [
@@ -918,8 +1646,9 @@ describe('hostile input: nothing in this module may throw', () => {
     for (const v of HOSTILE.concat([hostileObject()])) {
       assert.doesNotThrow(() => normaliseHost(v), `normaliseHost(${label(v)})`);
       assert.doesNotThrow(() => normaliseIp(v), `normaliseIp(${label(v)})`);
-      assert.doesNotThrow(() => normaliseIndicatorValue('domain', v));
-      assert.doesNotThrow(() => normaliseIndicatorValue('ip', v));
+      for (const type of Object.values(INDICATOR_TYPES)) {
+        assert.doesNotThrow(() => normaliseIndicatorValue(type, v), `${type}(${label(v)})`);
+      }
       assert.doesNotThrow(() => normaliseIndicatorValue(v, 'evil.com'));
       assert.doesNotThrow(() => normaliseIndicatorValue(v, v));
     }
@@ -932,6 +1661,30 @@ describe('hostile input: nothing in this module may throw', () => {
     }
     assert.doesNotThrow(() => buildIndicatorIndex([hostileObject()]));
     assert.equal(buildIndicatorIndex([hostileObject()]).size, 0);
+  });
+
+  it('matchEvent survives a hostile index of every new shape', () => {
+    // The three Phase 2 structures are read defensively, so a caller handing
+    // over junk in any of them loses those matches and keeps the rest.
+    const shapes = [
+      { suffixes: new Map([[null, UUID_A]]), maxSuffixLabels: 2 },
+      { suffixes: new Map([[{}, UUID_A]]), maxSuffixLabels: 2 },
+      { prefixes: new Map([[null, UUID_A], ['', UUID_B], [7, UUID_C]]) },
+      { prefixes: new Map([['etailers.', UUID_A]]), suffixes: 'nope' },
+    ];
+    for (const extra of shapes) {
+      const ix = Object.assign({
+        domains: new Map([['evil.com', 'exact']]), ips: new Map(),
+        suffixes: new Map(), prefixes: new Map(),
+        maxSuffixLabels: 0, size: 1,
+      }, extra);
+      let hits;
+      assert.doesNotThrow(() => {
+        hits = matchEvent(evt({ urlHostname: 'evil.com', dstIp: '10.1.2.3' }), ix);
+      }, JSON.stringify(Object.keys(extra)));
+      assert.ok(hits.some((h) => h.indicatorId === 'exact'),
+        'the readable half still matches');
+    }
   });
 
   it('matchEvent survives a hostile event and a hostile index', () => {
@@ -955,11 +1708,17 @@ describe('hostile input: nothing in this module may throw', () => {
     assert.equal(hits[0].srcUser, null);
   });
 
-  it('aggregateHits survives hostile hits', () => {
+  it('aggregateHits survives hostile hits, and an ignored extra argument', () => {
     for (const v of HOSTILE) {
       assert.doesNotThrow(() => aggregateHits(v), `hits=${label(v)}`);
       assert.doesNotThrow(() => aggregateHits([v]), `hits=[${label(v)}]`);
+      // ⛔ A SECOND ARGUMENT IS IGNORED, NOT READ. `aggregateHits` carried an
+      // `opts` for one unshipped revision of Phase 2 (a distinct-value cap)
+      // and the signature was reverted; a caller still passing one must not be
+      // able to change anything, and must not be able to throw.
+      assert.doesNotThrow(() => aggregateHits([rawHit()], v), `extra arg=${label(v)}`);
     }
+    assert.doesNotThrow(() => aggregateHits([rawHit()], hostileObject()));
     assert.doesNotThrow(() => aggregateHits([hostileObject()]));
     assert.doesNotThrow(() => aggregateHits([rawHit({ deviceId: { toString() { throw new Error('x'); } } })]));
   });
@@ -997,18 +1756,44 @@ describe('what may reach the collector hot path', () => {
     assert.equal(/Date\.now\s*\(/.test(code), false, 'Date.now() found');
   });
 
-  it('⛔ implements no Phase 2 matcher, not even a stub', () => {
-    // A half-built inexact matcher is how a cardinality cap and its overflow
-    // disclosure get skipped.
-    for (const banned of ['domain_suffix', 'hostname_prefix', 'cidrContains', 'ipInCidr']) {
-      assert.equal(code.includes(banned), false, `${banned} belongs to Phase 2`);
+  it('⛔ implements NO CIDR AT ALL — v4 or v6 — and refuses it by name', () => {
+    // Behavioural, not a source scan. v4 ranges are Phase 2b: measured at
+    // ~816 MB/day against the whole hostname axis's ~4 MB/day, so they need a
+    // row budget argued on their own cardinality. v6 ranges carry a second
+    // refusal that outlives 2b, because a 128-bit mask needs BigInt or a
+    // four-word split and a matcher that is subtly wrong on a watchlist
+    // UNDER-reports.
+    for (const range of ['10.0.0.0/8', '192.168.1.0/24', '1.2.3.4/32',
+      '2001:db8::/32', '::/0', 'fe80::/10', '::1/128']) {
+      assert.equal(normaliseIndicatorValue('cidr', range), null, range);
     }
-    assert.deepEqual(Object.values(INDICATOR_TYPES).sort(), ['domain', 'ip']);
+    // The exact types keep working, including for v6.
+    assert.equal(normaliseIndicatorValue(INDICATOR_TYPES.IP, '2001:db8::1'), '2001:db8:0:0:0:0:0:1');
+    assert.equal(normaliseIndicatorValue(INDICATOR_TYPES.IP, '10.0.0.0'), '10.0.0.0');
+    // And no masking arithmetic survives: there is nothing to mask with.
+    assert.equal(/BigInt/.test(code), false);
+    assert.equal(/maskIpv4|intToIpv4|normaliseCidr/.test(code), false);
   });
 
-  it('the exported vocabulary is frozen', () => {
+  it('⛔ no distinct-value cap machinery survives, reachable or not', () => {
+    // It was designed and deleted UNBUILT. Dead-but-present cap code would be
+    // a guard that cannot fire, which is the shape this repo names most often.
+    for (const gone of ['DISTINCT_CAP', 'distinctSoFar', 'suppressed',
+      'resolveCap', 'readSoFar', 'overflowKeyFor', 'distinctCap']) {
+      assert.equal(code.includes(gone), false, `${gone} should have been deleted`);
+    }
+    assert.deepEqual(Object.keys(aggregateHits([rawHit()])).sort(), ['rows', 'undatable']);
+    assert.equal(aggregateHits.length, 1, 'and the signature takes one argument');
+  });
+
+  it('the exported vocabulary is frozen and is exactly the four types', () => {
     assert.equal(Object.isFrozen(INDICATOR_TYPES), true);
     assert.equal(Object.isFrozen(MATCHED_FIELDS), true);
+    assert.deepEqual(Object.values(INDICATOR_TYPES).sort(),
+      ['domain', 'domain_suffix', 'hostname_prefix', 'ip']);
+    // ⛔ THREE FIELDS, STILL — a suffix hit on a hostname is `url_hostname`,
+    // exactly as an exact one is. The column records WHERE it was seen; which
+    // indicator matched is already carried by indicator_id.
     assert.deepEqual(Object.values(MATCHED_FIELDS).sort(), ['dst_ip', 'src_ip', 'url_hostname']);
   });
 });

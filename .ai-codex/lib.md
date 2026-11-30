@@ -1218,7 +1218,7 @@ against a half-populated reference set. Not NAT-capable ⇒ nothing to wait for,
 
 `buildPartitionSql(date)` / `partitionNameFor(date)` — daily partition DDL. ⛔ **THE NAME IS UTC AND THE BOUND IS NOT, AND THIS LINE CLAIMED A SAFETY PROPERTY THAT DOES NOT HOLD.** It read "**UTC** so a boundary is the same instant everywhere and does not move under DST". The name is built from `getUTCFullYear/Month/Date`, but the DDL emits a **zone-less** literal (`FOR VALUES FROM ('2026-11-30')`), which PostgreSQL resolves in the session's `TimeZone`. Measured on production 2026-11-30: `TimeZone` is `Asia/Bangkok` and `syslog_events_20261130` is `FOR VALUES FROM ('2026-11-30 00:00:00+07')`, i.e. **local midnight** — so the boundary is NOT the same instant everywhere and WOULD move under DST in a zone that observes it, and the name and the range describe days 7 hours apart. **Not a live defect** (`ensurePartitions`' rolling three-day window masks it) and deliberately not fixed here: see `roadmap.md` row 72, because naming an explicit zone moves where every existing boundary falls. Range is `[day, day+1)`; an off-by-one here leaves a whole day of events with nowhere to land.
 `buildInsertSql(rowCount)` / `flattenRow(event)` / `chunk(arr, size)` — multi-row parameterized INSERT. ⛔ 35 columns x `MAX_ROWS_PER_INSERT` (500) = 17,500 binds, kept well under PostgreSQL's 65535-parameter cap; a test asserts this, because exceeding it fails under load rather than in review. `COLUMNS.length` and `flattenRow()`'s array length must stay equal — they are positional, and a mismatch shifts every value one column left.
-`ensurePartitions(pool, now)` — creates yesterday/today/tomorrow. Yesterday matters: an event can arrive just after a UTC midnight rollover and without the partition the INSERT fails outright.
+`ensurePartitions(pool, now)` — creates yesterday/today/tomorrow. Yesterday matters: an event can arrive just after a partition-boundary rollover and without the partition the INSERT fails outright. ⛔ "UTC midnight" is what this line used to say and the boundary is whatever the database's `TimeZone` makes it (see above) — which is also what makes this rolling three-day window the thing masking that skew.
 `dropOldPartitions(pool, retentionDays, now)` — ⛔ DROPs partitions, never DELETEs rows, and only ever names matching `^syslog_events_\d{8}$`. A partition name is an identifier and cannot be a bind parameter, so it is generated then re-validated before interpolation.
 `insertEvents(pool, events)` -> `{stored, failedChunks, failedIndexes}` — one bad chunk does not sink the flush, and the caller keeps the spool file whenever `failedChunks > 0` so nothing is silently discarded. ⛔ **`failedIndexes` was added in v2.228.16 and is what makes a correct retry possible** (roadmap row 34): the aggregate alone left the caller no choice but to keep the WHOLE file and re-insert every chunk next cycle, including the ones that had already committed — ~900 times over the 30-minute quarantine budget at a 2s flush. ⛔ It indexes the CALLER'S array, not the events, because the collector has to map back to the spool RECORDS to rewrite the file; the two are 1:1 (`records.map(toEvent)`). ⛔ `stored + failedIndexes.length === events.length` ALWAYS — a record is either in the database or still owed — and a test pins the identity rather than trusting the loop.
 
@@ -1237,29 +1237,66 @@ Whether this collector is actually hearing anything (roadmap row 36). Here rathe
 `bindTracker(resolve)` -> `{listening, failed}` — ⛔ **a bind failure and a runtime fault need OPPOSITE handling, and `failed()` RETURNS the decision so it can be tested.** A failed bind must release the port or the retry can never take it; a runtime fault on a LIVE listener must only be logged, exactly as this collector behaved before the check existed — closing there would answer one bad packet by going deaf, i.e. the guard causing the outage it detects.
 `toInetOrNull` / `toPortOrNull` / `toIntOrNull` / `toTextOrNull` — ⛔ all return NULL rather than a substitute. An INET column rejects malformed input and would abort the WHOLE batch, so a firewall logging a hostname where an IP belongs must yield NULL, never `0.0.0.0`.
 
-## lib/syslog/indicatorMatch.js   (indicator watchlist Phase 1, added 2026-11-30)
+## lib/syslog/indicatorMatch.js   (indicator watchlist, added 2026-11-30)
 
 Does an event touch anything on the IOC watchlist? PURE — no pool, no sockets, no clock of its own,
 never throws — and its ONLY import is `isoDay` from `lib/engines/complianceTrend.js`. Roadmap row
-71; design and later phases in `.ai-codex/indicator-watchlist-proposal.md`; columns in `schema.md`.
-`INDICATOR_TYPES` / `MATCHED_FIELDS` are the two closed vocabularies.
+71; design in `.ai-codex/indicator-watchlist-proposal.md`; columns in `schema.md`.
+`INDICATOR_TYPES` / `MATCHED_FIELDS` are the two closed vocabularies — **four types since Phase 2**:
+`domain` and `ip` (exact), `domain_suffix` and `hostname_prefix` (inexact). ⛔ **`cidr` is NOT one of
+them** — deferred to Phase 2b, `roadmap.md` row 75.
 `normaliseHost(raw)` / `normaliseIp(raw)` / `normaliseIndicatorValue(type, raw)` — one definition of
-the match key (lowercased, port and path stripped), used for BOTH sides of the comparison, so a
-stored indicator and an observed value can never be normalised two different ways.
+the match key, used for BOTH sides of the comparison, so a stored indicator and an observed value
+can never be normalised two different ways.
 `buildIndicatorIndex(rows)` -> the lookup structure; `matchEvent(event, index)` -> the hits one event
 produces; `aggregateHits(rawHits)` -> `{rows, undatable}`.
-⛔ **PHASE 1 IS EXACT MATCH ONLY** (`domain`, `ip`), so `observed_value` always equals the
-indicator's own normalised value and there is no cardinality risk. That is the whole reason the
-inexact types are Phase 2 — one `domain_suffix` can match thousands of DGA subdomains in a day.
+
+⛔ **`normaliseIp` CANONICALISES IPv6 SINCE PHASE 2, CLOSING A HOLE THIS FILE'S OWN HEADER HAD
+ALREADY PINNED**: `2001:0db8::1` and `2001:db8::1` were two different keys, so an exact IPv6
+indicator matched only the spelling the operator happened to type. ⛔ **It changes the MEANING of
+stored `value_normalised` for IPv6 exact indicators.** Nothing needed migrating because production
+held zero indicator rows on 2026-11-30 — **that will not be true next time**, so a future change to
+any normaliser is a data migration on `threat_indicators`, not just a code change.
+
+⛔ **PHASE 2's TWO INEXACT TYPES, AND THE JUDGEMENT INSIDE EACH.**
+`domain_suffix` matches the APEX AND any subdomain (`viewpoint3dearth.com` matches itself and
+`etailers.viewpoint3dearth.com`). ⛔ Including the apex is deliberate: on a watchlist the safe
+direction is WIDER, because a false positive costs an analyst a minute and a false negative is a
+missed compromise. `hostname_prefix` matches any hostname starting with it — the real SleeperWidget
+indicator set included bare prefixes (`etailers.`, `prompt.`, `raceway.`) — with a **minimum of 3
+characters enforced at normalisation**, so a one-character indicator cannot be stored at all rather
+than being stored and matching most of the internet.
+
+⛔ **THE SUFFIX WALK IS BOUNDED BY THE INDICATOR LIST, NOT BY THE HOSTNAME, AND NOT BY A GUESSED
+DEPTH CAP — ATTACKED THREE WAYS AND IT HELD.** The index carries `maxSuffixLabels` — the largest
+label count among the suffix indicators — and the matcher generates at most that many apex-first
+candidates. So a list whose longest suffix has 2 labels costs 2 lookups per event whatever the
+hostname looks like, however many labels a DGA stacks on it. Measured (`roadmap.md` row 75): a
+20-label indicator costs **3.6 s CPU/day**, and real hostnames on this fleet carry at most 5 labels
+and 173 characters. This is EXACT rather than a magic depth limit, which is the obvious wrong
+implementation: a depth cap either misses a legitimately deep indicator or does work no indicator
+can use.
+⛔ **`hostname_prefix` IS NOT BOUNDED THE SAME WAY — IT IS LINEAR IN THE LIST LENGTH**, and that is
+fine, measured and now STATED rather than left as an unmeasured input: 500 prefixes ≈ **91 s
+CPU/day**. Do not read the suffix bound as covering both; they are different shapes.
+
+⛔ **`cidr` WAS CUT FROM PHASE 2 AND ITS DESIGN NOTES ARE IN `roadmap.md` ROW 75, NOT HERE.** The
+short version for anyone about to add it: the volume needs a BUDGET keyed on `matched_field` (not a
+prefix floor, and not a `/0`-only refusal, which is decorative because the property degrades
+continuously), a masked key that is a **32-bit integer** and not a re-formatted dotted quad — 32
+prefix lengths x 2 fields x 70M events is **4.5 billion probes/day**, acceptable as integer lookups
+and not as 4.5 billion string allocations on the process whose flush timer must not be starved — and
+row 74 (`indicator_hits` is in no retention job) closed first.
 ⛔ **A HIT WHOSE DAY CANNOT BE DERIVED IS DROPPED AND COUNTED (`undatable`), NEVER DATED.** Dropping
 it silently loses an observation; stamping today's date records a WRONG one, on a row that is
 permanent and that `hit_date` is part of the grain of. An absent count would make the two
 indistinguishable, which is this codebase's signature bug aimed at its own evidence.
 ⛔ **The day is `isoDay()`, the SERVER'S LOCAL day, REUSED and not reimplemented** — v2.228.2's
 incident, and CLAUDE.md's rule that a third reader of a `DATE` column reuses one of the two existing
-local-day functions. ⛔ Note the partition argument quoted in the proposal is wrong (`syslog_events`
-partitions are UTC); `schema.md`'s entry records why the local day is still right and why the two
-are allowed to disagree.
+local-day functions. ⛔ The partition argument the proposal attached to this was wrong in BOTH
+directions and is settled by measurement in `schema.md`'s entry (the partition NAME is UTC, the
+partition BOUND is local) — the local day is chosen for the `CURRENT_DATE` reason, which is
+independent of the partitions and cannot expire.
 ⛔ **It is a module rather than inline in `services/collector.js` for the `spoolFile.js` reason**:
 that file binds sockets at module load (`tests/moduleLoad.test.js` lists it parse-only), so a guard
 left inside it can only be asserted against its SOURCE TEXT, and this repo has twice watched that
@@ -1267,9 +1304,9 @@ shape of assertion pass over an inverted guard.
 ⛔ **THE HOOK GOES IN `doFlush()` AFTER `store.insertEvents`, AND ONLY OVER THE RECORDS THE INSERT
 CONFIRMED.** A hit row is PERMANENT and the event it describes is not, so a hit for a record that
 never landed would outlive the only thing that could corroborate it. `insertEvents`' `failedIndexes`
-already exists for exactly that attribution (v2.228.16) — no new spool marker is needed. ⛔ Nothing
-in either of these two modules is evidence that the hook is wired; only a live hit is, which is the
-next note.
+already exists for exactly that attribution (v2.228.16) — no new spool marker is needed. ⛔ The
+hook IS wired and was verified on production by live plants (v2.238.0, 2026-11-30), both since
+removed; nothing in these modules is itself evidence of that, which is the next note.
 ⛔ **The "could not measure" cases are the ones that regress silently** and the tests must cover
 them, not just hit and miss: a NULL `url_hostname`, an unparseable host, and an EMPTY indicator list
 must each produce no hit and no fabricated zero.
@@ -1277,12 +1314,18 @@ must each produce no hit and no fabricated zero.
 matchers fail independently, so each needs its own plant. ⛔ The obvious hostname plant would
 certify a broken matcher as working: Palo Alto logs a URL row only for `block-url`/`alert` and no
 plain-allow row exists, so a benign allowed domain yields no hit however correct the code is. Read
-the plant value out of a real `block-url` row first.
+the plant value out of a real `block-url` row first. ⛔ **Phase 2 added two more matchers and the
+same argument applies to each**: `domain_suffix` and `hostname_prefix` fail independently of the two
+exact paths and of one another, so one passing plant certifies one matcher and nothing else.
 
-## lib/syslog/indicatorStore.js   (indicator watchlist Phase 1, added 2026-11-30)
+## lib/syslog/indicatorStore.js   (indicator watchlist, added 2026-11-30)
 
 The watchlist's reads and the hit upsert. Takes a `pool`; holds no judgement, which all lives one
-file up.
+file up. ⛔ **Phase 2 changed NOTHING here but two `COALESCE` lines** (`log_class`, `log_subtype`):
+it gained no new exports, and it writes the one table it always has. A second table and a per-day
+cap were built here and REVERTED the same day — `schema.md`'s entry and `roadmap.md` row 73 carry
+why, and the short version is that the cap's seed counted ROWS while the cap counted DISTINCT
+VALUES, so it declared the verified Phase 1 plant overflowing within a minute.
 `INDICATOR_SELECT_SQL` / `HIT_COLUMNS` — exported so a test can assert the statement that actually
 runs rather than a copy of it.
 `loadIndicatorRows(pool, now)` — the enabled, unexpired indicators, and only the THREE columns
@@ -1312,7 +1355,11 @@ spool replay cannot move them), and every non-grouping field is
 not erase one an earlier event reported. The count is therefore NOT idempotent and may not be
 presented as exact; `schema.md` records the direction of that error.
 ⛔ **Nothing is written unless an indicator matched**, so the write cost on a clean fleet is ZERO —
-the property that makes this unlike the rollups, which write continuously whatever happens.
+the property that makes this unlike the rollups, which write continuously whatever happens. ⛔ **AND NOTHING
+CAPS OR SUPPRESSES A HIT**, which was measured rather than assumed: the whole hostname axis is
+~4 MB/day, so there is nothing worth bounding at the shipped scope. `schema.md` records the refused
+cap; `roadmap.md` row 74 records that this table is PERMANENT and in no retention job, which is the
+thing to close before `cidr` makes the volume traffic-sized.
 
 ## lib/syslog/syslogParser.js
 
