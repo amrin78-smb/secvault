@@ -1,0 +1,274 @@
+# Indicator watchlist — match at INGEST, not at hunt time
+
+⛔ **STATUS: PROPOSAL ONLY (not built).** Nothing in this file exists yet. Phase 1 is sized to one
+sitting. **When a phase ships, correct this line AND the entry in CLAUDE.md's index list in the
+SAME commit** — that phrase has gone stale five times in that list, and every one of those entries
+records what it cost.
+
+Raised 2026-11-30, out of the SleeperWidget IOC assessment of 2026-11-27 (whose measurements are
+quoted throughout, with dates). Adapted from LogVault's `collector/correlationEngine.js` +
+`alert_rules` — the ARCHITECTURE (match where the event is already in memory, write a durable row),
+not its regex-on-message matcher. See "What is NOT ported" below.
+
+## The gap, measured
+
+Asked "has anything on this fleet contacted `viewpoint3dearth.com`", SecVault's only answer was a
+hand-run SQL sweep of `syslog_events.url_hostname`, which has **no index and no rollup**:
+
+| | measured 2026-11-27 |
+|---|---|
+| cost per day of history | **4m15s – 10m+** (an unavoidable heap read of ~2.3M non-traffic rows) |
+| days completed before the sweep was abandoned | **2 of 51** |
+| extrapolated cost of the full window | **3.4 – 8.5 hours**, off-peak only |
+| days that can never be answered | **everything before 2026-10-08** — no hostname data survives, raw or archived |
+
+⛔ **The second row is the real finding.** `url_hostname` dies with the partitions and has no
+rollup, so the question gets *more* expensive and then permanently unanswerable. A hit row is
+~150 bytes and permanent, so history accumulates from the day the list exists.
+
+## Cost
+
+**Per-event, DERIVED (not measured — Phase 1 measures it):**
+
+- IP: 2 set lookups per traffic event. **70.0M events/day** (measured 2026-11-14, 14 days × all
+  24 hours, from `syslog_rollup_hourly`; 810/sec average, 1,349/sec in the 08:00 peak hour) →
+  ~140M lookups/day.
+- Hostname: 1 lookup on the **1.3%** of events carrying `url_hostname` (measured 2026-09-21,
+  18,723 of 1,405,000 in a 20-minute sample — the figure `lib/reports/trafficWindow.js:285-302`
+  already records) → ~910k/day.
+- At a conservative 200 ns per normalise-plus-lookup: **~28 seconds of CPU per day**, ~0.03% of one
+  core. At 10× pessimism, 0.3%. Production is 4 vCPU at 9–13% CPU for 903 events/sec, so this is
+  inside the noise — but **the 200 ns is an estimate and must not be quoted as a measurement.**
+  Phase 1's acceptance check reads the real added per-flush latency out of `syslog_ingest_stats`,
+  which already records it.
+
+**Write cost is ZERO on a clean fleet.** Nothing is written unless an indicator matches. That is the
+property that makes this different from the rollups, which write continuously whatever happens.
+
+**Storage:** ~150 bytes/row. 1,000 hits/day — which would be a live incident, not a normal day — is
+55 MB/year against a 1,220 GB database.
+
+## Tables (Phase 1 shape)
+
+⛔ Order is load-bearing in `schema.sql` and `IF NOT EXISTS` does not save you: these must come
+**after** `devices`, whose id they reference. `tests/schemaOrder.test.js` fails the build otherwise.
+⛔ Both tables need an explicit per-table `GRANT SELECT` in `lib/schema-grants.sql` for
+`claude_readonly` AND `nocvault_readonly` — never a blanket grant. Neither holds a secret, so
+neither needs the `device_credentials` treatment.
+
+```sql
+CREATE TABLE IF NOT EXISTS threat_indicators (
+    id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    indicator_type    TEXT NOT NULL,   -- Phase 1: 'domain' | 'ip'. Phase 2 adds the inexact types.
+    value             TEXT NOT NULL,   -- the operator's own spelling, kept for display
+    value_normalised  TEXT NOT NULL,   -- THE MATCH KEY: lowercased, port and path stripped
+    label             TEXT,            -- 'SleeperWidget C2'
+    source            TEXT,            -- 'operator' or a feed name. NULL = provenance unknown.
+    reference         TEXT,            -- the advisory this came from
+    severity          TEXT,            -- NULL = UNRATED. Never defaulted: nobody published one.
+    is_enabled        BOOLEAN NOT NULL DEFAULT TRUE,
+    expires_at        TIMESTAMPTZ,     -- NULL = no expiry. Evaluated at LOAD time, no cron job.
+    created_by        TEXT,
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (indicator_type, value_normalised)
+);
+```
+
+⛔ **`value` and `value_normalised` are split for the reason `ldap_role_mappings` splits
+`group_dn` from `group_dn_normalised`**: the operator's spelling is what they recognise on screen,
+the normalised form is the only thing that may be compared. One column doing both means the same
+indicator can be entered twice and row order decides which one matches.
+
+```sql
+CREATE TABLE IF NOT EXISTS indicator_hits (
+    id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    indicator_id   UUID NOT NULL REFERENCES threat_indicators(id) ON DELETE RESTRICT,
+    device_id      UUID REFERENCES devices(id) ON DELETE SET NULL,
+    matched_field  TEXT NOT NULL,   -- 'url_hostname' | 'dst_ip' | 'src_ip'
+    observed_value TEXT NOT NULL,   -- what was ACTUALLY seen, never the indicator's own text
+    src_ip         INET,
+    src_user       TEXT,            -- NULL = the vendor reported none, NOT "no user"
+    dst_ip         INET,
+    action         TEXT,
+    log_class      TEXT,
+    log_subtype    TEXT,
+    hit_date       DATE NOT NULL,
+    hit_count      BIGINT NOT NULL,
+    first_seen_at  TIMESTAMPTZ NOT NULL,
+    last_seen_at   TIMESTAMPTZ NOT NULL,
+    CONSTRAINT indicator_hits_grain UNIQUE NULLS NOT DISTINCT
+      (indicator_id, device_id, src_ip, matched_field, observed_value, hit_date)
+);
+```
+
+⛔ **`UNIQUE NULLS NOT DISTINCT`, for the reason the rollups use it**: `device_id` is legitimately
+NULL for an unmatched sender ("Never invent one") and `src_ip` can be absent. With plain NULLS
+DISTINCT every flush inserts another "unknown device" row instead of incrementing one — and the
+usual workaround, a `'unknown'` sentinel, is the fabricated-value pattern this codebase bans.
+
+⛔ **`ON DELETE RESTRICT` on `indicator_id`, deliberately, and it needs an app-level guard.**
+CASCADE would destroy the evidence an indicator found when somebody tidies the list — the
+`config_retention` rule ("retention deleted the only copy" is strictly worse than a large
+database). But CLAUDE.md records that RESTRICT surfaces as an FK error naming an internal table, so
+the delete path must refuse by name and offer `is_enabled = false` instead — the same shape as
+`scopesEmptiedByDeviceDeletion()`.
+
+⛔ **`hit_date` is derived in the SERVER'S LOCAL ZONE.** The partitions are bounded at local
+midnight (+07) and the nightly jobs write `CURRENT_DATE`, which PostgreSQL also evaluates locally.
+A UTC-derived date puts every hit on the wrong day for 7 hours out of 24 — the exact bug
+`complianceTrend.js` shipped and v2.228.2 fixed. **Reuse `executiveSummary.js`'s `localDay()` or
+`complianceTrend.js`'s `isoDay`; do not write a third.**
+
+### The upsert
+
+```sql
+INSERT INTO indicator_hits (...) VALUES (...)
+ON CONFLICT ON CONSTRAINT indicator_hits_grain DO UPDATE SET
+  hit_count     = indicator_hits.hit_count + EXCLUDED.hit_count,
+  first_seen_at = LEAST(indicator_hits.first_seen_at, EXCLUDED.first_seen_at),
+  last_seen_at  = GREATEST(indicator_hits.last_seen_at, EXCLUDED.last_seen_at),
+  src_user      = COALESCE(EXCLUDED.src_user, indicator_hits.src_user),
+  action        = COALESCE(EXCLUDED.action, indicator_hits.action),
+  dst_ip        = COALESCE(EXCLUDED.dst_ip, indicator_hits.dst_ip);
+```
+
+⛔ **`COALESCE(EXCLUDED.x, existing)`, never a bare `EXCLUDED.x`** — the `vpn_sessions` rule: a
+field one event omits must not erase one an earlier event reported.
+⛔ `first_seen_at`/`last_seen_at` are **idempotent** under `LEAST`/`GREATEST`, so a spool replay
+cannot move them. `hit_count` is **not** idempotent and can over-count on a replay — by exactly as
+much as the replay duplicates rows in `syslog_events` itself, which is already the documented
+behaviour there ("storing evidence twice beats losing it once"). Say so in the column comment;
+do not present the count as exact.
+
+## The collector hook
+
+One insertion point, in `doFlush()` in `services/collector.js`, **after** `store.insertEvents`:
+
+```js
+const { stored, failedChunks, failedIndexes } = await store.insertEvents(pool, events);
+
+// ⛔ AFTER the insert, and only over the records the insert CONFIRMED.
+// A hit row is permanent and the event it describes is not, so a hit for a
+// record that never landed would outlive the only thing that could corroborate
+// it. `failedIndexes` already exists for exactly this kind of attribution
+// (v2.228.16) — no new spool marker is needed.
+if (!indicators.isEmpty()) {
+  const confirmed = failedIndexes && failedIndexes.size
+    ? events.filter((_, i) => !failedIndexes.has(i))
+    : events;
+  const hits = matchIndicators(confirmed, indicators);  // PURE: no pool, no clock
+  if (hits.length) await persistHits(pool, hits);
+}
+```
+
+⛔ **The match decision lives in a pure `lib/syslog/indicatorMatch.js`, not inline.**
+`services/collector.js` binds sockets at module load — `tests/moduleLoad.test.js` lists it
+parse-only — so any guard left inside it can only be asserted against its SOURCE TEXT, and this
+repo has twice watched that shape of assertion pass over an inverted guard. Same reason
+`spoolFile.js` was extracted.
+
+⛔ **The loader follows `buildDeviceMap`: refreshed on the same 5-minute cadence, and a FAILED
+refresh KEEPS THE PREVIOUS LIST rather than blanking it.** An empty list from a transient read
+error would silently switch the whole feature off with every signal still green. `[]` is an
+INSTRUCTION here, not an absence — the `ldapRoles.loadMappings` lesson, which THROWS for the same
+reason.
+
+⛔ **An expired indicator is dropped at LOAD time**, like `compliance_exceptions`' expiry, so no
+cron job can forget to run. An **unreadable** `expires_at` falls closed to expired and says why.
+
+## What is NOT ported from LogVault
+
+| | |
+|---|---|
+| **regex-per-message as the indicator matcher** | Indicators are set membership — a Map lookup. At ~1,000 events/sec a regex list per message is the wrong cost shape, and LogVault's `collector/safeRegex.js` exists *because* it learned that on the same hot path. The cheapest way to honour that lesson is not to put a regex there. |
+| **`safeRegex.js` itself** | Port it verbatim, and only, if operator free-text patterns are ever offered (not in any phase here). It is the hard-won file in LogVault — ReDoS write-gate, static screen, ramped empirical probe, compile cache, per-message budget, quarantine. ⛔ Never rewrite it; and note its own rule that a `skipped` pattern means NOT EVALUATED, never a non-match. |
+| **MITRE ATT&CK mapping** | LogVault's `mitreMapper.js` works and **matched 1 event in 1,556,353 over 7 days** there. Its ownership is also an unresolved contradiction on record (`logvault/memory/secvault-division-of-labor.md` assigns it to SecVault; LogVault built it anyway). Decide the owner before either product invests further. |
+| **UEBA entity baselines** | SecVault already has seasonal baselines and three registered detectors at device grain. A second definition of "is this anomalous" in one product is the duplication this codebase keeps finding; two implementations of one question eventually disagree and the wrong one is believed. |
+
+## Coverage — the caveat that must ship ON SCREEN, not in a comment
+
+⛔ **A clean watchlist is NOT proof of absence, and the surface must say so in words.** Measured
+2026-11-27:
+
+- **7 of 17 firewalls** send hostname-bearing logs with usable volume. 5 send nothing at all
+  (HRIS, IDC FW and ITC-SLY are healthy managed Palo Altos with no log-forwarding profile; PAKFood
+  has never sent syslog; StarUnion's format does not parse).
+- Palo Alto writes a URL row only for **`block-url` and `alert`** — 146,167 and 21,186 per 2 hours,
+  and **no plain-allow row exists**. So a hostname watchlist sees blocked and alerted requests, not
+  all web traffic.
+- ⛔ **State the two indicator types' coverage SEPARATELY, never averaged.** IP indicators read
+  `src_ip`/`dst_ip`, which every traffic row carries, so they reach materially more of the fleet
+  than the seven with hostname coverage. **Confirm the exact figure from `syslog_rollup_hourly`
+  before publishing it** — it is not yet measured, and one reassuring blended number covering two
+  very different coverage levels is the failure this paragraph exists to prevent.
+
+**Cheapest force multiplier, and it is not code:** the log-forwarding profile on HRIS, IDC FW and
+ITC-SLY. Three healthy managed Palo Altos forwarding no threat logs; fixing them roughly doubles
+the reach of everything below.
+
+## Phases
+
+### Phase 1 — one sitting. Startable immediately; no UI, no feeds, no sweep.
+
+`domain` and `ip` only, so `observed_value` always equals `value_normalised` and there is **no
+cardinality risk at all** — that is the whole reason the inexact types are Phase 2.
+
+1. The two tables in `lib/schema.sql` (after `devices`) + both grants in `lib/schema-grants.sql`.
+2. `lib/syslog/indicatorMatch.js` — pure. `normaliseHost()`, `normaliseIp()`, `matchIndicators()`.
+3. `lib/syslog/indicatorStore.js` — the loader (keep-previous-on-failure) and the upsert.
+4. The hook above in `doFlush()`.
+5. `tests/indicatorMatch.test.js`, and ⛔ **it must include the "could not measure" case**, not
+   only hit and miss: an event with a NULL `url_hostname`, an unparseable host, and an empty
+   indicator list must each produce **no hit and no fabricated zero**. That is the case that
+   regresses silently.
+6. `.ai-codex/schema.md` + `lib.md` + this file's status line, **in the same commit**.
+
+⛔ **Acceptance is an OUTCOME, not a passing test — and it needs two plants, because the two
+matchers can fail independently.** A test proves the matcher computes; only a live hit proves it is
+WIRED, which is the defect this repo names most often.
+- **IP:** plant an indicator for an address the fleet certainly talks to (a public DNS resolver, the
+  fleet's NTP target). `dst_ip` is on every traffic row, so a hit should appear within one flush.
+- **Hostname:** read ONE hostname out of a recent `block-url` row first (narrow `received_at`
+  window, `LIMIT 1`) and plant that. ⛔ A benign *allowed* domain would produce no hit however
+  correct the code is, because Palo Alto logs no plain-allow URL row — so picking the obvious test
+  value would certify a broken matcher as working.
+- Remove both plants afterwards; record the measured per-flush latency delta from
+  `syslog_ingest_stats`.
+
+### Phase 2 — the inexact types
+`domain_suffix`, `hostname_prefix` (the SleeperWidget indicators included bare prefixes
+`etailers.` `prompt.` `raceway.`), `cidr`. Suffix is a walk up the labels against the same Set;
+prefix is a small bounded loop, run only on the 1.3% of events carrying a hostname; CIDR buckets by
+prefix length, one masked lookup per distinct length.
+⛔ **These reintroduce cardinality risk** — one suffix indicator can match thousands of DGA
+subdomains in a day. Cap distinct `observed_value` per (indicator, device, day) and ⛔ **DISCLOSE
+the overflow on a sentinel row**, the `PER_SOURCE_CAP` rule: a truncated list that looks complete
+is the more insidious failure.
+
+### Phase 3 — the read surface
+Hit list, per-indicator and per-firewall, with the coverage sentence above rendered rather than
+implied. ⛔ Classify the route and page in `lib/deviceScopeCoverage.js` **in the same commit** or
+the build fails; it names device data, so `blocked` is the default-deny answer until it is
+scope-aware.
+
+### Phase 4 — the retro sweep, as a real job
+What was hand-run and abandoned on 2026-11-27 becomes a `background_jobs` type (that table already
+has progress, `progress_at` and a reaper). One day per batch, bounded by a statement timeout.
+⛔ **Each day is recorded `measured` or `unmeasured`, and a timed-out day is NEVER summed as
+clean** — 49 of 51 days are unmeasured today and the sweep's whole value is that it says so.
+
+### Phase 5 — free feeds (optional)
+abuse.ch URLhaus/Feodo, Spamhaus DROP — no paid dependency. ⛔ These are **not signed**, unlike the
+two hub feeds, so follow the `cloud_apps` catalogue pattern instead: a **per-source plausibility
+floor**, below which nothing is written or deleted and the sync reports failed. A truncated 200 must
+not be able to empty the watchlist. ⛔ An empty catalogue means UNKNOWN, never "no indicators".
+
+### Obligations triggered by the later phases
+- An `indicator_hit` work-queue source would be the **fourteenth**, and CLAUDE.md's Work Queue
+  section says in terms that the "THIRTEEN" sentence is the one to correct — in the same commit.
+  `tests/workQueue.test.js` pins the source keys and will fail the build on the new one.
+- An outbound alert type goes in `notificationDispatch.js`'s `ALERT_TYPES` with a stable natural
+  key and a `cleared_at`, so a re-occurrence can re-notify.
+- ⛔ A hit is `measured` evidence, so it MAY reach `act_now` — unlike almost everything else added
+  recently. That is correct: an observed contact with a known indicator is an observation, not an
+  inference. But the coverage caveat means the ABSENCE of hits may never render as an all-clear.

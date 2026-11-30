@@ -210,6 +210,22 @@ printed inside it, and nothing was scheduled to go back.
   shipped, which is the same drift three times over in one paragraph. Its tracking table
   carries each item's state and the SQL to re-measure; `.ai-codex/roadmap.md` is the living plan
 
+- `.ai-codex/indicator-watchlist-proposal.md` — ⛔ **PROPOSAL ONLY (not built), raised 2026-11-30.**
+  An indicator/IOC watchlist matched AT INGEST in the collector, writing a permanent `indicator_hits`
+  row. Adapted from LogVault's `collector/correlationEngine.js` + `alert_rules` — the architecture, not
+  its regex-on-message matcher, which at ~1,000 events/sec is the wrong cost shape (`safeRegex.js` there
+  exists because LogVault learned that on the same hot path). ⛔ **The gap is MEASURED**: on 2026-11-27 a
+  single question — has anything contacted these domains — cost 4m15s–10m+ PER DAY of history over
+  `syslog_events.url_hostname`, which has no index and no rollup, and was abandoned after 2 of 51 days.
+  ⛔ **The point is PERMANENCE, not speed**: `url_hostname` dies with the partitions, so the question
+  becomes permanently unanswerable, while a hit row accumulates history. ⛔ Write cost on a clean fleet
+  is ZERO — nothing is written unless an indicator matches. ⛔ **A clean watchlist is NOT proof of
+  absence** (7 of 17 firewalls send hostname-bearing logs; Palo Alto logs no plain-allow URL row), and
+  the IP and hostname coverage figures are reported separately, never averaged. **This line's phrase is
+  retired the moment Phase 1's two tables and collector hook are on `main` — correct it, and the file's
+  own status line, in the SAME commit.** The five entries above record what happens otherwise. Tracked
+  as `.ai-codex/roadmap.md` row 71
+
 ### Maintaining the index — MANDATORY
 
 A stale index is worse than none — it sends sessions confidently to the wrong place, and on a
