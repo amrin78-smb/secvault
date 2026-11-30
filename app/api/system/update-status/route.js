@@ -7,6 +7,12 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.239.2': [
+    'Internal safety checks only \u2014 no change to any screen, report or figure.',
+    'Two of SecVault\u0027s own build-time checks were found to be inspecting far less than they appeared to. One skipped every single database write of the kind used to record advisories, CVE assessments and audit findings; it now covers 609 of 691 statements instead of 583, and found no actual errors.',
+    'The other was reading only a minority of the files it claimed to check. It now reads 34 of 48 instead of 13, and the 19 real problems it uncovered are recorded individually so they can be fixed one at a time and cannot be added to.',
+    'Both now print how much they examined and how much they skipped, and fail if that coverage ever drops. A check that quietly inspects nothing used to look identical to one that found nothing.',
+  ],
   '2.239.1': [
     'Fixed a fault that could lose up to 500 recorded watchlist matches at once. If an internal field arrived in an unexpected form, the saved record disagreed with the key it was filed under, and the database rejected the whole batch \u2014 and watchlist matches are the one record here that cannot be rebuilt afterwards, because the raw logs have expired by then.',
     'Not reachable from any firewall log, and no match has ever been lost: it needed a fault inside SecVault itself. Found by deliberately attacking the code rather than by anything going wrong.',
