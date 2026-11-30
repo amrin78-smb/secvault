@@ -321,6 +321,28 @@ GRANT SELECT ON TABLE custom_reports TO nocvault_readonly;
 GRANT SELECT ON TABLE os_branch_cycles TO claude_readonly;
 GRANT SELECT ON TABLE os_branch_cycles TO nocvault_readonly;
 
+-- Indicator watchlist (Phase 8d Phase 1). `threat_indicators` is a curated
+-- list of domains and addresses to watch for -- operator- or feed-supplied,
+-- no secret and no device data.
+--
+-- `indicator_hits` DOES carry personal data: src_user, src_ip and the
+-- observed hostname. It is granted anyway, and the reason is a PRECEDENT
+-- rather than a judgement that the data is harmless: `syslog_events` itself
+-- is granted to both roles 100-odd lines above and already carries exactly
+-- those three fields, so a hit row is a derived SUBSET of what these roles can
+-- already read. This introduces no new class of exposure.
+--
+-- ⛔ THE HTTP SURFACE IS A SEPARATE DECISION AND MUST BE STRICTER. When the
+-- Phase 3 read surface lands, gate it on `view_log_search` like /logs -- which
+-- CLAUDE.md gates for precisely this data ("raw syslog carries usernames,
+-- internal addresses and URLs") -- NOT on the fact that a diagnostics role can
+-- read the table. A readonly database role is reachable only by someone with
+-- the credential; an API route is reachable by every signed-in operator.
+GRANT SELECT ON TABLE threat_indicators TO claude_readonly;
+GRANT SELECT ON TABLE threat_indicators TO nocvault_readonly;
+GRANT SELECT ON TABLE indicator_hits TO claude_readonly;
+GRANT SELECT ON TABLE indicator_hits TO nocvault_readonly;
+
 -- ⛔ Drop the readonly password out of the session. It was set with
 -- is_local=false so it would survive to the DO block above; without this it
 -- would stay readable via current_setting() for the rest of the connection.

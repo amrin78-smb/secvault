@@ -3308,3 +3308,147 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_os_branch_cycles
   ON os_branch_cycles (vendor, product, cycle);
 CREATE INDEX IF NOT EXISTS idx_os_branch_cycles_product
   ON os_branch_cycles (product, cycle);
+
+-- ===========================================================================
+-- INDICATOR WATCHLIST (Phase 8d, Phase 1) -- .ai-codex/indicator-watchlist-proposal.md
+-- ===========================================================================
+-- An indicator (IOC) list matched AT INGEST in services/collector.js, where
+-- every event is already parsed and in memory, writing a PERMANENT hit row.
+--
+-- /!\ WHY AT INGEST RATHER THAN AT HUNT TIME, measured 2026-11-27: asking
+-- "has anything on this fleet contacted these domains" over
+-- syslog_events.url_hostname -- which has NO INDEX and NO ROLLUP -- cost
+-- 4m15s to 10m+ PER DAY of history and was abandoned after 2 of 51 days.
+-- /!\ The decisive property is PERMANENCE, not speed. url_hostname dies with
+-- the partitions, so the question becomes permanently unanswerable; a hit row
+-- is ~150 bytes and accumulates history from the day the list exists.
+-- /!\ WRITE COST ON A CLEAN FLEET IS ZERO. Nothing is written unless an
+-- indicator matches, unlike the rollups, which write continuously whatever
+-- happens. This feature's cost scales with FINDINGS, not with traffic.
+--
+-- /!\ A CLEAN WATCHLIST IS NOT PROOF OF ABSENCE, and anything querying these
+-- tables directly must say so. Measured 2026-11-27: only 7 of 17 firewalls
+-- send hostname-bearing logs with usable volume, and Palo Alto writes a URL
+-- row only for `block-url` and `alert` -- NO PLAIN-ALLOW ROW EXISTS. Zero rows
+-- here means "not seen on the firewalls that report, for requests that were
+-- blocked or alerted", never "it did not happen".
+--
+-- /!\ Phase 1 is EXACT MATCH ONLY ('domain', 'ip'), so observed_value always
+-- equals value_normalised and there is no cardinality risk at all. The inexact
+-- types (domain_suffix, hostname_prefix, cidr) are Phase 2 precisely because
+-- one suffix indicator can match thousands of DGA subdomains in a day and
+-- needs a cap whose overflow is DISCLOSED.
+--
+-- /!\ Both tables need an explicit per-table GRANT SELECT for claude_readonly
+-- AND nocvault_readonly in lib/schema-grants.sql -- never a blanket grant.
+-- Neither holds a secret, so neither needs the device_credentials exclusion.
+
+-- The watchlist itself.
+--
+-- /!\ `value` and `value_normalised` are SPLIT for the reason
+-- ldap_role_mappings splits group_dn from group_dn_normalised: the operator's
+-- own spelling is what they recognise on screen, and the normalised form is
+-- the only thing that may ever be compared. One column doing both jobs means
+-- the same indicator can be stored twice and row order decides which matches.
+--
+-- /!\ `severity` IS NULLABLE AND NULL MEANS UNRATED. Never defaulted -- an IOC
+-- list frequently publishes no severity, and inventing one is the
+-- hit_count DEFAULT 0 bug in a column nobody would think to check.
+--
+-- /!\ `expires_at` is evaluated at LOAD TIME by indicatorStore.loadIndicatorRows,
+-- not by a cron job, so a lapsed indicator stops matching the moment it lapses
+-- -- the same call compliance_exceptions makes about its own mandatory expiry.
+CREATE TABLE IF NOT EXISTS threat_indicators (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  indicator_type TEXT NOT NULL,
+  value TEXT NOT NULL,
+  value_normalised TEXT NOT NULL,
+  label TEXT,
+  source TEXT,
+  reference TEXT,
+  severity TEXT,
+  is_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  expires_at TIMESTAMPTZ,
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT uq_threat_indicators UNIQUE (indicator_type, value_normalised)
+);
+CREATE INDEX IF NOT EXISTS idx_threat_indicators_enabled
+  ON threat_indicators (indicator_type) WHERE is_enabled;
+
+-- One row per (indicator, firewall, source address, matched field, observed
+-- value, LOCAL day). PERMANENT -- it outlives the partitions that produced it,
+-- which is the whole point.
+--
+-- /!\ ON DELETE RESTRICT on indicator_id is DELIBERATE: CASCADE would destroy
+-- the evidence an indicator found the moment somebody tidies the list, which
+-- is the configRetention rule ("retention deleted the only copy" is strictly
+-- worse than a large database). It needs an app-level NAMED REFUSAL offering
+-- is_enabled = false instead, because a bare RESTRICT surfaces as an FK error
+-- naming an internal table -- the same shape as
+-- scopesEmptiedByDeviceDeletion().
+--
+-- /!\ device_id is NULL for an unmatched sender. NEVER INVENT ONE -- an
+-- unmanaged firewall whose traffic hits an indicator is a finding, not noise.
+--
+-- /!\ src_user NULL means the vendor reported none, NOT "no user". Measured
+-- 2026-11-27: src_user was NULL on 0 of 22,765 Palo Alto URL rows, i.e. on
+-- exactly the rows this feature matches most often.
+--
+-- /!\ hit_date IS DERIVED IN THE SERVER'S LOCAL ZONE via the SHARED isoDay()
+-- from lib/engines/complianceTrend.js -- never toISOString(), and never a
+-- third local-day implementation. The nightly jobs write CURRENT_DATE, which PostgreSQL also
+-- evaluates locally; a UTC-derived key misfiles every hit for 7 hours out of
+-- 24. That is the bug complianceTrend.js shipped and v2.228.2 fixed, and
+-- CLAUDE.md requires a third reader of a DATE column to reuse one of the two
+-- existing implementations rather than write another.
+--
+-- /!\ THE REASON ABOVE IS `CURRENT_DATE`, NOT THE PARTITIONS, AND AN EARLIER
+-- DRAFT OF THIS COMMENT ARGUED IT FROM THE PARTITIONS AND WAS WRONG. Measured
+-- on production 2026-11-30: the partition NAME is built from UTC date parts
+-- while the emitted bound is a ZONE-LESS literal that PostgreSQL resolves in
+-- the session TimeZone (Asia/Bangkok), so syslog_events_20261130 really covers
+-- '2026-11-30 00:00:00+07' -> '2026-12-01 00:00:00+07'. A local hit_date
+-- therefore AGREES with the bounds -- but do not rest this decision on that,
+-- because the partition zone is an open question (roadmap row 72) and the
+-- CURRENT_DATE reason cannot expire.
+--
+-- /!\ UNIQUE NULLS NOT DISTINCT, for the reason the rollups use it: device_id
+-- and src_ip are honestly nullable, and with plain NULLS DISTINCT every flush
+-- inserts another "unknown device" row instead of incrementing one. The usual
+-- workaround -- an 'unknown' sentinel -- is the fabricated-value pattern this
+-- schema bans everywhere else.
+--
+-- /!\ first_seen_at/last_seen_at are IDEMPOTENT under the upsert's
+-- LEAST/GREATEST, so a spool replay cannot move them. hit_count is NOT
+-- idempotent: a replay over-counts it by exactly as much as the replay
+-- duplicates rows in syslog_events itself, which is already that table's
+-- documented behaviour ("storing evidence twice beats losing it once"). Read
+-- the timestamps as exact and the count as approximate in that one direction.
+CREATE TABLE IF NOT EXISTS indicator_hits (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  indicator_id UUID NOT NULL REFERENCES threat_indicators(id) ON DELETE RESTRICT,
+  device_id UUID REFERENCES devices(id) ON DELETE SET NULL,
+  matched_field TEXT NOT NULL,
+  observed_value TEXT NOT NULL,
+  src_ip INET,
+  src_user TEXT,
+  dst_ip INET,
+  action TEXT,
+  log_class TEXT,
+  log_subtype TEXT,
+  hit_date DATE NOT NULL,
+  hit_count BIGINT NOT NULL,
+  first_seen_at TIMESTAMPTZ NOT NULL,
+  last_seen_at TIMESTAMPTZ NOT NULL,
+  CONSTRAINT indicator_hits_grain UNIQUE NULLS NOT DISTINCT
+    (indicator_id, device_id, src_ip, matched_field, observed_value, hit_date)
+);
+-- The two reads a surface will make: "what is new" and "everything for this
+-- indicator". Both are cheap -- this table is sized by findings, not traffic.
+CREATE INDEX IF NOT EXISTS idx_indicator_hits_recent
+  ON indicator_hits (last_seen_at DESC);
+CREATE INDEX IF NOT EXISTS idx_indicator_hits_indicator
+  ON indicator_hits (indicator_id, hit_date DESC);
+CREATE INDEX IF NOT EXISTS idx_indicator_hits_device
+  ON indicator_hits (device_id, hit_date DESC) WHERE device_id IS NOT NULL;

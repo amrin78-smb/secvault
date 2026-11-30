@@ -6,7 +6,7 @@ an already-deployed table) + `lib/schema-grants.sql` (readonly roles, applied se
 PostgreSQL 16. All PKs are `UUID DEFAULT gen_random_uuid()` except `settings` (TEXT key-value PK).
 No `SERIAL` anywhere — a deliberate choice, see "Known schema debt" below.
 
-69 tables total in `lib/schema.sql` (`grep -c "^CREATE TABLE IF NOT EXISTS"` — recount rather than
+77 tables total in `lib/schema.sql` (`grep -c "^CREATE TABLE IF NOT EXISTS"` — recount rather than
 trusting this line; it read 36 for a long stretch while the file held far more, and `segmentation_intents`
 is still not written up below). Dense format per table:
 ```
@@ -293,7 +293,7 @@ message        TEXT NOT NULL          -- the raw line, always kept even when not
 ```
 **Columns added 2026-09-08**: `log_subtype`, `src_user`, `src_country`, `dst_country`, `url_category`, `url_hostname`, `threat_name`, `threat_severity` — all nullable, all extracted from logs both vendors were already sending. ⛔ Each needed its own `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`: the `CREATE TABLE IF NOT EXISTS` guards the TABLE only, so a deployed server would otherwise keep the old shape while the diff still looked correct. ⛔ They populate GOING FORWARD ONLY — rows stored before the deploy keep NULL and must not be backfilled with a guess; the raw `message` is still there for anyone who wants to re-derive them deliberately.
 
-PARTITIONED BY RANGE (received_at), one partition per UTC day, ~7 days retained.
+PARTITIONED BY RANGE (received_at), one partition per day — ⛔ **UTC-NAMED BUT LOCALLY BOUNDED**, measured 2026-11-30: `syslog_events_20261130` is `FOR VALUES FROM ('2026-11-30 00:00:00+07')`. This line said "per UTC day"; see the indicator-watchlist entry below and `roadmap.md` row 72. ~7 days retained.
 ⛔ Aged out by **DROPPING the partition**, never DELETE — at ~93M rows/day a DELETE costs more WAL
 and vacuum than the ingest and does not reclaim space. See `lib/syslog/eventStore.js`.
 
@@ -425,6 +425,168 @@ and the failure string carries the reason (`udp/514: bind EADDRINUSE 0.0.0.0:514
 to go and look at.
 
 ⛔ **No retention.** Restarts are a handful per year, so this stays in the low hundreds of rows.
+
+### threat_indicators / indicator_hits   (indicator watchlist Phase 1, added 2026-11-30)
+
+The IOC watchlist, and the permanent hit rows it produces, matched **AT INGEST** instead of by a
+hunt-time sweep. Roadmap row 71 carries the measured justification; the full design and the later
+phases are in `.ai-codex/indicator-watchlist-proposal.md`. The decision is
+`lib/syslog/indicatorMatch.js` (pure); the reads and the upsert are `lib/syslog/indicatorStore.js`.
+
+⛔ **PHASE 1 IS THESE TWO TABLES AND THOSE TWO MODULES, AND NOTHING ELSE.** No UI, no API route, no
+work-queue source, no alert type, no feed. A reader looking for the surface that renders these rows
+will not find one — today they are reachable only by SQL, which is why the coverage caveat at the
+bottom of this entry matters here and not only on a future page.
+
+```
+threat_indicators
+id                UUID PK DEFAULT gen_random_uuid()
+indicator_type    TEXT NOT NULL      -- Phase 1: 'domain' | 'ip' ONLY; the inexact types are Phase 2
+value             TEXT NOT NULL      -- the operator's own spelling, kept for display
+value_normalised  TEXT NOT NULL      -- THE MATCH KEY: lowercased, port and path stripped
+label             TEXT               -- 'SleeperWidget C2'
+source            TEXT               -- 'operator' or a feed name; NULL = provenance unknown
+reference         TEXT               -- the advisory this came from
+severity          TEXT               -- ⛔ NULL = UNRATED, never defaulted: nobody published one
+is_enabled        BOOLEAN NOT NULL DEFAULT TRUE
+expires_at        TIMESTAMPTZ        -- NULL = no expiry. Evaluated at LOAD time; there is no cron job
+created_by        TEXT
+created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+CONSTRAINT uq_threat_indicators UNIQUE (indicator_type, value_normalised)
+```
+Index: `idx_threat_indicators_enabled ON (indicator_type) WHERE is_enabled`.
+
+⛔ **`value` and `value_normalised` ARE SPLIT for the reason `ldap_role_mappings` splits `group_dn`
+from `group_dn_normalised`**: the operator's spelling is what they recognise on screen, and the
+normalised form is the only thing that may ever be compared. One column doing both jobs means the
+same indicator can be stored twice and row order decides which copy matches.
+
+```
+indicator_hits        -- PERMANENT, and that is the whole point: it outlives the partitions
+id             UUID PK DEFAULT gen_random_uuid()
+indicator_id   UUID NOT NULL -> threat_indicators(id) ON DELETE RESTRICT
+device_id      UUID -> devices(id) ON DELETE SET NULL  -- NULL = unmatched sender. NEVER invent one
+matched_field  TEXT NOT NULL      -- 'url_hostname' | 'dst_ip' | 'src_ip'
+observed_value TEXT NOT NULL      -- what was ACTUALLY seen, never the indicator's own text
+src_ip, dst_ip INET
+src_user       TEXT               -- NULL = the vendor reported none, NOT "no user"
+action, log_class, log_subtype TEXT
+hit_date       DATE NOT NULL      -- the SERVER'S LOCAL day -- see the two notes below
+hit_count      BIGINT NOT NULL
+first_seen_at  TIMESTAMPTZ NOT NULL
+last_seen_at   TIMESTAMPTZ NOT NULL
+CONSTRAINT indicator_hits_grain UNIQUE NULLS NOT DISTINCT
+  (indicator_id, device_id, src_ip, matched_field, observed_value, hit_date)
+```
+Indexes: `idx_indicator_hits_recent (last_seen_at DESC)`, `idx_indicator_hits_indicator
+(indicator_id, hit_date DESC)`, `idx_indicator_hits_device (device_id, hit_date DESC) WHERE
+device_id IS NOT NULL` — the two reads a surface will make ("what is new", "everything for this
+indicator"), both cheap because this table is sized by FINDINGS, not by traffic.
+
+⛔ **WRITE COST IS ZERO ON A CLEAN FLEET.** Nothing is written unless an indicator matches, which is
+what makes this unlike every rollup beside it: those write continuously whatever happens. The
+footprint scales with findings, so an empty table is the expected steady state and is not evidence
+that the matcher is broken — see the acceptance note in `lib.md`.
+
+⛔ **`UNIQUE NULLS NOT DISTINCT`, for the reason the rollups above use it.** `device_id` is
+legitimately NULL for an unmatched sender and `src_ip` can be absent, and under plain NULLS DISTINCT
+every flush inserts another "unknown device" row instead of incrementing one. The usual workaround —
+an `'unknown'` sentinel — is the fabricated-value pattern this schema bans everywhere else.
+
+⛔ **`ON DELETE RESTRICT` ON `indicator_id` IS DELIBERATE, AND IT OWES AN APP-LEVEL REFUSAL.**
+CASCADE would destroy the evidence an indicator found the moment somebody tidies the watchlist —
+`configRetention`'s rule that "retention deleted the only copy" is strictly worse than a large
+database. But CLAUDE.md records that a bare RESTRICT surfaces as a raw FK error naming an internal
+table, so the delete path must refuse BY NAME and offer `is_enabled = false` instead, the same shape
+as `scopesEmptiedByDeviceDeletion()`. Phase 1 ships no delete path, so that guard is owed by
+whoever writes the first one.
+
+⛔ **`hit_date` IS THE SERVER'S LOCAL DAY, DERIVED VIA THE SHARED `isoDay()` FROM
+`lib/engines/complianceTrend.js` — never `toISOString()`, and never a third implementation.** This
+is the bug `complianceTrend.js` shipped and v2.228.2 fixed, and CLAUDE.md requires a third reader of
+a DATE column to reuse one of the two existing local-day functions rather than write another. The
+reason it must be LOCAL is that every other DATE in this database is: the nightly jobs write
+`CURRENT_DATE`, which PostgreSQL evaluates in the server's own zone, and `node-cron` fires them in
+that same zone. On the reference deployment (UTC+7) a UTC-derived key misfiles every hit between
+local 00:00 and 07:00 — **7 hours out of every 24** — onto the previous day, where it silently
+disagrees with `fleet_dashboard_snapshots.snapshot_date` and with the hit's own `first_seen_at`.
+
+⛔ **AND THE PARTITION CLAIM EITHER SIDE OF THIS WAS WRONG IN BOTH DIRECTIONS — MEASURED ON
+PRODUCTION 2026-11-30 AND NOW SETTLED.** The proposal and `schema.sql` justified the local day by
+saying the partitions are "bounded at local midnight (+07)"; a review of `eventStore.js` then
+corrected that to "partitioned per **UTC** day" on the strength of `partitionNameFor()` being
+`getUTCFullYear/Month/Date`. **Both halves were half right, and the catalog settles it:**
+
+```
+SHOW TimeZone;                                    -> Asia/Bangkok
+pg_get_expr(relpartbound) on syslog_events_20261130
+  -> FOR VALUES FROM ('2026-11-30 00:00:00+07') TO ('2026-12-01 00:00:00+07')
+```
+
+— the partition **NAME** is built from UTC date parts, and the partition **BOUND** is
+**local midnight (+07)**. `buildPartitionSql` emits a **zone-less** literal
+(`FOR VALUES FROM ('2026-11-30')`), which PostgreSQL resolves in the session's `TimeZone`, and this
+server's is `Asia/Bangkok`. So the name says one day and the range covers another, offset by 7
+hours.
+
+⛔ **THE CONSEQUENCE FOR `hit_date` IS THE OPPOSITE OF WHAT THE CORRECTION SAID**: a local
+`hit_date` AGREES with the partition bounds rather than disagreeing with them by 7 hours. It is
+still chosen for the `CURRENT_DATE` reason above — that reason is independent of the partitions and
+cannot expire — but nothing here is an argument for converting it to UTC, and doing so would
+reintroduce v2.228.2 across this whole table.
+
+⛔ **`lib.md`'s STATED SAFETY PROPERTY DOES NOT HOLD, AND THAT IS NOT THIS FEATURE'S BUG TO
+FIX.** It says the partitions are "**UTC** so a boundary is the same instant everywhere and does not
+move under DST". As deployed, the boundary is whatever the database's `TimeZone` makes it, so it is
+NOT the same instant everywhere and WOULD move under DST in a zone that observes it. **Not a live
+defect**: `ensurePartitions` keeps a rolling yesterday/today/tomorrow window around `now`, so the
+partition an arriving event needs always exists, and the 7-hour skew is masked by that window rather
+than being absent. Recorded as `roadmap.md` row 72 — the fix is one explicit zone in the DDL, and
+choosing WHICH zone changes where every existing boundary falls, so it is its own decision and not a
+drive-by.
+
+⛔ **THE TIMESTAMPS ARE IDEMPOTENT AND `hit_count` IS NOT.** `first_seen_at`/`last_seen_at` are
+merged with `LEAST`/`GREATEST`, so a spool replay cannot move them. `hit_count` is summed, so a
+replay over-counts it by exactly as much as the replay duplicates rows in `syslog_events` itself,
+which is already that table's documented behaviour ("storing evidence twice beats losing it once").
+Read the timestamps as exact and the count as approximate IN THAT ONE DIRECTION; no consumer may
+present it as a precise number of requests.
+
+⛔ **The upsert sets the non-grouping fields with `COALESCE(EXCLUDED.x, indicator_hits.x)`, never a
+bare `EXCLUDED.x`** — the `vpn_sessions` rule: a field one event omits must not erase one an earlier
+event reported.
+
+⛔ **PHASE 1 IS EXACT MATCH ONLY, AND THAT IS WHAT MAKES THE GRAIN SAFE.** With `domain` and `ip`
+only, `observed_value` always equals the indicator's `value_normalised`, so there is no cardinality
+risk at all. `domain_suffix` / `hostname_prefix` / `cidr` are Phase 2 precisely because one suffix
+indicator can match thousands of DGA subdomains in a day — those need a cap per (indicator, device,
+day) whose overflow is DISCLOSED on a sentinel row, the `PER_SOURCE_CAP` rule.
+
+⛔ **ZERO ROWS IS NOT PROOF OF ABSENCE, AND A READER QUERYING THESE TABLES DIRECTLY GETS NO
+COVERAGE STATEMENT.** Measured 2026-11-27: only **7 of 17 firewalls** send hostname-bearing logs
+with usable volume, and Palo Alto writes a URL row only for `block-url` and `alert` — **no
+plain-allow row exists** — so a `url_hostname` watchlist sees blocked and alerted requests, not all
+web traffic. IP indicators read `src_ip`/`dst_ip`, which every traffic row carries, so they reach
+materially more of the fleet; ⛔ **state the two types' coverage SEPARATELY and never average them**
+into one reassuring number. Any future surface must render that in words.
+
+Both tables are granted `SELECT` to `claude_readonly` AND `nocvault_readonly` in
+`lib/schema-grants.sql` — per-table, never a blanket grant. Neither holds a SECRET, so neither needs
+the `device_credentials` exclusion treatment.
+
+⛔ **BUT `indicator_hits` DOES CARRY PERSONAL DATA** — `src_user`, `src_ip` and the observed hostname
+— **and it is granted on PRECEDENT, not on a judgement that the data is harmless**: `syslog_events`
+is already granted to both roles and already carries exactly those three fields, so a hit row is a
+derived SUBSET of what these roles can read today and introduces no new class of exposure.
+⛔ **THE HTTP SURFACE IS A SEPARATE DECISION AND MUST BE STRICTER.** When the Phase 3 read surface
+lands, gate it on **`view_log_search`** like `/logs`, which CLAUDE.md gates for precisely this data
+("raw syslog carries usernames, internal addresses and URLs") — NEVER on the fact that a diagnostics
+role can read the table. A readonly database role is reachable only by someone holding the
+credential; an API route is reachable by every signed-in operator. ⛔ And because it names device
+data, that route and page also owe a `lib/deviceScopeCoverage.js` classification in the SAME commit
+that creates them, or the build fails; `blocked` is the default-deny answer until they are
+scope-aware.
+
 ### config_backups
 ```
 id                UUID PK DEFAULT gen_random_uuid()

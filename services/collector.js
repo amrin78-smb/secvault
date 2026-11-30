@@ -95,6 +95,12 @@ const awaitBind = (ready, protocol, port) => awaitBindRaw(ready, protocol, port,
 const store = require('../lib/syslog/eventStore');
 const { parsePortList } = require('../lib/syslog/collectorConfig');
 const {
+  buildIndicatorIndex,
+  matchEvent,
+  aggregateHits,
+} = require('../lib/syslog/indicatorMatch');
+const { loadIndicatorRows, persistHits } = require('../lib/syslog/indicatorStore');
+const {
   runRollupMaintenance, trimDetailRollups, trimIngestStats, refreshThreatRollup,
 } = require('../lib/syslog/rollups');
 
@@ -220,6 +226,16 @@ let received = 0;
 let flushing = false;
 let shuttingDown = false;
 let deviceByIp = new Map();   // source_ip -> device_id, refreshed periodically
+
+// The indicator watchlist, refreshed on the same cadence as the device map.
+// ⛔ `indicatorsLoadedAt` IS NOT DECORATION. An empty index has TWO causes --
+// nobody has added an indicator, or we have never managed to read the list --
+// and they are opposite facts: the first is a fleet with nothing to hunt for,
+// the second is a feature that is silently off. NULL means never loaded.
+// .ai-codex/indicator-watchlist-proposal.md requires the Phase 3 surface to
+// report these apart; this is where the distinction is kept.
+let indicatorIndex = buildIndicatorIndex([]);
+let indicatorsLoadedAt = null;
 let spoolCorrupt = 0;     // spool records skipped for an unreadable timestamp
 // ⛔ AN UNREADABLE SPOOL DIRECTORY USED TO READ AS AN EMPTY ONE. Three
 // separate readdir calls swallowed their error and returned a value meaning
@@ -311,6 +327,35 @@ async function refreshDeviceMap() {
     // Keep the previous map rather than blanking it: a transient DB blip must
     // not turn every event into an unattributed one.
     log(`WARN device map refresh failed, keeping previous (${deviceByIp.size} entries): ${err.message}`);
+  }
+}
+
+// Sibling of refreshDeviceMap, and it follows the same rule for the same
+// reason: a FAILED refresh KEEPS THE PREVIOUS LIST rather than blanking it.
+// ⛔ loadIndicatorRows THROWS on a read failure and never returns [] -- an
+// empty array here is an INSTRUCTION to match nothing, so a transient blip
+// resolving to [] would switch the watchlist off with every signal still
+// green. That is the ldapRoles.loadMappings lesson; the throw is what lets
+// this function tell the two apart.
+async function refreshIndicators() {
+  try {
+    const rows = await loadIndicatorRows(pool, new Date());
+    const next = buildIndicatorIndex(rows);
+    // ⛔ A ROW THE INDEX COULD NOT USE IS AN INDICATOR THE OPERATOR BELIEVES
+    // IS ARMED AND IS NOT -- an unknown type, or a value that would not
+    // normalise. buildIndicatorIndex skips it by design and has nowhere to say
+    // so, so the disclosure happens here, by difference. Never silent.
+    const skipped = rows.length - next.size;
+    if (skipped > 0) {
+      log(`WARN indicator watchlist: ${skipped} of ${rows.length} row(s) unusable and NOT armed `
+        + '(unreadable value or unknown type) - they will never match anything');
+    }
+    indicatorIndex = next;
+    indicatorsLoadedAt = new Date();
+  } catch (err) {
+    log('WARN indicator watchlist refresh failed, keeping previous '
+      + `(${indicatorIndex.size} armed, last loaded `
+      + `${indicatorsLoadedAt ? indicatorsLoadedAt.toISOString() : 'NEVER'}): ${err.message}`);
   }
 }
 
@@ -407,6 +452,51 @@ async function processSpoolFile(file) {
 
   const events = records.map(toEvent);
   const { stored, failedChunks, failedIndexes } = await store.insertEvents(pool, events);
+
+  // ── Indicator watchlist ────────────────────────────────────────────────
+  // ⛔ AFTER the insert, and only over the records the insert CONFIRMED. A
+  // hit row is PERMANENT and the event it describes is not, so a hit for a
+  // record that never landed would outlive the only thing that could
+  // corroborate it. `failedIndexes` exists for exactly this attribution.
+  //
+  // ⛔ IT IS AN ARRAY, NOT A SET. An earlier draft of this hook called
+  // `.has()` on it (always false -- every record would have been matched,
+  // including the failed ones), and `.includes()` per event would be O(n²) on
+  // a 400k batch.
+  //
+  // ⛔ WRAPPED, AND THE ASYMMETRY IS THE REASON. A throw here would escape
+  // before the spool lifecycle below, so the file would be replayed and every
+  // event in it RE-INSERTED -- the primary key is (received_at, id) with id
+  // BIGSERIAL, so nothing dedupes them. Losing one hit row costs an
+  // observation that the next occurrence or a retro sweep can recover;
+  // duplicating a batch corrupts every count derived from it. Never let a
+  // watchlist fault reach the ingest path's own durability.
+  if (!indicatorIndex.isEmpty()) {
+    try {
+      const skip = failedIndexes.length ? new Set(failedIndexes) : null;
+      const raw = [];
+      for (let i = 0; i < events.length; i += 1) {
+        if (skip && skip.has(i)) continue;
+        const hits = matchEvent(events[i], indicatorIndex);
+        for (let h = 0; h < hits.length; h += 1) raw.push(hits[h]);
+      }
+      if (raw.length > 0) {
+        const { rows, undatable } = aggregateHits(raw);
+        // ⛔ DROPPED, NOT DATED. A hit whose timestamp is unreadable cannot be
+        // filed under a guessed day, and it must not vanish quietly either.
+        if (undatable > 0) {
+          log(`WARN indicator watchlist: ${undatable} hit(s) had no readable timestamp `
+            + '- DROPPED rather than dated');
+        }
+        if (rows.length > 0) {
+          const { written } = await persistHits(pool, rows);
+          log(`indicator watchlist: ${written} hit row(s) from ${raw.length} match(es)`);
+        }
+      }
+    } catch (err) {
+      log(`WARN indicator watchlist match/persist failed for this batch: ${err.message}`);
+    }
+  }
 
   if (failedChunks === 0) {
     fs.unlinkSync(file);          // ONLY on full success
@@ -1284,6 +1374,10 @@ async function main() {
   await maintenance();
   await refreshDeviceMap();
   log(`device map: ${deviceByIp.size} source address(es) resolvable`);
+  await refreshIndicators();
+  // ⛔ Reports "NEVER loaded" distinctly from "0 armed". See indicatorsLoadedAt.
+  log(`indicator watchlist: ${indicatorIndex.size} indicator(s) armed`
+    + (indicatorsLoadedAt ? '' : ' - WARNING: the list has NEVER been read, so nothing can match'));
   for (const p of UDP_PORTS.rejected) log(`WARN ignoring invalid SYSLOG_UDP_PORT entry '${p}'`);
   for (const p of TCP_PORTS.rejected) log(`WARN ignoring invalid SYSLOG_TCP_PORT entry '${p}'`);
   // ⛔ BIND FIRST. A startup backlog is drained by the ordinary flush cycle,
@@ -1415,6 +1509,7 @@ async function main() {
     60 * 60 * 1000,
   );
   const mapTimer = setInterval(() => { refreshDeviceMap(); }, 5 * 60 * 1000);
+  const indicatorTimer = setInterval(() => { refreshIndicators(); }, 5 * 60 * 1000);
   const maintTimer = setInterval(() => { maintenance(); }, 60 * 60 * 1000);
   const rollupTimer = setInterval(() => { rollupCycle(false); }, ROLLUP_INTERVAL_MIN * 60 * 1000);
   const rollupWideTimer = setInterval(() => { rollupCycle(true); }, 60 * 60 * 1000);
@@ -1460,6 +1555,7 @@ async function main() {
     clearInterval(flushTimer);
     clearInterval(listenerRetryTimer);
     clearInterval(mapTimer);
+    clearInterval(indicatorTimer);
     clearInterval(maintTimer);
     clearInterval(threatTimer);
     clearInterval(threatWideTimer);

@@ -35,6 +35,7 @@ const path = require('node:path');
 const {
   ROLLUP_TABLES,
   COLLIDING_ROLLUP_TABLE,
+  FOLDING_HIT_TABLE,
   DEFAULTS,
   DeviceDeleteError,
   countRollupRows,
@@ -252,11 +253,57 @@ describe('every syslog rollup is covered, and the list cannot silently drift', (
       ];
       if (nndBlobs.some((b) => /\bdevice_id\b/.test(b))) offenders.push(table);
     }
+    // ⛔ The expected set is DERIVED FROM THE ENGINE'S OWN EXPORTS, never typed
+    // out here. A table that joins this club still fails the build until
+    // somebody adds handling for it AND names it in the engine — which is the
+    // point. Listing it in this test instead would be weakening the guard to
+    // accommodate the change that tripped it.
+    const handled = [COLLIDING_ROLLUP_TABLE, FOLDING_HIT_TABLE].sort();
     assert.deepEqual(
-      offenders,
-      [COLLIDING_ROLLUP_TABLE],
-      `tables with SET NULL + NULLS NOT DISTINCT on device_id must all be handled by deviceDeletion.js; unhandled: ${offenders.join(', ')}`
+      offenders.slice().sort(),
+      handled,
+      `tables with SET NULL + NULLS NOT DISTINCT on device_id must all be handled by deviceDeletion.js; found: ${offenders.join(', ')}`
     );
+  });
+
+  // ⛔ The two members of that club are handled in OPPOSITE ways, and the
+  // difference is the whole reason indicator_hits needed its own branch.
+  it('the rollup is DELETED and the hit table is FOLDED, never the other way round', async () => {
+    const pool = emptyPool();
+    await runDeviceDeleteJob(pool, JOB, { eventPauseMs: 0 });
+    const fold = pool.statements.find((st) =>
+      new RegExp(`UPDATE ${FOLDING_HIT_TABLE}`, 'i').test(st.sql)
+    );
+    assert.ok(fold, `expected a fold statement against ${FOLDING_HIT_TABLE}`);
+    assert.deepEqual(fold.params, [DEVICE]);
+
+    // ⛔ THE REGRESSION THIS EXISTS TO CATCH: somebody "simplifying" the fold
+    // into the same DELETE the rollup gets. That would build clean, pass every
+    // other test here, and silently destroy the permanent record of which
+    // internal hosts contacted a known indicator — `syslog_events` has long
+    // aged out by then, so nothing could reconstruct it.
+    for (const st of pool.statements) {
+      assert.ok(
+        !new RegExp(`DELETE\\s+FROM\\s+${FOLDING_HIT_TABLE}\\s+WHERE\\s+device_id`, 'i').test(st.sql),
+        `${FOLDING_HIT_TABLE} must never be deleted wholesale by device_id — fold it`
+      );
+    }
+    // It merges rather than overwrites, and matches NULL src_ips.
+    assert.match(fold.sql, /hit_count\s*=\s*t\.hit_count\s*\+\s*s\.hit_count/i);
+    assert.match(fold.sql, /LEAST\(/i);
+    assert.match(fold.sql, /GREATEST\(/i);
+    assert.match(fold.sql, /src_ip\s+IS NOT DISTINCT FROM\s+s\.src_ip/i);
+  });
+
+  it('folds BEFORE the device row goes, inside the same transaction', async () => {
+    const pool = emptyPool();
+    await runDeviceDeleteJob(pool, JOB, { eventPauseMs: 0 });
+    const sqls = pool.statements.map((st) => st.sql);
+    const foldAt = sqls.findIndex((q) => new RegExp(`UPDATE ${FOLDING_HIT_TABLE}`, 'i').test(q));
+    const lockAt = sqls.findIndex((q) => /SELECT id FROM devices WHERE id = \$1 FOR UPDATE/i.test(q));
+    const delAt = sqls.findIndex((q) => /DELETE FROM devices WHERE id = \$1/i.test(q));
+    assert.ok(lockAt >= 0 && foldAt > lockAt, 'the fold must follow the FOR UPDATE lock');
+    assert.ok(delAt > foldAt, 'the fold must precede the device-row delete');
   });
 });
 

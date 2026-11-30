@@ -7,6 +7,13 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.238.0': [
+    'New: an indicator watchlist. Add a domain or an address worth watching for, and every firewall log is checked against it as it arrives \u2014 no scheduled scan, and a hit is recorded permanently.',
+    'It exists because the question was effectively unanswerable. Asking whether anything on the fleet had contacted a set of domains meant scanning the raw log table at 4 to 10 minutes PER DAY of history; the attempt on 27 November was abandoned after 2 of 51 days. The permanence matters more than the speed: hostname data is discarded with the 30-day logs, so until now the answer got more expensive and then impossible.',
+    'It costs nothing when it finds nothing. No row is written unless an indicator actually matches, so an idle watchlist adds no storage and no database work.',
+    'A quiet watchlist is NOT an all-clear, and nothing in it will claim otherwise. Only 7 of 17 firewalls send logs carrying a hostname, and Palo Alto records a web request only when it is blocked or flagged \u2014 so "no hits" means "not seen on the firewalls that report, for requests that were blocked or alerted".',
+    'This release is the engine only: the two tables, the matching and the collector. There is no screen for it yet, and exact domain and address matching only \u2014 wildcards, subdomain matching and address ranges come next.',
+  ],
   '2.237.10': [
     'Fixed a sentence that stated a cause SecVault had never observed. A firewall with no traffic volume to show was told it "re-logs a session with a running cumulative byte counter" \u2014 a specific vendor behaviour \u2014 whatever the real reason was.',
     'Reported on a Palo Alto that forwards only its internal audit log: it sends no byte counts at all and SecVault has never been able to read its log format, so the explanation was wrong on both counts.',

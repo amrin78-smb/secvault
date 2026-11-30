@@ -113,11 +113,18 @@ database). But CLAUDE.md records that RESTRICT surfaces as an FK error naming an
 the delete path must refuse by name and offer `is_enabled = false` instead — the same shape as
 `scopesEmptiedByDeviceDeletion()`.
 
-⛔ **`hit_date` is derived in the SERVER'S LOCAL ZONE.** The partitions are bounded at local
-midnight (+07) and the nightly jobs write `CURRENT_DATE`, which PostgreSQL also evaluates locally.
-A UTC-derived date puts every hit on the wrong day for 7 hours out of 24 — the exact bug
-`complianceTrend.js` shipped and v2.228.2 fixed. **Reuse `executiveSummary.js`'s `localDay()` or
-`complianceTrend.js`'s `isoDay`; do not write a third.**
+⛔ **`hit_date` is derived in the SERVER'S LOCAL ZONE**, because the nightly jobs write
+`CURRENT_DATE`, which PostgreSQL evaluates locally, and every other DATE column in this database
+follows it. A UTC-derived date puts every hit on the wrong day for 7 hours out of 24 — the exact bug
+`complianceTrend.js` shipped and v2.228.2 fixed. **Reuse `complianceTrend.js`'s `isoDay`** — it is a
+zero-dependency module, verified, so the collector can require it; `executiveSummary.js`'s
+`localDay()` drags in pdfkit and a dozen engines and must never reach the ingest path.
+
+⛔ **AN EARLIER DRAFT ARGUED THIS FROM THE PARTITIONS AND WAS WRONG.** Measured 2026-11-30: the
+partition NAME is UTC-derived while the bound is a zone-less literal resolved in the session
+TimeZone (`Asia/Bangkok`), so `syslog_events_20261130` covers `2026-11-30 00:00:00+07` onward. A
+local `hit_date` agrees with that — but the decision rests on `CURRENT_DATE`, which cannot expire.
+See `roadmap.md` row 72.
 
 ### The upsert
 
@@ -147,17 +154,23 @@ One insertion point, in `doFlush()` in `services/collector.js`, **after** `store
 ```js
 const { stored, failedChunks, failedIndexes } = await store.insertEvents(pool, events);
 
-// ⛔ AFTER the insert, and only over the records the insert CONFIRMED.
-// A hit row is permanent and the event it describes is not, so a hit for a
-// record that never landed would outlive the only thing that could corroborate
-// it. `failedIndexes` already exists for exactly this kind of attribution
-// (v2.228.16) — no new spool marker is needed.
-if (!indicators.isEmpty()) {
-  const confirmed = failedIndexes && failedIndexes.size
-    ? events.filter((_, i) => !failedIndexes.has(i))
-    : events;
-  const hits = matchIndicators(confirmed, indicators);  // PURE: no pool, no clock
-  if (hits.length) await persistHits(pool, hits);
+// ⛔ AFTER the insert, and only over the records the insert CONFIRMED. A hit
+// row is permanent and the event it describes is not, so a hit for a record
+// that never landed would outlive the only thing that could corroborate it.
+// `failedIndexes` already exists for exactly this attribution (v2.228.16).
+// ⛔ IT IS AN ARRAY, NOT A SET — an earlier draft of this sketch called
+// `.has()` on it, and `.includes()` per event would be O(n²) on a 400k batch.
+if (!indicatorIndex.isEmpty()) {
+  const skip = failedIndexes.length ? new Set(failedIndexes) : null;
+  const raw = [];
+  for (let i = 0; i < events.length; i += 1) {
+    if (skip && skip.has(i)) continue;
+    const hits = matchEvent(events[i], indicatorIndex);
+    for (const h of hits) raw.push(h);
+  }
+  const { rows, undatable } = aggregateHits(raw);
+  if (undatable) log(`WARN ${undatable} indicator hit(s) had no readable timestamp - DROPPED, not dated`);
+  if (rows.length) await persistHits(pool, rows);
 }
 ```
 
