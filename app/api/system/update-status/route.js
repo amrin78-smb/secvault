@@ -7,6 +7,12 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.239.1': [
+    'Fixed a fault that could lose up to 500 recorded watchlist matches at once. If an internal field arrived in an unexpected form, the saved record disagreed with the key it was filed under, and the database rejected the whole batch \u2014 and watchlist matches are the one record here that cannot be rebuilt afterwards, because the raw logs have expired by then.',
+    'Not reachable from any firewall log, and no match has ever been lost: it needed a fault inside SecVault itself. Found by deliberately attacking the code rather than by anything going wrong.',
+    'Hardening only, otherwise. Eight checks that looked like they were protecting something were measured and found not to be \u2014 including one where a mistyped address would have been quietly reinterpreted as a different, valid one. All eight now hold.',
+    'No change to what the watchlist matches, what it records, or what any page shows.',
+  ],
   '2.239.0': [
     'The indicator watchlist can now match PART of a hostname: any subdomain of a watched domain (including the domain itself), or any hostname starting with a given label \u2014 the shape real advisories publish, such as "etailers." or "prompt.".',
     'Two bugs in last release\u0027s matcher are fixed, and they mattered: ANY indicator that was not an exact domain was filed into the wrong internal list, where it could never match \u2014 while still being REPORTED as armed. It could also displace a working address indicator. Nothing on this fleet was affected, because no such indicator could be entered until now.',

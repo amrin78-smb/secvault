@@ -36,6 +36,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const { stripComments } = require('./stripComments');
+
 const {
   INDICATOR_SELECT_SQL,
   HIT_COLUMNS,
@@ -94,11 +96,14 @@ function stubPool(responder) {
 // ⛔ Comments are removed BEFORE any match, in both directions. A `-- never a
 // bare EXCLUDED.x` note is prose, and a test that reads prose as code is the
 // trap this repo has hit three times.
-const stripSql = (s) => String(s)
-  .replace(/\/\*[\s\S]*?\*\//g, ' ')
-  .replace(/--[^\n]*/g, ' ');
-
-const flat = (s) => stripSql(s).replace(/\s+/g, ' ').trim();
+//
+// ⛔ THROUGH THE SHARED HELPER, NOT A LOCAL PAIR OF REPLACES. This file used to
+// roll its own. It was invisible to tests/stripOrder.test.js only because it
+// stripped SQL `--` rather than JS `//`, so the guard's `.*$` signature never
+// matched — i.e. it was tolerated by accident, not by design. The shared
+// stripper also removes LINE comments FIRST, which is the order that stops a
+// `/*` inside a `//` comment eating everything to the next `*/`.
+const flat = (s) => stripComments(String(s), { sql: true }).replace(/\s+/g, ' ').trim();
 
 /** Every `$N` in a statement, as a sorted numeric array. */
 function placeholders(sql) {
@@ -212,6 +217,26 @@ describe('loadIndicatorRows — the statement', () => {
     // which is the split ldap_role_mappings' group_dn/group_dn_normalised
     // exists to enforce. Selecting it would invite a caller to match on it.
     assert.deepEqual(cols, ['id', 'indicator_type', 'value_normalised']);
+  });
+
+  it('⛔ ORDERS DETERMINISTICALLY — the matcher\'s "first row wins" depends on it', () => {
+    const sql = flat(INDICATOR_SELECT_SQL);
+    // ⛔ `buildIndicatorIndex` resolves a duplicate match key by keeping the
+    // FIRST row, and its comment says that is "stated rather than left to row
+    // order". That is only a RULE if the rows arrive in a known order — and the
+    // only reachable duplicate is two distinct stored spellings collapsing
+    // under re-normalisation, which is two rows with DIFFERENT ids. Without
+    // this clause PostgreSQL may return them either way round, so which
+    // indicator a hit is attributed to could flip between two five-minute
+    // refreshes, with nothing in the output saying it had changed. An
+    // unordered query makes the matcher's rule an accident.
+    assert.match(sql, /ORDER BY indicator_type, value_normalised\s*$/i);
+    // The key the matcher dedupes on is (type, normalised value), so ordering
+    // on anything else — `created_at`, `id` — would not make the winner
+    // predictable FOR THAT KEY, only make the statement look ordered.
+    const order = /ORDER BY\s+(.+?)\s*$/i.exec(sql);
+    assert.ok(order, 'the loader must carry an ORDER BY');
+    assert.deepEqual(order[1].split(',').map((c) => c.trim()), ['indicator_type', 'value_normalised']);
   });
 
   it('carries the is_enabled AND expires_at predicate, with an explicit ::timestamptz cast', () => {
@@ -637,6 +662,26 @@ describe('persistHits — parameters', () => {
     });
   }
 
+  it('⛔ an EMPTY deviceId reaches the uuid check — it is NOT repaired into a NULL', async () => {
+    // ⛔ THE ONE COLUMN NEITHER OTHER TEST CAN SEE. `device_id`'s substitute
+    // value IS null, so the absent-value walk cannot tell `orNull` from
+    // `|| null` — and `|| null` also converts an empty string.
+    //
+    // ⛔ THE FAILURE DIRECTION IS WHY IT MATTERS. Bound as `''`, PostgreSQL
+    // rejects it against `uuid` and the chunk fails LOUDLY, which is what
+    // flattenHitRow's contract asks for: a matcher fault must not be laundered
+    // here. Laundered to NULL it lands silently in the UNATTRIBUTED-SENDER
+    // grain, indistinguishable from a real unmanaged firewall logging to us —
+    // which this product treats as a finding, not as noise. So the quiet
+    // mutation manufactures evidence about an unmanaged sender out of a bug.
+    const p = await paramsFor({ ...HIT, deviceId: '' });
+    assert.strictEqual(p[at('device_id')], '',
+      'a matcher fault must reach the NOT NULL/uuid check, not be repaired into a NULL');
+    // The same shape on the other hand-written reader of a nullable id column.
+    const q = await paramsFor({ ...HIT, deviceId: 0 });
+    assert.strictEqual(q[at('device_id')], 0);
+  });
+
   it('⛔ a FALSY-but-real value survives — 0 is a count, not an absence', async () => {
     // `r.hitCount || 1` is the shape that converts a genuine 0 into a 1. The
     // upsert ADDS hit_count, so a fabricated 1 per flush would inflate a
@@ -706,5 +751,121 @@ describe('persistHits — failure is never a success count', () => {
     );
     assert.equal(err.written, 0);
     assert.equal(err.chunks, 0);
+  });
+});
+
+// ─────────────────────────────────────────── what may reach the collector
+
+describe('what the store is allowed to depend on', () => {
+  // ⛔ COMMENTS STRIPPED THROUGH THE SHARED HELPER, for the two reasons
+  // tests/stripComments.js records: this module's prose quotes the very things
+  // it forbids (`lib/db.js`, `new Pool`), so a raw scan reads the warning as
+  // the offence; and the stripping ORDER is its own trap — block-before-line
+  // lets a `/*` inside a `//` comment eat everything to the next `*/`, which
+  // tests/stripOrder.test.js fails the build over.
+  const MODULE_PATH = path.join(__dirname, '..', 'lib', 'syslog', 'indicatorStore.js');
+  const code = stripComments(fs.readFileSync(MODULE_PATH, 'utf8'));
+
+  it('the stripper left real code behind (or these assertions prove nothing)', () => {
+    // A guard on the guard: a stripper that returned '' would make every
+    // negative assertion below pass vacuously.
+    assert.match(code, /function flattenHitRow/);
+    assert.match(code, /module\.exports/);
+  });
+
+  it('⛔ requires NOTHING but ./eventStore — this module\'s header says so and nothing enforced it', () => {
+    // ⛔ THE HEADER CLAIMED THIS AND NOTHING CHECKED IT: adding
+    // `require('fs')` stayed green. The sibling indicatorMatch.test.js has
+    // exactly this scan; no repo-wide guard covers it
+    // (tests/dbCheckHarness.test.js checks one specific file).
+    const requires = [...code.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)].map((m) => m[1]);
+    assert.deepEqual(requires, ['./eventStore'],
+      'a second require here is a new dependency on the ingest hot path, which runs '
+      + 'every SYSLOG_FLUSH_MS on every datagram the fleet sends');
+  });
+
+  it('⛔ never constructs a pool and never reaches for lib/db.js', () => {
+    // CLAUDE.md's Critical Rule: one pool per process, passed as a parameter.
+    // A `new Pool` here would be a second pool opened by the collector, and a
+    // require of lib/db.js would make this module decide its own connection.
+    assert.doesNotMatch(code, /new\s+Pool\s*\(/, 'new Pool( found');
+    assert.doesNotMatch(code, /require\(\s*['"][^'"]*\/db['"]\s*\)/, 'lib/db.js required');
+    assert.doesNotMatch(code, /\bpg\b\s*\)/, 'the pg module required directly');
+  });
+
+  it('⛔ every exported function takes `pool` as its first parameter', () => {
+    // The structural half of "never omit pool": a function that resolved its
+    // own pool would not need one.
+    for (const fn of ['loadIndicatorRows', 'persistHits']) {
+      assert.match(
+        code,
+        new RegExp(`async function ${fn}\\(pool\\b`),
+        `${fn} must take pool as its first parameter`
+      );
+    }
+  });
+
+  it('⛔ the 14 fields map ONE-TO-ONE onto the 14 columns', async () => {
+    // ⛔ A BIJECTION, which is stronger than the positional assertions above
+    // and needs no internal exported. Every documented field gets a DISTINCT
+    // sentinel, so: a column whose reader is missing throws (HIT_FIELDS[c] is
+    // not a function); a column whose reader names the wrong field yields a
+    // duplicate sentinel; and a field no column reads leaves its sentinel
+    // absent. The positional tests only cover fields the shared fixture
+    // happens to populate — this covers all fourteen at once.
+    const sentinel = (k) => `S-${k}`;
+    const row = {
+      indicatorId: sentinel('indicatorId'),
+      deviceId: sentinel('deviceId'),
+      matchedField: sentinel('matchedField'),
+      observedValue: sentinel('observedValue'),
+      // The two INET readers coerce, so they get real addresses and are
+      // checked by value rather than by sentinel.
+      srcIp: '10.9.8.7',
+      srcUser: sentinel('srcUser'),
+      dstIp: '10.9.8.6',
+      action: sentinel('action'),
+      logClass: sentinel('logClass'),
+      logSubtype: sentinel('logSubtype'),
+      hitDate: sentinel('hitDate'),
+      hitCount: sentinel('hitCount'),
+      firstSeenAt: sentinel('firstSeenAt'),
+      lastSeenAt: sentinel('lastSeenAt'),
+    };
+    const pool = stubPool();
+    await persistHits(pool, [row]);
+    const p = pool.calls[0].params;
+
+    assert.equal(p.length, HIT_COLUMNS.length);
+    for (let i = 0; i < p.length; i += 1) {
+      assert.notEqual(p[i], undefined, `${HIT_COLUMNS[i]} produced undefined — no reader?`);
+    }
+    // Distinctness: no two columns read the same field.
+    assert.equal(new Set(p).size, p.length, 'two columns read the same field');
+    // And every sentinel that went in came out exactly once.
+    const got = new Set(p);
+    for (const [field, value] of Object.entries(row)) {
+      if (field === 'srcIp' || field === 'dstIp') continue;
+      assert.ok(got.has(value), `${field} is read by no column`);
+    }
+    assert.equal(p[at('src_ip')], '10.9.8.7');
+    assert.equal(p[at('dst_ip')], '10.9.8.6');
+  });
+
+  it('⛔ the bind order is DERIVED from HIT_COLUMNS, not a hand-written literal', () => {
+    // ⛔ THIS IS THE MECHANISM HIT_COLUMNS' DOCBLOCK NOW CREDITS, and until
+    // v2.239.0 that credit was false: the column list and the casts were
+    // generated from the array while flattenHitRow was a 14-element literal
+    // that read it nowhere, so swapping two entries shifted every value one
+    // slot in the real SQL. The positional assertions above caught it — but a
+    // comment crediting the wrong mechanism is how someone later deletes the
+    // test that is actually holding the invariant up, so the mechanism is now
+    // real and pinned here.
+    assert.match(code, /HIT_COLUMNS\.map\(/, 'flattenHitRow must map over HIT_COLUMNS');
+    // And nothing may reintroduce a parallel literal of the same length.
+    const flatten = /function flattenHitRow[\s\S]*?\n}/.exec(code);
+    assert.ok(flatten, 'flattenHitRow must be findable');
+    assert.doesNotMatch(flatten[0], /r\.indicatorId/,
+      'flattenHitRow must read fields through HIT_FIELDS, not inline');
   });
 });

@@ -258,6 +258,27 @@ describe('normaliseIp: address-shaped or null', () => {
     }
   });
 
+  it('⛔ a LONE bracket is refused — stripping one would FABRICATE an address', () => {
+    // ⛔ THE BRACKET STRIP IS GUARDED BY `&&`, AND NOTHING PINNED IT. The old
+    // fixtures were '[', ']' and '[]': two fail the length guard and '[]'
+    // behaves identically either way, so none reaches the branch. Measured
+    // with `&&` mutated to `||`:
+    //     '[2001:db8::1'  null -> '2001:db8::'
+    //     '2001:db8::1]'  null -> '001:db8::1'
+    // Both mutants are DIFFERENT, WELL-FORMED keys that can collide with a
+    // real indicator — a fabricated match, which `normaliseIp`'s own comment
+    // names as the one direction this file may not fail in. A miss would have
+    // been survivable; this is not.
+    for (const bad of ['[2001:db8::1', '2001:db8::1]', '[8.8.8.8', '8.8.8.8]',
+      '[fe80::1', 'fe80::1]', '[[::1]]']) {
+      assert.equal(normaliseIp(bad), null, `expected null for ${bad}`);
+    }
+    // The control: BOTH brackets still strip, so the refusal above is a
+    // refusal and not a broken parser.
+    assert.equal(normaliseIp('[2001:db8::1]'), '2001:db8:0:0:0:0:0:1');
+    assert.equal(normaliseIp('[8.8.8.8]'), '8.8.8.8');
+  });
+
   it('returns null for an unreadable or empty value, never a sentinel', () => {
     for (const bad of ['', '   ', '[', ']', '[]', '%eth0', '[%eth0]', '1.2.3.4 5.6.7.8',
       'unknown', '-', 'g::1', 'evil.com']) {
@@ -518,8 +539,17 @@ describe('matchEvent: at most one hit per field', () => {
   });
 
   it('a missing or unreadable index yields [] rather than throwing', () => {
+    // ⛔ THE `{get, size}` IMPOSTOR IS THE ONE THAT MATTERS. Without it,
+    // mutating `instanceof Map` to a duck-type test on `.get` stayed GREEN:
+    // the Set fixture has no `.get` and is refused either way, so nothing
+    // distinguished the two. An impostor that LOOKS like a Map and answers
+    // every lookup would have matched every event against a fabricated id.
     for (const bad of [null, undefined, 0, 'index', {}, [], { domains: null, ips: null },
-      { domains: {}, ips: {} }, { domains: new Set(['evil.com']), ips: new Set() }]) {
+      { domains: {}, ips: {} }, { domains: new Set(['evil.com']), ips: new Set() },
+      { domains: { get: () => 'id-a', size: 1 }, ips: { get: () => 'id-b', size: 1 } },
+      { domains: { get: () => 'id-a', size: 1, has: () => true }, ips: new Map() },
+      { suffixes: { get: () => 'id-c', size: 1 }, maxSuffixLabels: 2 },
+      { prefixes: { size: 1, [Symbol.iterator]: () => [['e', 'id-d']][Symbol.iterator]() } }]) {
       assert.deepEqual(matchEvent(evt({ urlHostname: 'evil.com' }), bad), [], `index ${String(bad)}`);
     }
   });
@@ -801,6 +831,144 @@ describe('aggregateHits: NULL-safe grouping, mirroring UNIQUE NULLS NOT DISTINCT
   });
 });
 
+describe('⛔ the grain key is injective ACROSS TYPES, and the row matches the key', () => {
+  // ⛔ THE ONE DEFECT IN THIS FILE THAT COULD DESTROY EVIDENCE RATHER THAN MISS
+  // IT. `encodePart` ran every value through `safeString` first, so the TYPE
+  // was gone before the key was built: `42` and `'42'` both encoded `2:42`.
+  // The object case was worse and asymmetrical — it keyed as NULL_PART,
+  // pooling the hit with the UNATTRIBUTED-SENDER row, while the emitted row
+  // still carried the object, which `$N::uuid` rejects, which loses the whole
+  // 500-row chunk. Hit rows cannot be reconstructed: `syslog_events` has aged
+  // out by the time anyone looks.
+  // ⛔ Unreachable from a well-formed buildEvent() output (`deviceId` is
+  // `string|null`), so this is the defence-in-depth register — but it is the
+  // only place here where a CALLER's bug costs evidence instead of a miss.
+
+  it('a primitive and its text are DIFFERENT grains', () => {
+    for (const [a, b] of [[42, '42'], [true, 'true'], [false, 'false'], [0, '0'], [1n, '1']]) {
+      const { rows } = aggregateHits([rawHit({ deviceId: a }), rawHit({ deviceId: b })]);
+      assert.equal(rows.length, 2, `${String(a)} merged with ${JSON.stringify(b)}`);
+      assert.deepEqual(rows.map((r) => r.hitCount), [1, 1]);
+      // And each row keeps what it was handed, because the key kept it too.
+      assert.equal(rows[0].deviceId, a);
+      assert.equal(rows[1].deviceId, b);
+    }
+  });
+
+  it('the same primitive twice is ONE grain', () => {
+    for (const v of [42, true, 1n, 'x']) {
+      const { rows } = aggregateHits([rawHit({ deviceId: v }), rawHit({ deviceId: v })]);
+      assert.equal(rows.length, 1, String(v));
+      assert.equal(rows[0].hitCount, 2);
+    }
+  });
+
+  it('⛔ AN UNREADABLE GRAIN VALUE IS STORED AS null, MATCHING THE KEY IT GOT', () => {
+    // The row the old code emitted disagreed with the key it was grouped
+    // under, and that disagreement is what turned one bad field into a lost
+    // chunk. `{a:1}` keys as null, so it must STORE null.
+    for (const unreadable of [{ a: 1 }, [], [1, 2], Symbol('s'), () => {}, new Map(),
+      { toString() { throw new Error('hostile'); } }]) {
+      // ⛔ A SAFE LABEL, BECAUSE `String()` ON A HOSTILE toString THROWS AND
+      // WOULD FAIL THIS TEST FOR THE OPPOSITE OF ITS OWN REASON — the same
+      // trap already recorded in the hostile-input sweep below. Met twice now.
+      let what; try { what = typeof unreadable; } catch { what = '<unprintable>'; }
+      const { rows } = aggregateHits([
+        rawHit({ deviceId: unreadable }),
+        rawHit({ deviceId: null }),
+      ]);
+      assert.equal(rows.length, 1, `a ${what} must group with null`);
+      assert.equal(rows[0].deviceId, null,
+        'the stored row must be null, or $N::uuid loses the whole chunk');
+      assert.equal(rows[0].hitCount, 2);
+    }
+  });
+
+  it('⛔ a BENIGN object is nulled too — safeString must not stringify it', () => {
+    // ⛔ THIS IS THE ASSERTION THE OLD SUITE LACKED. Every object fixture had a
+    // THROWING toString, where `return null` and `return String(value)` both
+    // answer null, so `safeString`'s object branch was inert. A plain `{a:1}`
+    // against a real null is what tells them apart: stringified it would key
+    // as `object:15:[object Object]` and the row would store null, which is
+    // the key/row disagreement all over again.
+    const { rows } = aggregateHits([
+      rawHit({ deviceId: { a: 1 } }),
+      rawHit({ deviceId: null }),
+    ]);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].deviceId, null);
+  });
+
+  it('the same rule applies to srcIp, the other nullable grain field', () => {
+    const { rows } = aggregateHits([
+      rawHit({ srcIp: { a: 1 } }),
+      rawHit({ srcIp: null }),
+    ]);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].srcIp, null);
+  });
+
+  it('⛔ an unreadable matchedField/observedValue is DROPPED, never stored', () => {
+    // Both columns are NOT NULL, so an unreadable one can neither be stored
+    // nor nulled — the hit cannot become a row by either route. Dropped, like
+    // a hit with no usable indicatorId, and NOT counted in `undatable`, which
+    // means one specific thing.
+    for (const field of ['matchedField', 'observedValue']) {
+      const { rows, undatable } = aggregateHits([
+        rawHit({ [field]: { a: 1 } }),
+        rawHit({ [field]: Symbol('s') }),
+        rawHit(),
+      ]);
+      assert.equal(rows.length, 1, field);
+      assert.equal(undatable, 0, `${field} must not be reported as undatable`);
+    }
+  });
+
+  it('a NULL matchedField/observedValue is still kept — only unreadable is dropped', () => {
+    // The existing all-grain-fields-null behaviour must not be swept up by
+    // that drop: null is a value this module carries.
+    const { rows } = aggregateHits([
+      rawHit({ matchedField: null, observedValue: null }),
+      rawHit({ matchedField: null, observedValue: null }),
+    ]);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].hitCount, 2);
+  });
+
+  it('⛔ VALUES THAT SANITISE ALIKE GROUP ALIKE — the key comes from the row', () => {
+    // The structural invariant, stated as a property rather than per-input:
+    // the key is built from the SANITISED locals, so anything that stores null
+    // is keyed null and lands in one row. That is what makes a key/row
+    // disagreement impossible instead of merely handled — and it is why
+    // `encodePart`'s own unreadable branch is now belt and braces (giving it a
+    // distinct key is an equivalent mutant, measured).
+    const alike = [null, undefined, { a: 1 }, Symbol('s'), () => {}, [1], new Map()];
+    const { rows, undatable } = aggregateHits(alike.map((v) => rawHit({ deviceId: v })));
+    assert.equal(rows.length, 1, 'all seven sanitise to null, so all seven are one grain');
+    assert.equal(rows[0].hitCount, alike.length);
+    assert.equal(rows[0].deviceId, null);
+    assert.equal(undatable, 0);
+  });
+
+  it('every emitted row carries only a string or null on the four grain fields', () => {
+    // The property the store's bindings depend on, asserted over a hostile
+    // mixture rather than argued for.
+    const nasty = [{ a: 1 }, Symbol('s'), () => {}, [], new Map()];
+    const hits = [];
+    for (const v of nasty) {
+      hits.push(rawHit({ deviceId: v }), rawHit({ srcIp: v }),
+        rawHit({ matchedField: v }), rawHit({ observedValue: v }));
+    }
+    const { rows } = aggregateHits(hits);
+    for (const r of rows) {
+      for (const f of ['deviceId', 'srcIp', 'matchedField', 'observedValue']) {
+        const t = typeof r[f];
+        assert.ok(r[f] === null || t === 'string', `${f} came back as ${t}`);
+      }
+    }
+  });
+});
+
 describe('aggregateHits: the group key cannot collide', () => {
   it('⛔ a value containing the separator cannot collide with a boundary', () => {
     // These two tuples join IDENTICALLY under a plain separator-only
@@ -816,6 +984,39 @@ describe('aggregateHits: the group key cannot collide', () => {
     const { rows } = aggregateHits([a, b]);
     assert.equal(rows.length, 2, 'a separator inside a value merged two distinct observations');
     assert.deepEqual(rows.map((r) => r.hitCount), [1, 1]);
+  });
+
+  it('⛔ a value containing the separator AND A TYPE TAG cannot collide either', () => {
+    // ⛔ THIS FIXTURE EXISTS BECAUSE THE TYPE TAG MADE THE OLDER ONE
+    // INSUFFICIENT. With the tag in the key, 'string:' appears right after
+    // every separator, so the tag itself marks the boundary and the pair
+    // above no longer defeats a tag-without-length encoding — dropping the
+    // length prefix went from RED to GREEN when the tag was added. A value
+    // carrying SEP + a tag restores the ambiguity, and it is reachable: these
+    // are hostnames out of a Palo Alto URL field and whatever the directory
+    // put in src_user.
+    //   ['a\u0000string:b', 'c']  and  ['a', 'b\u0000string:c']
+    // both render 'string:a\u0000string:b\u0000string:c' without a length.
+    const SEP = '\u0000';
+    const { rows } = aggregateHits([
+      rawHit({ deviceId: `a${SEP}string:b`, srcIp: 'c' }),
+      rawHit({ deviceId: 'a', srcIp: `b${SEP}string:c` }),
+    ]);
+    assert.equal(rows.length, 2, 'the length prefix is what separates these');
+    assert.deepEqual(rows.map((r) => r.hitCount), [1, 1]);
+  });
+
+  it('the same ambiguity with every other type tag in the key', () => {
+    // The tag is `typeof value`, so each of its words is a candidate boundary
+    // marker and each needs the length prefix behind it.
+    const SEP = '\u0000';
+    for (const tag of ['string', 'number', 'boolean', 'bigint', 'object', 'undefined']) {
+      const { rows } = aggregateHits([
+        rawHit({ deviceId: `a${SEP}${tag}:b`, srcIp: 'c' }),
+        rawHit({ deviceId: 'a', srcIp: `b${SEP}${tag}:c` }),
+      ]);
+      assert.equal(rows.length, 2, `collided on the ${tag} tag`);
+    }
   });
 
   it('the same ambiguity in observedValue/matchedField stays two rows', () => {
@@ -1770,7 +1971,18 @@ describe('what may reach the collector hot path', () => {
     // The exact types keep working, including for v6.
     assert.equal(normaliseIndicatorValue(INDICATOR_TYPES.IP, '2001:db8::1'), '2001:db8:0:0:0:0:0:1');
     assert.equal(normaliseIndicatorValue(INDICATOR_TYPES.IP, '10.0.0.0'), '10.0.0.0');
-    // And no masking arithmetic survives: there is nothing to mask with.
+
+    // ⛔ WHAT CLOSES THIS GAP IS THE VOCABULARY ASSERTION BELOW, NOT THESE
+    // NAMES. A banned-name list is weak by construction: `ipInCidr` is RED
+    // and `function matchSuffix` is GREEN, so it only catches a reimplementation
+    // that happens to reuse one of the spellings somebody thought of. The real
+    // guard is that `INDICATOR_TYPES` has exactly four members and
+    // `normaliseIndicatorValue` returns null for `cidr` — a fifth type cannot
+    // be ARMED without failing the parity test in the index suite, whatever
+    // its helpers are called. These two lines are kept only because the
+    // v2.239.0 deletion is recent enough that a half-reverted merge is a real
+    // risk; they are not the thing doing the work and should be dropped once
+    // Phase 2b lands its own matcher.
     assert.equal(/BigInt/.test(code), false);
     assert.equal(/maskIpv4|intToIpv4|normaliseCidr/.test(code), false);
   });
