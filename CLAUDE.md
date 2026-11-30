@@ -210,7 +210,10 @@ printed inside it, and nothing was scheduled to go back.
   shipped, which is the same drift three times over in one paragraph. Its tracking table
   carries each item's state and the SQL to re-measure; `.ai-codex/roadmap.md` is the living plan
 
-- `.ai-codex/indicator-watchlist-proposal.md` — ⛔ **PROPOSAL ONLY (not built), raised 2026-11-30.**
+- `.ai-codex/indicator-watchlist-proposal.md` — ⛔ **PHASE 1 BUILT v2.238.0; PHASES 2-5 PROPOSAL
+  ONLY.** Verified on production 2026-11-30, not merely deployed: both plants fired, hostname matching
+  reached 1 firewall and IP matching 3 in the same window, and the `ON DELETE RESTRICT` evidence guard
+  refused a delete with 23503.
   An indicator/IOC watchlist matched AT INGEST in the collector, writing a permanent `indicator_hits`
   row. Adapted from LogVault's `collector/correlationEngine.js` + `alert_rules` — the architecture, not
   its regex-on-message matcher, which at ~1,000 events/sec is the wrong cost shape (`safeRegex.js` there
@@ -221,10 +224,10 @@ printed inside it, and nothing was scheduled to go back.
   becomes permanently unanswerable, while a hit row accumulates history. ⛔ Write cost on a clean fleet
   is ZERO — nothing is written unless an indicator matches. ⛔ **A clean watchlist is NOT proof of
   absence** (7 of 17 firewalls send hostname-bearing logs; Palo Alto logs no plain-allow URL row), and
-  the IP and hostname coverage figures are reported separately, never averaged. **This line's phrase is
-  retired the moment Phase 1's two tables and collector hook are on `main` — correct it, and the file's
-  own status line, in the SAME commit.** The five entries above record what happens otherwise. Tracked
-  as `.ai-codex/roadmap.md` row 71
+  the IP and hostname coverage figures are reported separately, never averaged. **The phrase was retired in the commit that
+  landed Phase 1, as this line required of itself — the five entries above record what happens
+  otherwise. When Phase 2 (the inexact types) ships, correct this line and the file's status line in
+  the SAME commit.** Tracked as `.ai-codex/roadmap.md` row 71
 
 ### Maintaining the index — MANDATORY
 

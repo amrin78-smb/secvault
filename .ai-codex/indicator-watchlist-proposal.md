@@ -1,7 +1,7 @@
 # Indicator watchlist — match at INGEST, not at hunt time
 
-⛔ **STATUS: PROPOSAL ONLY (not built).** Nothing in this file exists yet. Phase 1 is sized to one
-sitting. **When a phase ships, correct this line AND the entry in CLAUDE.md's index list in the
+⛔ **STATUS: PHASE 1 BUILT AND VERIFIED (v2.238.0, 2026-11-30). PHASES 2-5 ARE PROPOSAL ONLY.**
+⛔ **PHASE 1 IS BUILT AND VERIFIED ON PRODUCTION (v2.238.0, 2026-11-30).** Deployed at 14:55 +07; both plants fired within one refresh tick (first hit 15:02:44, the tick itself). Measured over ~90 seconds: **`www.bing.com` → `url_hostname`, 84 rows / 1,438 matches / 84 distinct sources / 1 firewall**, and **`23.215.7.18` → `dst_ip`, 25 rows / 137 matches / 25 sources / 3 firewalls**. ⛔ **THE TWO MATCHERS' COVERAGE DIFFERS BY 3x ON THE SAME FLEET IN THE SAME WINDOW**, which is the measured case for never averaging them into one number. Path stripping worked on live PAN `host/path` values (`observed_value` came back bare). 0 unattributed rows. The `ON DELETE RESTRICT` evidence guard was exercised too: deleting a plant while hits existed was refused with **23503**, and the message named only `indicator_hits_indicator_id_fkey`, confirming the app-level named refusal is genuinely owed in Phase 3. Plants and all 128 hit rows removed; production holds 0 indicators and 0 hits. **When a phase ships, correct this line AND the entry in CLAUDE.md's index list in the
 SAME commit** — that phrase has gone stale five times in that list, and every one of those entries
 records what it cost.
 
