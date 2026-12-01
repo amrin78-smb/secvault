@@ -7,6 +7,14 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.240.4': [
+    'Fixed: for Fortinet firewalls, SecVault was storing only about half of each routing table. Any route that reaches its destination over a VPN tunnel was discarded while reading the device, with no error and nothing on screen to say anything was missing.',
+    'Measured on one firewall on this estate: 37 routes on the device, 18 recorded. All 19 missing ones were VPN-routed, including the route back to the subnet SecVault itself runs on.',
+    'This mattered most to Topology, which works out how traffic crosses from one firewall to the next by reading those routes. With the VPN ones absent it concluded there was no route and reported "path continues beyond SecVault\u0027s managed fleet" when a route existed. On a site-to-site estate that is most of the between-site picture. The fleet map was unaffected \u2014 it draws tunnels from a different source \u2014 so the two could disagree.',
+    'A route line SecVault cannot interpret is now counted and written to the engine log instead of being dropped in silence. The old behaviour could only ever be found by someone comparing a device against its own record by hand, which is how this was found.',
+    'Palo Alto was checked at the same time and is not affected: 925 of its stored routes were verified, VPN tunnel routes among them.',
+    'Existing records correct themselves at the next scheduled collection from each Fortinet firewall. No action needed.',
+  ],
   '2.240.3': [
     'The work queue no longer offers a rule cleanup as if it could be confirmed when the firewall it concerns has not been collected from.',
     'Measured on this fleet: two firewalls last gave up their rulebase 98 and 80 days ago while both were still sending over a million log events a day \u2014 live firewalls whose management access had been refused for three months. The queue correctly flagged them as stale in one place, and in another still said "Clean up 22 rules, backed by a measured zero hit count", which was true of the traffic counts and silent about the rulebase being from August.',
