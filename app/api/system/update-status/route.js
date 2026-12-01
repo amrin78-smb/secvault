@@ -7,6 +7,13 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.241.1': [
+    'Deleting a watched indicator is now refused BEFORE the attempt whenever its recorded matches cannot be counted, not only when the database reports them. A failed count alongside a genuinely empty match list would previously have allowed the delete to go through, and those matches cannot be rebuilt once the raw logs behind them have expired.',
+    'A refusal still offers to switch the indicator off instead, and the count is reported as unknown rather than as zero \u2014 zero would claim no evidence exists.',
+    'The watchlist now declines to arm more than 500 hostname-prefix indicators at once, and says so when you add one. Prefix matching tests every hostname-bearing event against every prefix on the list, so past that point what suffers is how quickly events are written to disk. Disabled and expired prefixes do not count toward it.',
+    'If that limit cannot be checked, the indicator is accepted rather than refused: being unable to add an indicator during an incident is worse than one over a soft limit.',
+    'No change to what the watchlist matches, to anything already recorded, or to any screen, score or report.',
+  ],
   '2.241.0': [
     'The indicator watchlist now has a screen. You can add a domain or an address to watch for, see every match it has found, and which firewall saw it — all of which previously existed in the database and could only be reached by hand-written SQL, so in practice nobody could use it at all.',
     'A match record is evidence that cannot be rebuilt: the raw firewall logs behind it expire after about a month. So deleting an indicator that has found matches is refused, with the reason given, and offers to switch it off instead — which stops it matching anything new while keeping what it already found.',
