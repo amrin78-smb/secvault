@@ -47,6 +47,9 @@
  *
  * @param {string} src
  * @param {{sql?: boolean, keepLines?: boolean, ps?: boolean}} [opts]
+ *   `sql` strips WHOLE-LINE SQL `--` comments; `sqlInline` also strips a TRAILING
+ *   one and is what a test asserting SQL CONTAINS something needs -- see the note
+ *   at the option itself.
  *   `ps` strips POWERSHELL comments instead of JS ones, for the tests that scan
  *   `installer/*.ps1`.
  *   ⛔ AND IT IS DELIBERATELY THE OPPOSITE ORDER — BLOCK FIRST, THEN LINE — FOR
@@ -94,7 +97,34 @@ function stripComments(src, opts = {}) {
     // line, which would be harmless here but makes the residue confusing to read.
     .replace(/(^|[^:])\/\/.*$/gm, '$1')
     .replace(/\/\*[\s\S]*?\*\//g, opts.keepLines ? blank : '');
-  if (opts.sql) out = out.replace(/^\s*--.*$/gm, '');
+  // ⛔ TWO SQL OPTIONS, AND THE NARROW ONE IS THE DEFAULT FOR A REASON.
+  //
+  // `sql` strips a WHOLE-LINE `--` comment only. `sqlInline` also strips one
+  // TRAILING real code, which is strictly more and is what the hand-rolled
+  // strips this file replaced all did.
+  //
+  // ⛔ WHY BOTH EXIST RATHER THAN JUST THE WIDER ONE: `--` is not only a SQL
+  // comment. It is a JS decrement (`i--`), it appears in CSS custom properties
+  // (`var(--sev-crit)`) and in prose (`a -- b`), so widening `sql` for every
+  // caller would silently delete real text from anything that is not pure SQL.
+  // The narrow default is safe on mixed content; the wide one is correct only on
+  // text the caller knows is SQL.
+  //
+  // ⛔ AND THE NARROW ONE MAKES A POSITIVE ASSERTION SATISFIABLE BY PROSE,
+  // which is the whole reason `sqlInline` was added (roadmap row 79). Measured:
+  // over `SELECT d.id, -- d.mgmt_method is projected below\n d.name FROM devices d`
+  // the narrow option leaves the comment's text in, so
+  // `assert.match(q, /\bd\.mgmt_method\b/)` passes on the SENTENCE EXPLAINING
+  // the projection rather than the projection -- the trap those tests exist to
+  // prevent, in SQL. **A test asserting that SQL CONTAINS something wants
+  // `sqlInline`.** One asserting SQL does NOT contain something is safe either
+  // way, and over-stripping there is the direction that cannot produce a false
+  // pass.
+  //
+  // `sqlInline` subsumes `sql`, so a caller passing both gets the wider one and
+  // nothing is applied twice.
+  if (opts.sqlInline) out = out.replace(/--[^\n]*/g, ' ');
+  else if (opts.sql) out = out.replace(/^\s*--.*$/gm, '');
   return out;
 }
 

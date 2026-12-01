@@ -7,6 +7,12 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.240.2': [
+    'Internal safety checks only \u2014 no change to any screen, report, score or figure.',
+    'Five of SecVault\u0027s own build-time checks verify that a database query selects the columns a feature depends on. Each one removes SQL comments from the query text first, but only removed a comment occupying a whole line \u2014 so a comment written at the END of a line survived, and a check looking for a column name could be satisfied by a comment mentioning that column rather than by the query actually selecting it.',
+    'Measured before changing anything: there are currently no end-of-line SQL comments in any of the queries involved, so no check was giving a wrong answer. It is the next such comment added that would have made one of them meaningless.',
+    'The row that recorded this named two of the five. Checking the rest found three more carrying the same fault without anyone having noticed, so all five were corrected rather than the two.',
+  ],
   '2.240.1': [
     'Internal safety checks only \u2014 no change to any screen, report, score or figure.',
     'Nineteen of SecVault\u0027s own build-time checks were inspecting a damaged copy of the code they police. Each one removes comments before searching the text, and they did it in an order that could silently discard real code: a note mentioning the characters that begin a comment block caused everything after it to be thrown away, sometimes hundreds of lines.',

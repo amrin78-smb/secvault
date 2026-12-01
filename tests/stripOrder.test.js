@@ -142,6 +142,36 @@ describe('⛔ the shared stripper survives the trigger that broke eleven tests',
     assert.ok(!stripComments(src, { sql: true }).includes('a sql comment'));
   });
 
+  it('⛔ `sqlInline` strips a TRAILING -- comment and `sql` does NOT', () => {
+    // ⛔ THE TWO OPTIONS MUST STAY DISTINGUISHABLE, which is the whole of roadmap
+    // row 79. `sql` is whole-line only, so a POSITIVE assertion on SQL stripped
+    // with it can be satisfied by the prose in a trailing comment rather than by
+    // the SQL -- five test files were pinned that way. `sqlInline` closes it.
+    // Asserted from BOTH ends, because a one-ended test would pass if the two
+    // options were collapsed into whichever half it checked.
+    const trailing = 'SELECT d.id, -- d.mgmt_method is projected below\n  d.name FROM devices d';
+    assert.match(stripComments(trailing, { sql: true }), /d\.mgmt_method/,
+      '`sql` is WHOLE-LINE only: a trailing comment survives, which is exactly '
+      + 'how a positive assertion becomes satisfiable by prose');
+    assert.ok(!stripComments(trailing, { sqlInline: true }).includes('d.mgmt_method'),
+      '`sqlInline` must remove a trailing comment');
+    assert.match(stripComments(trailing, { sqlInline: true }), /SELECT d\.id,/,
+      'and must not remove the real SQL around it');
+
+    // ⛔ `sqlInline` SUBSUMES `sql`: a whole-line comment goes either way, so a
+    // caller does not have to pass both and nothing is applied twice.
+    const wholeLine = 'SELECT 1\n  -- a whole-line comment\n  FROM t';
+    assert.ok(!stripComments(wholeLine, { sqlInline: true }).includes('whole-line comment'));
+
+    // ⛔ AND NEITHER FIRES WITHOUT BEING ASKED. `--` is a JS decrement and a CSS
+    // custom-property prefix, so a default-wide strip would delete real text from
+    // every non-SQL caller -- which is why both options exist instead of one.
+    const notSql = 'for (let i = n; i > 0; i--) { v = \'var(--sev-crit)\'; }';
+    assert.equal(stripComments(notSql), notSql, 'untouched with no SQL option');
+    assert.match(stripComments(notSql, { sql: true }), /i--/,
+      'the narrow option is safe on mixed content');
+  });
+
   it('tolerates junk', () => {
     for (const bad of [null, undefined, '', 42]) {
       assert.equal(typeof stripComments(bad), 'string');

@@ -103,7 +103,7 @@ function stubPool(responder) {
 // matched — i.e. it was tolerated by accident, not by design. The shared
 // stripper also removes LINE comments FIRST, which is the order that stops a
 // `/*` inside a `//` comment eating everything to the next `*/`.
-const flat = (s) => stripComments(String(s), { sql: true }).replace(/\s+/g, ' ').trim();
+const flat = (s) => stripComments(String(s), { sqlInline: true }).replace(/\s+/g, ' ').trim();
 
 /** Every `$N` in a statement, as a sorted numeric array. */
 function placeholders(sql) {

@@ -149,7 +149,7 @@ const deleteCall = (pool) => findCall(pool, isDelete, 'a DELETE against indicato
 // that comment unreachable to the stripper, every assertion below would silently
 // start reading prose. The marker check fails the build instead.
 function stripShared(sql) {
-  const out = stripComments(String(sql), { sql: true });
+  const out = stripComments(String(sql), { sqlInline: true });
   if (/Verified|EQUAL|REAL pair/.test(String(sql))) {
     assert.doesNotMatch(out, /Verified|EQUAL|REAL pair/, 'the shared stripper did not remove this SQL comment');
   }

@@ -59,16 +59,18 @@ const DEV_NEVER = '22222222-2222-4222-8222-222222222222';
 // is not a block opener, but a block-first stripper cannot tell and swallows
 // everything to the next real `*/` — see `tests/stripComments.js`'s header for
 // the measurement (52,339 characters of real code discarded across 17 source
-// files). `{ sql: true }` is what keeps the SQL `--` strip; dropping it would
-// silently leave SQL prose in the text these assertions scan.
-// ⛔ AND THE TRAILING `--` PASS IS KEPT DELIBERATELY. `{ sql: true }` strips only
-// a WHOLE-LINE `--` comment (`/^\s*--.*$/gm`), which is NARROWER than the strip
-// this file's assertions were written against. All 7 `--` comments in
-// `loadReportingGrid`'s statement are whole-line today, so it changes no verdict
-// now; without it, the first trailing comment added to that query makes the
-// positive assertions below satisfiable by the prose that explains them.
+// files).
+// ⛔ `sqlInline`, NOT `sql`, AND THAT IS LOAD-BEARING FOR A POSITIVE ASSERTION.
+// `{ sql: true }` strips only a WHOLE-LINE `--` comment (`/^\s*--.*$/gm`), which
+// is narrower than what this file's assertions are pinned to; `sqlInline` also
+// strips one TRAILING real code, which is what the hand-rolled strip it replaced
+// did. Measured 2026-12-01: ZERO trailing `--` comments inside any SQL literal in
+// `services/engine-worker.js` (32 whole-line across the four modules checked), so
+// it changes no verdict today — it is what stops the FIRST trailing comment added
+// to `loadReportingGrid`'s projection making the positive assertions below
+// satisfiable by the prose that explains them. Roadmap row 79.
 const stripSqlComments = (sql) =>
-  stripComments(sql, { sql: true }).replace(/--[^\n]*/g, ' ');
+  stripComments(sql, { sqlInline: true });
 
 const stripJsComments = (src) => stripComments(src);
 

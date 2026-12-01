@@ -288,7 +288,7 @@ describe('the loader', () => {
       fs.readFileSync(path.join(__dirname, '..', 'lib', 'deviceContext.js'), 'utf8'),
       // ⛔ The query's own `--` comments must go too: one of them contains the
       // word `active`, which is exactly what the scan below forbids.
-      { sql: true }
+      { sqlInline: true }
     );
     assert.equal(
       /active\s*=\s*true/.test(src),

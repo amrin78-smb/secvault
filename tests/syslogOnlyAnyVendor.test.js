@@ -233,16 +233,19 @@ describe('⛔ it does NOT read as assessed — the inventory row', () => {
 // ⛔ The JS half was hand-rolled and stripped BLOCK comments BEFORE LINE
 // comments until 2026-12-01 (roadmap row 78) — see `tests/stripComments.js`'s
 // header for the measurement. It now delegates.
-// ⛔ THE TRAILING `--` PASS IS KEPT AND IS NOT REDUNDANT. The shared stripper's
-// `{ sql: true }` strips only a WHOLE-LINE `--` comment (`/^\s*--.*$/gm`),
-// which is narrower than what this file's assertions are pinned to: the
+// ⛔ `sqlInline`, NOT `sql`, AND IT IS WHAT KEEPS THESE ASSERTIONS HONEST. The
+// shared `{ sql: true }` strips only a WHOLE-LINE `--` comment
+// (`/^\s*--.*$/gm`), which is narrower than what this file is pinned to: the
 // anti-vacuity self-test below feeds it `SELECT d.id, -- d.mgmt_method ...` on
-// ONE line, and every projection-list assertion here would go satisfiable-by-prose
-// for any query that ever grows a trailing comment. Verified: all 126 `--`
-// comments in the three live target queries are whole-line today, so this pass
-// changes no verdict now — it is what stops the next trailing comment doing so.
+// ONE line, and every projection-list assertion here would go
+// satisfiable-by-prose for any query that ever grows a trailing comment.
+// Verified: all 126 `--` comments in the three live target queries are whole-line
+// today, so this changes no verdict now — it is what stops the next trailing
+// comment doing so. This file briefly COMPOSED the wide pass over the narrow
+// option; `sqlInline` is that composition promoted into the shared file so each
+// caller does not have to re-derive it. Roadmap row 79.
 const stripSqlComments = (sql) =>
-  stripComments(String(sql), { sql: true }).replace(/--[^\n]*/g, ' ');
+  stripComments(String(sql), { sqlInline: true });
 
 /** Records every statement issued, answers everything with no rows. */
 function recordingPool(statements) {
