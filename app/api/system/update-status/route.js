@@ -7,6 +7,13 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.240.3': [
+    'The work queue no longer offers a rule cleanup as if it could be confirmed when the firewall it concerns has not been collected from.',
+    'Measured on this fleet: two firewalls last gave up their rulebase 98 and 80 days ago while both were still sending over a million log events a day \u2014 live firewalls whose management access had been refused for three months. The queue correctly flagged them as stale in one place, and in another still said "Clean up 22 rules, backed by a measured zero hit count", which was true of the traffic counts and silent about the rulebase being from August.',
+    'Worse, that item promised something the product could not deliver: a change request is only marked verified once a FRESH rulebase shows the rules are gone, which cannot happen while collection is failing. So the advice was to raise a request that could never complete.',
+    'Such an item now states how old the rulebase is, says the rules may no longer exist on the device, and tells you to restore collection first. The traffic measurement behind it is still reported, because it is still true.',
+    'Deliberately unchanged: the item keeps its place and its priority. A firewall that cannot be reached is one problem, not three, and the queue already reports that separately \u2014 duplicating it would crowd out the entry that actually names the cause.',
+  ],
   '2.240.2': [
     'Internal safety checks only \u2014 no change to any screen, report, score or figure.',
     'Five of SecVault\u0027s own build-time checks verify that a database query selects the columns a feature depends on. Each one removes SQL comments from the query text first, but only removed a comment occupying a whole line \u2014 so a comment written at the END of a line survived, and a check looking for a column name could be satisfied by a comment mentioning that column rather than by the query actually selecting it.',

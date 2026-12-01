@@ -635,6 +635,59 @@ describe('the rule-cleanup source', () => {
     assert.equal(out.truncatedFrom, 58);
   });
 
+  // ⛔ THE RULESET AGE, AND WHY THIS ITEM MAY NOT PRESENT AS ACTIONABLE WITHOUT IT.
+  // Measured on production 2026-12-01: TSR_EKC last yielded a successful rules
+  // pull on 2026-08-25 (98 days) and TSR-TL on 2026-09-11 (80), while BOTH were
+  // still logging over a million events a day — live firewalls whose management
+  // SSH had been refused for three months. So this item read "Clean up 22 rules
+  // … backed by a measured zero hit count" about a rulebase nobody had read
+  // since August, beside a `verify` item in the same queue saying that firewall's
+  // findings were 116 days old.
+  //
+  // ⛔ THE BAND AND THE EVIDENCE GRADE ARE DELIBERATELY UNCHANGED. The hit counts
+  // ARE measured and still arriving, and `workQueueData.js`'s own rule is that an
+  // uncollectable firewall has ONE problem rather than several — `collection_gap`
+  // and the stale-findings item already own it, so demoting this one would put a
+  // third near-duplicate of the same device in the same band. What was wrong was
+  // narrower and is fixed instead: the PROMISE.
+  it('⛔ states the ruleset age when the rules are stale, and stops promising a '
+    + 'verification it cannot deliver', async () => {
+    const pool = stubPool([[cleanupRow({ n: 22, unused: 20, shadow: 2, rules_stale: true, rules_age_days: 98 })]]);
+    const out = await gatherRuleCleanup(pool);
+    assert.match(out[0].why, /last collected 98 days ago/);
+    assert.match(out[0].why, /may no longer exist on the device/);
+    // The hit-count claim SURVIVES — it is true, and the point is to qualify the
+    // rulebase, not to withdraw a measurement that still holds.
+    assert.match(out[0].why, /measured zero hit count/);
+    assert.match(out[0].action, /Restore collection from this firewall FIRST/);
+    assert.match(out[0].action, /cannot be verified/);
+    assert.doesNotMatch(out[0].done, /reaches "verified"/);
+    assert.match(out[0].done, /until a rules pull succeeds/);
+    // ⛔ PINNED FROM THE OTHER END TOO: the band must NOT move, or this fix
+    // silently becomes the third duplicate item the file's own rule forbids.
+    assert.equal(out[0].evidence, 'measured');
+    assert.equal(out[0].urgency, 'soon');
+  });
+
+  it('⛔ a NEVER-collected ruleset is stale, not fresh — the third state', async () => {
+    // `last_rules_collected_at IS NULL` is "no successful pull has ever happened",
+    // which must read as stale. Coercing it to fresh is the failed-read-as-a-fact
+    // bug on the one field that decides whether this recommendation is actionable.
+    const pool = stubPool([[cleanupRow({ rules_stale: true, rules_age_days: null })]]);
+    const out = await gatherRuleCleanup(pool);
+    assert.match(out[0].why, /was NEVER collected/);
+    assert.doesNotMatch(out[0].why, /null|undefined|NaN/);
+    assert.match(out[0].action, /Restore collection/);
+  });
+
+  it('a freshly-collected ruleset keeps the original action and promise', async () => {
+    const pool = stubPool([[cleanupRow({ n: 132, unused: 89, shadow: 43, rules_stale: false, rules_age_days: 1 })]]);
+    const out = await gatherRuleCleanup(pool);
+    assert.doesNotMatch(out[0].why, /may no longer exist/);
+    assert.match(out[0].action, /Build a change request/);
+    assert.match(out[0].done, /reaches "verified"/);
+  });
+
   it('a 132-finding backlog on one firewall has magnitude 1, not 132', async () => {
     const pool = stubPool([[cleanupRow({ n: 132, unused: 89, shadow: 43 })]]);
     const out = await gatherRuleCleanup(pool);
