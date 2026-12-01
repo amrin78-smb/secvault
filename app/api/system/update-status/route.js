@@ -7,6 +7,13 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.240.0': [
+    'The indicator watchlist\u0027s record of matches now has a retention window \u2014 one year by default, and settable. It previously grew for ever with nothing bounding it at all.',
+    'One record is never removed, at any age: the most recent match for each watched indicator on each firewall. Without that exception, an indicator contacted once a year ago would eventually disappear entirely, and the answer to "has anything on this estate ever reached this?" would change from yes to never \u2014 with nothing on screen to say the record had been aged out rather than never existing.',
+    'The window is deliberately far longer than raw log retention. A hostname seen in a firewall log is only searchable for about a month; the match record is what still answers the question after that, so a shorter window would delete the thing worth keeping.',
+    'Fixed: deleting a firewall could silently cost every watchlist match recorded in the following few minutes. Matches for a firewall that has just been removed are now recorded against no firewall \u2014 the same way that firewall\u0027s earlier matches are already kept after it is deleted \u2014 instead of the whole batch being rejected, and anything genuinely unrecordable is now counted and logged rather than dropped in silence.',
+    'No change to what the watchlist matches, or to any screen, score or report.',
+  ],
   '2.239.2': [
     'Internal safety checks only \u2014 no change to any screen, report or figure.',
     'Two of SecVault\u0027s own build-time checks were found to be inspecting far less than they appeared to. One skipped every single database write of the kind used to record advisories, CVE assessments and audit findings; it now covers 609 of 691 statements instead of 583, and found no actual errors.',

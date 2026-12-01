@@ -2133,6 +2133,31 @@ Shared server-side pagination. Pure, dependency-free CommonJS (no DB, no React) 
 `dashboardTabByKey(key)` -> tab | `null`.
 Pure, dependency-free CommonJS (no DB, no React) so the Server Component imports it and `tests/dashboardTabs.test.js` unit-tests it. The **Traffic** tab was deliberately absent until there was something real behind it; `services/collector.js` shipped 2026-09-08 and it was added the same day.
 
+## lib/engines/indicatorHitRetention.js   (indicator watchlist, added 2026-12-01, roadmap row 74)
+
+`runIndicatorHitRetention(pool, options)` -> `Promise<summary>` — daily retention over
+`indicator_hits`, run inside the 00:30 `[snapshot-retention]` job on its own window
+(`INDICATOR_HIT_RETENTION_DAYS`, default 365, the THIRD window in that job).
+⛔ **NEVER THROWS** (errors land in the summary, as `runConfigRetention` does), and a count it could
+not read is `null`, **never `0`** — a zero would read as "there was nothing to delete" on exactly the
+runs whose read failed.
+⛔ **THE NEWEST ROW PER `(indicator_id, device_id)` PAIR IS NEVER DELETED, AT ANY AGE, and that
+protection is the reason the engine exists in this shape rather than being a one-line DELETE.** The
+feature's single output is the presence or absence of rows, so an absence reads as *"this indicator
+never hit"*; ageing out the last surviving row for an indicator that fired once and never again
+silently turns a YES into a NO. Expressed TWICE — candidate query and DELETE predicate — under
+`configRetention`'s own doubling rule, because this engine deletes real customer security evidence.
+⛔ Keyed on the PAIR, not on `indicator_id` alone, so "has anything contacted this" and "has THIS
+firewall contacted this" both survive; the kept set is bounded by indicators x devices.
+⛔ `device_id IS NULL` is a real pair member (the grain is NULLS NOT DISTINCT and
+`deviceDeletion.js`'s fold files a removed firewall's hits there) — `PARTITION BY` treats NULLs as
+equal, which is what covers that group.
+⛔ The window is DELIBERATELY ~12x `SYSLOG_RETENTION_DAYS`: `url_hostname` dies with its partition,
+so the hit row is the only thing that can still answer the question afterwards. A floor in the engine
+CLAMPS a too-small setting UPWARD — a safety floor, not a tuning knob, same call `MIN_KEEP_CONFIGS`
+makes. `formatIndicatorHitRetentionSummary(summary)` reports what was KEPT and by which protection
+beside what was deleted, so engine.log distinguishes retention from data loss.
+
 ## lib/engines/configRetention.js
 
 `runConfigRetention(pool, options)` -> `Promise<{dryRun, durationMs, deviceConfigs, configBackups}>` — daily retention over `device_configs` + `config_backups`. ⛔ NEVER THROWS (per-table errors land in `summary.<table>.error`), idempotent, and structurally incapable of deleting a baseline, a device's newest row, its `MIN_KEEP_*` most recent rows, or a non-`'auto'` backup — every one of those tests is written TWICE, once in the classify query and once in the DELETE. `options`: `{configRetentionDays, backupRetentionDays, minKeepConfigs, minKeepBackups, maxRowsPerRun, dryRun}`; `dryRun:true` runs only the classification and reports `wouldDelete`. Per-run row cap (5000/table, oldest-first) so a first run on a huge table drains over several runs rather than one giant transaction, reported as `capped:true` so the log never understates.

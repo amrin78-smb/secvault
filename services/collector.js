@@ -526,8 +526,32 @@ async function processSpoolFile(file) {
             + '- DROPPED rather than dated');
         }
         if (rows.length > 0) {
-          const { written } = await persistHits(pool, rows);
+          const {
+            written, reattributed, rejected, rejectedConstraints,
+          } = await persistHits(pool, rows);
           log(`indicator watchlist: ${written} hit row(s) from ${raw.length} match(es)`);
+          // ⛔ BOTH OF THESE ARE A RACE WITH A DELETE, NOT A FAULT IN THE
+          // MATCHER, AND NEITHER MAY BE SILENT. The device map refreshes every
+          // 5 minutes and the indicator index on the same tick, so for up to
+          // one tick after a device or an indicator is deleted this process is
+          // still attributing events to an id the database no longer has. The
+          // store re-drives such a chunk row by row rather than losing the
+          // whole flush's hits to one stale id.
+          //
+          // `reattributed` landed with device_id NULL, which is the SAME
+          // representation deviceDeletion.js's fold already chose for every one
+          // of that firewall's historical hits -- not a guessed attribution.
+          // `rejected` did not land at all and the constraint names say why.
+          if (reattributed > 0) {
+            log(`indicator watchlist: ${reattributed} hit row(s) named a device that no longer `
+              + 'exists - recorded as UNATTRIBUTED (device_id NULL), matching how a deleted '
+              + "firewall's existing hits are already filed");
+          }
+          if (rejected > 0) {
+            log(`WARN indicator watchlist: ${rejected} hit row(s) REJECTED and NOT recorded `
+              + `(${rejectedConstraints.join(', ')}) - most likely an indicator deleted since `
+              + 'the last watchlist refresh');
+          }
         }
       }
     } catch (err) {

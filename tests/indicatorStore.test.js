@@ -205,6 +205,88 @@ const manyHits = (n) => Array.from({ length: n }, (_, i) => ({
   ...HIT, observedValue: `host-${i}.example.test`,
 }));
 
+// ⛔ THE RETURN SHAPE, STATED ONCE. `written`/`chunks` are unchanged; the three
+// counters were added in the row-74 fix. A per-row counter dropped from the
+// return value would make a flush that silently dropped evidence look exactly
+// like a clean one — the defect the fix is about, rebuilt inside the fix — so
+// the shape is asserted EXACTLY everywhere, never as a subset.
+const CLEAN = (written, chunks) => ({
+  written, chunks, reattributed: 0, rejected: 0, rejectedConstraints: [],
+});
+
+/** A PostgreSQL-shaped error: the `code` and `constraint` the driver sets. */
+function pgError(message, { code, constraint } = {}) {
+  const e = new Error(message);
+  if (code !== undefined) e.code = code;
+  if (constraint !== undefined) e.constraint = constraint;
+  return e;
+}
+
+const deviceFkError = () => pgError(
+  'insert or update on table "indicator_hits" violates foreign key constraint '
+  + '"indicator_hits_device_id_fkey"',
+  { code: '23503', constraint: 'indicator_hits_device_id_fkey' }
+);
+
+const indicatorFkError = () => pgError(
+  'insert or update on table "indicator_hits" violates foreign key constraint '
+  + '"indicator_hits_indicator_id_fkey"',
+  { code: '23503', constraint: 'indicator_hits_indicator_id_fkey' }
+);
+
+/**
+ * A stub that behaves like PostgreSQL closely enough to exercise the re-drive.
+ *
+ * ⛔ THE ALL-OR-NOTHING PROPERTY IS THE WHOLE POINT: a MULTI-row statement
+ * fails if ANY of its rows is doomed, which is exactly why one bad row used to
+ * cost the other 499, and a SINGLE-row statement fails only for its own row.
+ * A stub that failed per row inside a multi-row statement would be testing a
+ * database that does not exist.
+ *
+ * `doom(row)` is handed `{ observedValue, deviceId, params }` so a test can
+ * make a specific row fail, and can decide differently once `device_id` has
+ * been blanked — which is how the NULL retry's success and its failure are
+ * both reachable.
+ */
+function fakePg(doom) {
+  const single = [];
+  const pool = stubPool((sql, params) => {
+    // ⛔ THE BIND CONTRACT IS CHECKED ON EVERY STATEMENT, INCLUDING THE
+    // SINGLE-ROW RE-DRIVE ONES. The placeholder-agreement test elsewhere in
+    // this file only exercises the CLEAN path, so nothing looked at the
+    // statement the re-drive sends — and `buildHitUpsertSql(2)` bound with 14
+    // parameters is accepted by a stub while real PostgreSQL answers "bind
+    // message supplies 14 parameters, but prepared statement requires 28".
+    // A stub that tolerates what the server refuses is not a fake, it is a
+    // blindfold.
+    const ps = placeholders(sql);
+    assert.equal(ps.length, params.length,
+      'placeholder count must equal parameter count on EVERY statement');
+    assert.deepEqual(ps, ps.map((_, i) => i + 1), 'placeholders must be a dense 1..N run');
+    assert.equal(params.length % HIT_COLUMNS.length, 0);
+    const rowCount = params.length / HIT_COLUMNS.length;
+    const rows = [];
+    for (let r = 0; r < rowCount; r += 1) {
+      const off = r * HIT_COLUMNS.length;
+      rows.push({
+        observedValue: params[off + at('observed_value')],
+        deviceId: params[off + at('device_id')],
+        params: params.slice(off, off + HIT_COLUMNS.length),
+      });
+    }
+    if (rowCount === 1) single.push(rows[0]);
+    for (const row of rows) {
+      const err = doom(row);
+      if (err) throw err;
+    }
+    return { rowCount };
+  });
+  pool.single = single;
+  /** Every single-row attempt for one row, in order. */
+  pool.attemptsFor = (observedValue) => single.filter((s) => s.observedValue === observedValue);
+  return pool;
+}
+
 // ── the loader ──────────────────────────────────────────────────────────────
 
 describe('loadIndicatorRows — the statement', () => {
@@ -375,7 +457,12 @@ describe('persistHits — chunking and counts', () => {
     for (const empty of [[], undefined, null, 'nope', {}]) {
       const pool = stubPool();
       const res = await persistHits(pool, empty);
-      assert.deepEqual(res, { written: 0, chunks: 0 });
+      // ⛔ WIDENED DELIBERATELY in the row-74 fix, and still asserted EXACTLY.
+      // The three counters are additive, so this shape changed from
+      // `{written, chunks}` — but the empty path must report all five, because
+      // a caller reading `rejectedConstraints` off a `{written, chunks}` object
+      // gets `undefined` and would have to defend against it.
+      assert.deepEqual(res, CLEAN(0, 0));
       assert.equal(pool.calls.length, 0, `${JSON.stringify(empty)} must not reach the database`);
     }
   });
@@ -390,7 +477,11 @@ describe('persistHits — chunking and counts', () => {
     it(`${rows} row(s) -> ${chunks} statement(s), ${rows} written`, async () => {
       const pool = stubPool();
       const res = await persistHits(pool, manyHits(rows));
-      assert.deepEqual(res, { written: rows, chunks });
+      // ⛔ WIDENED DELIBERATELY (row-74 fix), and still EXACT: a clean batch
+      // must report zero reattributed, zero rejected and an EMPTY constraint
+      // list. An implementation that reattributed or dropped a row on a
+      // healthy insert would otherwise pass a `written`-only assertion.
+      assert.deepEqual(res, CLEAN(rows, chunks));
       assert.equal(pool.calls.length, chunks);
       // Every row is accounted for across the statements, once.
       const tupleCounts = pool.calls.map((c) => (flat(c.sql).match(/\(\$\d+::/g) || []).length);
@@ -754,6 +845,336 @@ describe('persistHits — failure is never a success count', () => {
   });
 });
 
+// ─────────────────────────── one doomed row must not cost the batch (row 74)
+//
+// ⛔ THE DEFECT. A chunk is ONE statement, so a single row naming a device that
+// had just been deleted rejected all 500 of them — and because the error
+// propagated, services/collector.js's hook caught it and logged one WARN, so
+// EVERY indicator hit in that flush was dropped. The window is known, not
+// theoretical: the collector refreshes its IP->device map every five minutes,
+// which at a 2s flush is ~150 flushes of fleet-wide hits behind one log line
+// each.
+//
+// ⛔ THE TWO FOREIGN KEYS NEED OPPOSITE HANDLING, so every test below is about
+// telling them apart without GUESSING. `device_id` can be honestly blanked —
+// the device provably no longer exists, and lib/engines/deviceDeletion.js's
+// fold already re-files that device's whole hit history into the
+// `device_id IS NULL` grain. `indicator_id` is NOT NULL and there is nothing
+// honest to put in it, so such a row is dropped and COUNTED.
+describe('persistHits — a foreign-key violation costs ONE row, not the chunk', () => {
+  it('⛔ a chunk error that is NOT 23503 re-throws, and re-drives NOTHING', async () => {
+    // ⛔ THE TRIGGER MUST STAY NARROW. On a dropped connection EVERY row fails,
+    // so a blanket re-drive would issue up to 1,000 doomed queries on the
+    // collector's flush path, whose timer must not be starved. The widening
+    // mutation is caught here rather than by a source scan: a per-row re-drive
+    // would show up as 500 extra single-row statements.
+    const pool = stubPool((sql, params, calls) => {
+      if (calls.length === 2) {
+        throw pgError('connection terminated unexpectedly', { code: '08006' });
+      }
+      return { rowCount: 500 };
+    });
+    const err = await persistHits(pool, manyHits(1200)).then(
+      () => { throw new Error('persistHits resolved over a failed chunk'); },
+      (e) => e
+    );
+    assert.equal(err.code, '08006');
+    assert.equal(err.written, 500, 'the first chunk genuinely committed');
+    assert.equal(err.chunks, 1);
+    assert.equal(pool.calls.length, 2, 'it must stop at the failing chunk, not plough on');
+    // Not one single-row statement was issued.
+    for (const call of pool.calls) {
+      assert.equal(call.params.length, 500 * HIT_COLUMNS.length,
+        'a non-23503 failure must not be re-driven row by row');
+    }
+  });
+
+  it('⛔ re-throws for every NEAR MISS on the code, including no code at all', async () => {
+    // 23505 is the UNIQUE violation one line away in the same class, and a
+    // plain Error is what a driver-level fault looks like. `22P02` is the one
+    // an EMPTY deviceId produces — the matcher fault flattenHitRow
+    // deliberately lets through so it fails LOUDLY — so this also pins that
+    // the new branch did not quietly weaken that contract.
+    for (const code of ['23505', '22P02', '08006', '2350', '', undefined]) {
+      const pool = fakePg(() => pgError(`code ${String(code)}`, { code }));
+      await assert.rejects(() => persistHits(pool, manyHits(3)), new RegExp(`code ${String(code)}`));
+      assert.equal(pool.single.length, 0, `code ${String(code)} must not be re-driven`);
+      assert.equal(pool.calls.length, 1);
+    }
+  });
+
+  it('⛔ a FALSY throw is re-thrown as itself, not replaced by a TypeError', async () => {
+    // Attaching the counts to a `throw null` raises a TypeError that REPLACES
+    // the original throw, so the log line names our own bookkeeping instead of
+    // the cause. Pre-existing, and closed in the same edit because the branch
+    // moved.
+    for (const thrown of [null, undefined, 0, '']) {
+      const pool = stubPool(() => { throw thrown; });
+      const caught = await persistHits(pool, manyHits(2)).then(
+        () => { throw new Error('persistHits resolved over a failed chunk'); },
+        (e) => ({ e })
+      );
+      assert.strictEqual(caught.e, thrown, `\`throw ${String(thrown)}\` must re-throw as itself`);
+      assert.ok(!(caught.e instanceof TypeError));
+      assert.equal(pool.calls.length, 1, 'and it must not be re-driven');
+    }
+  });
+
+  it('⛔ a 23503 chunk is re-driven row by row — the good rows LAND', async () => {
+    const rows = manyHits(5);
+    const doomed = rows[2].observedValue;
+    const pool = fakePg((row) => (row.observedValue === doomed ? indicatorFkError() : null));
+
+    const res = await persistHits(pool, rows);
+    assert.equal(res.written, 4, 'the four innocent rows must be persisted');
+    assert.equal(res.rejected, 1);
+    assert.equal(res.reattributed, 0);
+    // ⛔ A re-driven chunk still counts as ONE chunk: it was dealt with, not
+    // abandoned. Reporting rows written under zero statements is incoherent.
+    assert.equal(res.chunks, 1);
+    // One failed chunk statement, then one statement per row.
+    assert.equal(pool.calls.length, 1 + rows.length);
+    assert.equal(pool.single.length, rows.length);
+  });
+
+  it('⛔ a device-FK row is retried ONCE with device_id NULL, every other parameter IDENTICAL', async () => {
+    const rows = manyHits(3);
+    const doomed = rows[1].observedValue;
+    // Fails while it names a device; succeeds once the attribution is gone —
+    // which is exactly what the database does after the device row is deleted.
+    const pool = fakePg((row) => (
+      row.observedValue === doomed && row.deviceId !== null ? deviceFkError() : null
+    ));
+
+    const res = await persistHits(pool, rows);
+    assert.deepEqual(res, {
+      written: 2, chunks: 1, reattributed: 1, rejected: 0, rejectedConstraints: [],
+    });
+
+    const attempts = pool.attemptsFor(doomed);
+    // ⛔ EXACTLY TWO. Not a loop and not a budget: the only thing the retry
+    // changes is already changed, so a second attempt could only repeat the
+    // same failure on the flush path.
+    assert.equal(attempts.length, 2, 'one attempt and one retry — never more');
+    const [first, retry] = attempts;
+    assert.equal(first.params[at('device_id')], HIT.deviceId,
+      'the first attempt must carry the real device id');
+    // ⛔ A REAL NULL, not 'null' and not '' — `indicator_hits` is UNIQUE NULLS
+    // NOT DISTINCT, so a sentinel would split the grain the fold merges into.
+    assert.strictEqual(retry.params[at('device_id')], null);
+
+    // ⛔ THE ASSERTION THAT CATCHES A POSITIONAL EDIT. The retry must be built
+    // from the ROW (a shallow copy with deviceId null, re-flattened through
+    // HIT_COLUMNS.map) rather than by reaching into the parameter array, so
+    // every other column is byte-identical BY CONSTRUCTION. An offset computed
+    // by hand blanks whichever column sits at that offset — or, in a multi-row
+    // retry, a different row's column.
+    assert.equal(retry.params.length, HIT_COLUMNS.length);
+    HIT_COLUMNS.forEach((col, i) => {
+      if (col === 'device_id') return;
+      assert.strictEqual(retry.params[i], first.params[i],
+        `${col} must be untouched by the device_id retry`);
+    });
+
+    // And the caller's own row is not mutated — aggregateHits' rows are the
+    // caller's to log, and silently blanking one would hide the reattribution.
+    assert.equal(rows[1].deviceId, HIT.deviceId, 'the input row must not be mutated');
+  });
+
+  it('⛔ an INDICATOR-FK row is REJECTED, never reattributed', async () => {
+    // ⛔ `indicator_id` is NOT NULL and a hit attributed to an indicator that
+    // does not exist is fabricated security evidence in a permanent table.
+    // There is no honest repair, so the row is dropped and counted.
+    const rows = manyHits(4);
+    const doomed = rows[0].observedValue;
+    const pool = fakePg((row) => (row.observedValue === doomed ? indicatorFkError() : null));
+
+    const res = await persistHits(pool, rows);
+    assert.deepEqual(res, {
+      written: 3,
+      chunks: 1,
+      reattributed: 0,
+      rejected: 1,
+      rejectedConstraints: ['indicator_hits_indicator_id_fkey'],
+    });
+    assert.equal(pool.attemptsFor(doomed).length, 1,
+      'no NULL-device retry may be issued for the indicator FK');
+  });
+
+  it('⛔ a row whose error names NO constraint is REJECTED, never reattributed', async () => {
+    // ⛔ THE GUESS THIS REFUSES. `undefined === 'indicator_hits_device_id_fkey'`
+    // is false, deliberately: the only action on that branch is to blank a
+    // column, and blanking one on an unidentified constraint is the fabricated
+    // attribution this module's field readers already refuse.
+    const rows = manyHits(3);
+    const doomed = rows[2].observedValue;
+    const pool = fakePg((row) => (row.observedValue === doomed
+      ? pgError('some foreign key somewhere', { code: '23503' })
+      : null));
+
+    const res = await persistHits(pool, rows);
+    assert.equal(res.reattributed, 0, 'an unnamed constraint must not be reattributed');
+    assert.equal(res.rejected, 1);
+    assert.equal(res.written, 2);
+    // ⛔ EXPLICIT, never `undefined`: the one count that says evidence was
+    // dropped must not arrive describing nothing.
+    assert.deepEqual(res.rejectedConstraints, ['(constraint not reported)']);
+    assert.ok(!res.rejectedConstraints.includes(undefined));
+    assert.equal(pool.attemptsFor(doomed).length, 1, 'no retry on an unnamed constraint');
+  });
+
+  it('⛔ a constraint that merely RESEMBLES the device FK is rejected', async () => {
+    // A substring or regex test would be worse than a guess:
+    // `indicator_hits_indicator_id_fkey` contains `indicator_hits_`, and the
+    // indicator FK must never be reattributed.
+    const near = [
+      'indicator_hits_',
+      'indicator_hits_device_id_fkey_old',
+      'device_id_fkey',
+      'INDICATOR_HITS_DEVICE_ID_FKEY',
+      '',
+    ];
+    for (const constraint of near) {
+      const rows = manyHits(2);
+      const doomed = rows[0].observedValue;
+      const pool = fakePg((row) => (row.observedValue === doomed
+        ? pgError('near miss', { code: '23503', constraint })
+        : null));
+      const res = await persistHits(pool, rows);
+      assert.equal(res.reattributed, 0, `"${constraint}" must not be read as the device FK`);
+      assert.equal(res.rejected, 1);
+      assert.equal(pool.attemptsFor(doomed).length, 1);
+    }
+  });
+
+  it('⛔ a SECOND failure after the NULL retry is rejected, and names the retry\'s constraint', async () => {
+    const rows = manyHits(3);
+    const doomed = rows[1].observedValue;
+    const pool = fakePg((row) => {
+      if (row.observedValue !== doomed) return null;
+      return row.deviceId === null
+        // The blanked row collides with the already-unattributed grain. There
+        // is nothing further to try, so it is dropped and counted.
+        ? pgError('duplicate key value violates unique constraint "indicator_hits_grain"',
+          { code: '23505', constraint: 'indicator_hits_grain' })
+        : deviceFkError();
+    });
+
+    const res = await persistHits(pool, rows);
+    assert.deepEqual(res, {
+      written: 2,
+      chunks: 1,
+      reattributed: 0,
+      rejected: 1,
+      rejectedConstraints: ['indicator_hits_grain'],
+    });
+    assert.equal(pool.attemptsFor(doomed).length, 2, 'exactly one retry, then stop');
+  });
+
+  it('⛔ a chunk in which EVERY row is rejected RETURNS rather than throwing', async () => {
+    // ⛔ A throw here would discard the SUCCESSFUL work of every other chunk
+    // and hand the whole hook back to its catch — the behaviour being fixed.
+    // The facts those rows represent (an indicator or a device that is gone)
+    // are real, and `rejected` is what keeps the loss visible.
+    const rows = manyHits(600);          // two chunks: 500 + 100
+    const firstChunk = new Set(rows.slice(0, 500).map((r) => r.observedValue));
+    const pool = fakePg((row) => (firstChunk.has(row.observedValue) ? indicatorFkError() : null));
+
+    const res = await persistHits(pool, rows);
+    assert.equal(res.rejected, 500, 'every row of the first chunk was rejected');
+    assert.equal(res.written, 100, 'and the SECOND chunk still landed');
+    assert.equal(res.reattributed, 0);
+    assert.equal(res.chunks, 2);
+    assert.deepEqual(res.rejectedConstraints, ['indicator_hits_indicator_id_fkey']);
+  });
+
+  it('⛔ rejectedConstraints is DE-DUPLICATED and SORTED, not in failure order', async () => {
+    const rows = manyHits(6);
+    // Insertion order is deliberately NOT sorted order: the indicator FK
+    // fails first, then the unreported one, then the grain. Sorted, '(' (0x28)
+    // precedes both names, so an implementation returning insertion order
+    // produces a different array.
+    const byRow = new Map([
+      [rows[0].observedValue, indicatorFkError()],
+      [rows[1].observedValue, pgError('unnamed', { code: '23503' })],
+      [rows[2].observedValue, pgError('dup', { code: '23505', constraint: 'indicator_hits_grain' })],
+      // A repeat of the first, which must collapse rather than appear twice —
+      // on a 500-row chunk the same deleted indicator produces 500 of these.
+      [rows[3].observedValue, indicatorFkError()],
+      [rows[4].observedValue, pgError('unnamed again', { code: '23503' })],
+    ]);
+    const pool = fakePg((row) => byRow.get(row.observedValue) || null);
+
+    const res = await persistHits(pool, rows);
+    assert.equal(res.rejected, 5);
+    assert.equal(res.written, 1);
+    assert.deepEqual(res.rejectedConstraints, [
+      '(constraint not reported)', 'indicator_hits_grain', 'indicator_hits_indicator_id_fkey',
+    ]);
+    // De-duplicated as a SET, not merely sorted.
+    assert.equal(new Set(res.rejectedConstraints).size, res.rejectedConstraints.length);
+    for (const name of res.rejectedConstraints) {
+      assert.equal(typeof name, 'string');
+      assert.notEqual(name, '', 'an empty constraint name describes nothing');
+    }
+  });
+
+  it('⛔ the three row counters are DISJOINT and account for every row handed in', async () => {
+    // ⛔ `written + reattributed + rejected === rows`, so `written` keeps its
+    // meaning — "persisted AS GIVEN" — and a caller logging only `written`
+    // UNDER-reports rows stored rather than over-reporting them. Folding
+    // reattributed rows into `written` would make the one count that could
+    // report a lost device attribution silent about it.
+    const rows = manyHits(9);
+    const kinds = new Map([
+      [rows[1].observedValue, 'device'],
+      [rows[4].observedValue, 'device'],
+      [rows[6].observedValue, 'indicator'],
+    ]);
+    const pool = fakePg((row) => {
+      const kind = kinds.get(row.observedValue);
+      if (!kind) return null;
+      if (kind === 'indicator') return indicatorFkError();
+      return row.deviceId === null ? null : deviceFkError();
+    });
+
+    const res = await persistHits(pool, rows);
+    assert.equal(res.written, 6);
+    assert.equal(res.reattributed, 2);
+    assert.equal(res.rejected, 1);
+    assert.equal(res.written + res.reattributed + res.rejected, rows.length,
+      'the three counters must partition the batch');
+  });
+
+  it('⛔ a 23503 on ONE chunk does not re-drive the OTHERS', async () => {
+    // The re-drive is per chunk, so the healthy chunks must still go out as
+    // single 500-row statements — otherwise one deleted device turns every
+    // flush into 1,200 statements.
+    const rows = manyHits(1200);
+    const doomed = rows[700].observedValue;      // the SECOND chunk
+    const pool = fakePg((row) => (row.observedValue === doomed ? indicatorFkError() : null));
+
+    const res = await persistHits(pool, rows);
+    assert.equal(res.written, 1199);
+    assert.equal(res.rejected, 1);
+    assert.equal(res.chunks, 3);
+    assert.equal(pool.single.length, 500, 'only the failing chunk is re-driven');
+    // 3 chunk statements + 500 single-row statements.
+    assert.equal(pool.calls.length, 503);
+  });
+
+  it('⛔ a malformed row still rejects LOUDLY inside the re-drive', async () => {
+    // flattenHitRow's refusal is not softened by the re-drive: a non-object
+    // row is a matcher fault and must not be counted as a database rejection.
+    // It never reaches the re-drive at all, because the chunk is flattened
+    // first — which is why catching it there would be a guard nobody could
+    // reach.
+    const pool = fakePg(() => null);
+    await assert.rejects(() => persistHits(pool, [HIT, null]), /not an object/);
+    assert.equal(pool.calls.length, 0);
+  });
+});
+
 // ─────────────────────────────────────────── what may reach the collector
 
 describe('what the store is allowed to depend on', () => {
@@ -867,5 +1288,65 @@ describe('what the store is allowed to depend on', () => {
     assert.ok(flatten, 'flattenHitRow must be findable');
     assert.doesNotMatch(flatten[0], /r\.indicatorId/,
       'flattenHitRow must read fields through HIT_FIELDS, not inline');
+  });
+
+  it('⛔ the NULL-device retry is built from the ROW, never by editing a parameter array', () => {
+    // ⛔ THIS IS A STRUCTURAL ASSERTION ON PURPOSE, AND IT IS THE HALF THE
+    // BEHAVIOURAL TEST CANNOT REACH. `device_id` sits at index 1 of
+    // HIT_COLUMNS and the retry is a SINGLE row, so its offset is 0 — which
+    // means `params[1] = null` is byte-for-byte identical to the correct code
+    // TODAY, and the byte-identical-parameters assertion cannot tell them
+    // apart. What it catches is every WRONG index and every offset arithmetic
+    // error; what this catches is the shape that becomes wrong the moment
+    // HIT_COLUMNS is reordered or the retry is ever batched. The same
+    // reasoning, and the same kind of assertion, as the derived-bind-order
+    // test directly above.
+    const redrive = /async function redriveChunkRowByRow[\s\S]*?\n}/.exec(code);
+    assert.ok(redrive, 'redriveChunkRowByRow must be findable');
+    const body = redrive[0];
+    // Built from the row: a shallow copy with deviceId null, re-flattened.
+    assert.match(body, /flattenHitRow\(\s*\{\s*\.\.\.\s*row\s*,\s*deviceId:\s*null\s*\}/,
+      'the retry must re-flatten a copy of the ROW with deviceId null');
+    // ⛔ No assignment into a parameter array, by any index or offset.
+    assert.doesNotMatch(body, /\bparams\s*\[[^\]]*\]\s*=/,
+      'a positional edit of the parameter array is what HIT_COLUMNS\' derivation exists to prevent');
+    assert.doesNotMatch(body, /nullDeviceParams\s*\[[^\]]*\]\s*=/);
+    // ⛔ And the single-row statement comes from the shared builder, so a
+    // second spelling of that INSERT cannot drift from the one pinned above —
+    // it is the CONFLICT clause that would drift, failing only on the first
+    // conflicting hit.
+    assert.match(body, /buildHitUpsertSql\(\s*1\s*\)/,
+      'the single-row statement must come from buildHitUpsertSql(1)');
+    assert.doesNotMatch(body, /INSERT\s+INTO/i, 'no second hand-written INSERT');
+  });
+
+  it('⛔ the device-FK name matches the default the SCHEMA implies, and only that FK is reattributed', () => {
+    // ⛔ DERIVED FROM THE DDL RATHER THAN RESTATED. Neither FK is NAMED in
+    // schema.sql, so both carry PostgreSQL's default `<table>_<column>_fkey` —
+    // which is what the live database reports (verified against production's
+    // pg_constraint). If someone ever names the device FK explicitly, the
+    // module's constant goes stale and every device-FK rejection silently
+    // stops being reattributed, which is the whole fix quietly reverting.
+    const create = /CREATE TABLE IF NOT EXISTS\s+indicator_hits\s*\(([\s\S]*?)\n\)[^;]*;/i
+      .exec(SCHEMA_SQL);
+    assert.ok(create, 'the indicator_hits DDL must be findable');
+    const ddl = create[1].replace(/--[^\n]*/g, '');
+    const deviceLine = ddl.split('\n').find((l) => /^\s*device_id\s/.test(l));
+    assert.ok(deviceLine, 'the device_id column must be findable');
+    assert.match(deviceLine, /REFERENCES\s+devices\s*\(\s*id\s*\)/i);
+    assert.doesNotMatch(ddl, /CONSTRAINT\s+\w+\s+FOREIGN KEY\s*\(\s*device_id/i,
+      'the device FK must stay UNNAMED, or the module\'s constant is stale');
+
+    const column = /^\s*([a-z_][a-z0-9_]*)\s/.exec(deviceLine)[1];
+    const expected = `indicator_hits_${column}_fkey`;
+    assert.ok(code.includes(`'${expected}'`),
+      `the module must name the device FK '${expected}'`);
+    // ⛔ And the reattribution guard must name THAT one — pointing it at the
+    // indicator FK would blank `device_id` on a row whose indicator is gone,
+    // repairing the one thing that has no honest repair.
+    assert.match(code, /DEVICE_FK_CONSTRAINT\s*=\s*'indicator_hits_device_id_fkey'/);
+    assert.doesNotMatch(code, /DEVICE_FK_CONSTRAINT\s*=\s*'indicator_hits_indicator_id_fkey'/);
+    // The code it triggers on is the FK violation, not the unique one next to it.
+    assert.match(code, /FK_VIOLATION\s*=\s*'23503'/);
   });
 });

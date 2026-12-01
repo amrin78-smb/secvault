@@ -210,10 +210,30 @@ printed inside it, and nothing was scheduled to go back.
   shipped, which is the same drift three times over in one paragraph. Its tracking table
   carries each item's state and the SQL to re-measure; `.ai-codex/roadmap.md` is the living plan
 
-- `.ai-codex/indicator-watchlist-proposal.md` — ⛔ **PHASE 1 BUILT v2.238.0; PHASES 2-5 PROPOSAL
-  ONLY.** Verified on production 2026-11-30, not merely deployed: both plants fired, hostname matching
-  reached 1 firewall and IP matching 3 in the same window, and the `ON DELETE RESTRICT` evidence guard
-  refused a delete with 23503.
+- `.ai-codex/indicator-watchlist-proposal.md` — ⛔ **PHASES 1 AND 2 ARE BUILT AND VERIFIED
+  (v2.238.0, v2.239.1); `cidr` IS MEASURED AND DEFERRED (roadmap row 75); PHASES 3-5 ARE PROPOSAL
+  ONLY.** ⛔ **AND THIS LINE READ "PHASES 2-5 PROPOSAL ONLY" FOR TWO RELEASES AFTER PHASE 2 SHIPPED
+  — THE SEVENTH TIME THAT EXACT PHRASE HAS GONE STALE IN THIS LIST**, in the entry whose own last
+  sentence demanded it be corrected in the SAME commit, directly beneath six others recording what the
+  pattern costs. It is not forgetfulness: a sentence that must be edited by whoever ships the next
+  phase has nothing enforcing it, which is why the entries above ask for the same commit rather than
+  the same day.
+  Verified on production 2026-11-30, not merely deployed. **Phase 1** (exact `domain` + `ip`): both
+  plants fired, hostname matching reached 1 firewall and IP matching 3 in the same window, and the
+  `ON DELETE RESTRICT` evidence guard refused a delete with 23503. **Phase 2** (`domain_suffix` with
+  the apex included and the walk bounded by `maxSuffixLabels`, `hostname_prefix` at min 3 characters,
+  IPv6 canonicalisation): suffix `google.com` → 5 rows / 74 matches / **4 distinct subdomains** / 3
+  firewalls, prefix `clients` → 10 rows / 378 matches / 4 distinct across **two parent domains**, and
+  `clients2.google.com` from one source recorded under BOTH indicators as 15 rows / 15 distinct grains
+  with no collision. ⛔ **`cidr` WAS MEASURED AND REFUSED RATHER THAN SHIPPED**: ~5.4M rows/day on
+  `dst_ip` against ~50,313 on `src_ip`, a 100x split inside ONE indicator because `matched_field` is in
+  the grain — it needs a prefix floor and a row budget, not a type registration.
+  ⛔ **RETENTION EXISTS SINCE ROADMAP ROW 74** (`lib/engines/indicatorHitRetention.js`,
+  `INDICATOR_HIT_RETENTION_DAYS`, inside the daily 00:30 job on its own window). The table was
+  permanent and in no retention job at all. **The newest row per (indicator, firewall) pair is NEVER
+  deleted at any age**, because an absence of rows reads as "this indicator never hit" and ageing out
+  the last one would silently turn a YES into a NO — this codebase's signature bug aimed at the one
+  output the feature has.
   An indicator/IOC watchlist matched AT INGEST in the collector, writing a permanent `indicator_hits`
   row. Adapted from LogVault's `collector/correlationEngine.js` + `alert_rules` — the architecture, not
   its regex-on-message matcher, which at ~1,000 events/sec is the wrong cost shape (`safeRegex.js` there
@@ -4026,6 +4046,7 @@ Runs as `SecVault-Engine` NSSM service. CommonJS only (not ES modules).
 | Fleet dashboard snapshot | Daily, fixed **01:10 server-local**, plus a guarded catch-up at **:41, hours 2-23** | (not configurable) |
 | Snapshot retention (`vpn_session_snapshots`/`snmp_metric_snapshots`) | Daily, fixed 00:30 **server-local** | `SNMP_VPN_RETENTION_DAYS` |
 | VPN session-history retention (`vpn_sessions`) | inside the same 00:30 job, **own window** | `VPN_SESSION_RETENTION_DAYS` |
+| Indicator-hit retention (`indicator_hits`) | inside the same 00:30 job, **own window** | `INDICATOR_HIT_RETENTION_DAYS` |
 | Config retention (`device_configs`/`config_backups`) | Daily, fixed 00:45 **server-local** | `CONFIG_RETENTION_DAYS` / `CONFIG_BACKUP_RETENTION_DAYS` |
 | Outbound alerting (`notification-dispatch`) | 5-59 min | `NOTIFICATIONS_POLL_INTERVAL_MINUTES` |
 | `log_hit` correlation (`log-hit`) | Hourly, fixed `20 * * * *` | `LOG_HIT_LOOKBACK_DAYS` |
@@ -4735,6 +4756,19 @@ SYSLOG_SPOOL_RETRY_MINUTES=30              # how long a spool file keeps being r
 SYSLOG_SPOOL_DIR=                          # durable spool, fsync'd before the DB insert;
                                            # blank = <install dir>\spool. Installer sets it.
 SYSLOG_DETAIL_RETENTION_DAYS=30            # per-host/app/blocked-dst rollups (high cardinality)
+# indicator_hits, the watchlist's evidence table (roadmap row 74). ⛔ NOTHING
+# IS WRITTEN UNLESS AN INDICATOR MATCHES, so a clean fleet pays zero. The window
+# is DELIBERATELY 12x SYSLOG_RETENTION_DAYS and that is the feature, not a
+# generous default: `url_hostname` dies with its partition, so the hit row is the
+# only thing that can still answer "has anything in the estate contacted this"
+# after 30 days. A window at or below the raw window deletes exactly what makes
+# the watchlist worth having. ⛔ It is bounded AT ALL because the table had no
+# bound of any kind and the proposed `cidr` type measures ~5.4M rows/day against
+# ~4 MB/day for the whole hostname axis -- the bound makes that a known constant
+# to budget against. ⛔ WHATEVER THIS SAYS, THE NEWEST ROW PER
+# (indicator, firewall) PAIR IS NEVER DELETED AT ANY AGE, and a too-small value
+# is CLAMPED UP by a safety floor in the engine, never honoured downward.
+INDICATOR_HIT_RETENTION_DAYS=365
 SYSLOG_ARCHIVE_ENABLED=true                # compressed raw-log archive (FWA storage model)
 SYSLOG_ARCHIVE_DIR=                        # blank = <install dir>archive
 SYSLOG_ARCHIVE_RETENTION_DAYS=60           # ⛔ 8.4 GB/day was an EXTRAPOLATION FROM A PARTIAL

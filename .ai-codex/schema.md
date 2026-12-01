@@ -476,7 +476,7 @@ normalised form is the only thing that may ever be compared. One column doing bo
 same indicator can be stored twice and row order decides which copy matches.
 
 ```
-indicator_hits        -- PERMANENT, and that is the whole point: it outlives the partitions
+indicator_hits        -- it OUTLIVES the partitions, which is the whole point; bounded since row 74
 id             UUID PK DEFAULT gen_random_uuid()
 indicator_id   UUID NOT NULL -> threat_indicators(id) ON DELETE RESTRICT
 device_id      UUID -> devices(id) ON DELETE SET NULL  -- NULL = unmatched sender. NEVER invent one
@@ -502,11 +502,29 @@ TABLE.** `schema.sql` justifies both of those indexes with that sentence, and it
 `ip`, `domain_suffix` and `hostname_prefix` — the whole hostname axis is ~4 MB/day. It **breaks the
 day `cidr` lands**: `~5.4M rows/day ≈ 816 MB/day` on `dst_ip` is sized by TRAFFIC, and at that scale
 these are indexes on a high-volume table rather than on a findings table.
-⛔ **AND THE TABLE IS PERMANENT AND APPEARS IN NO RETENTION JOB** — `roadmap.md` row 74. Harmless at
-the shipped scope and **298 GB/year at the `cidr` scope**, which is why row 75 requires row 74 closed
-first. ⛔ **Both this sentence and the retention gap must be corrected in the SAME COMMIT as the
-first inexact IP type**, which is exactly the trap row 74 records: a justification that is true when
-written and silently false after an unrelated feature ships.
+⛔ **RETENTION EXISTS SINCE ROW 74 (closed 2026-12-01) — `lib/engines/indicatorHitRetention.js`,
+`INDICATOR_HIT_RETENTION_DAYS` (365), inside the daily 00:30 `[snapshot-retention]` job on its own
+window, the third one in that job.** Before it the table was permanent and appeared in no retention
+job anywhere; harmless at the shipped scope and **298 GB/year at the `cidr` scope**, which is why row
+75 required this one closed first. The bound's purpose is to turn an open liability into a known
+constant the `cidr` work can budget against — it does not make `cidr` affordable by itself.
+⛔ **THE NEWEST ROW PER `(indicator_id, device_id)` PAIR IS NEVER DELETED, AT ANY AGE.** This is the
+design, not a nicety: the question the feature exists to answer is *"has anything in the estate ever
+contacted this indicator"*, and an ABSENCE OF ROWS reads as "never seen". Ageing out the only
+surviving row for an indicator that hit once 400 days ago silently flips a YES into a NO — the
+failed-read-as-a-fact bug aimed at this feature's single output. Keyed on the PAIR rather than on
+`indicator_id` alone so both questions survive ("has anything", and "has THIS firewall"), at a cost
+bounded by indicators x devices. It is the direct analogue of `configRetention`'s protection 2, and
+like all four of those it is expressed TWICE — in the candidate query and again in the DELETE's own
+predicate.
+⛔ **`device_id IS NULL` IS A REAL PAIR MEMBER THERE, NOT AN ABSENCE** — the grain is NULLS NOT
+DISTINCT, so an unmanaged sender, and every hit folded in by `deviceDeletion.js` when a firewall was
+removed, accumulates under NULL. PostgreSQL's `PARTITION BY` treats NULLs as equal, which is what
+makes the protection cover that group for free; a `device_id IS NOT NULL` filter added there would
+make the last row of every unattributed indicator deletable.
+⛔ **The index justification above must still be re-derived in the SAME COMMIT as the first inexact
+IP type** — the trap row 74 records: a sentence that is true when written and silently false after an
+unrelated feature ships.
 
 ⛔ **WRITE COST IS ZERO ON A CLEAN FLEET.** Nothing is written unless an indicator matches, which is
 what makes this unlike every rollup beside it: those write continuously whatever happens. The

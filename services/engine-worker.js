@@ -97,6 +97,11 @@ const {
   DEFAULT_CONFIG_RETENTION_DAYS,
   DEFAULT_BACKUP_RETENTION_DAYS,
 } = require('../lib/engines/configRetention');
+const {
+  runIndicatorHitRetention,
+  formatIndicatorHitRetentionSummary,
+  DEFAULT_INDICATOR_HIT_RETENTION_DAYS,
+} = require('../lib/engines/indicatorHitRetention');
 
 // ---------------------------------------------------------------------------
 // Logging (winston) — C:\Apps\SecVault\logs\engine.log, fallback to ./logs
@@ -353,6 +358,45 @@ function getVpnSessionRetentionDays() {
   if (process.env.VPN_SESSION_RETENTION_DAYS) {
     logger.warn(
       `VPN_SESSION_RETENTION_DAYS value "${process.env.VPN_SESSION_RETENTION_DAYS}" is not a valid positive integer — falling back to ${fallback}.`
+    );
+  }
+  return fallback;
+}
+
+// Retention for indicator_hits, the indicator-watchlist evidence table (added
+// with roadmap row 74). A THIRD window inside [snapshot-retention], for the
+// same reason vpn_sessions has a second one: the table answers a different
+// question on a different timescale, and folding it into either neighbour
+// would delete the answer to keep the question.
+//
+// ⛔ DELIBERATELY FAR LONGER THAN SYSLOG_RETENTION_DAYS (30), and that is the
+// feature rather than a generous default. `syslog_events.url_hostname` dies
+// with its partition, so "has anything in the estate contacted this domain"
+// becomes permanently unanswerable once the raw window passes -- the hit row is
+// the thing that outlives it. A window at or below the raw window would delete
+// precisely what makes the watchlist worth having.
+//
+// ⛔ IT IS A WINDOW AT ALL ONLY BECAUSE THE TABLE HAD NO BOUND OF ANY KIND.
+// At the shipped scope (exact + suffix + prefix hostname/IP types) the whole
+// hostname axis is ~4 MB/day and bounding it buys nothing; the proposed `cidr`
+// type on dst_ip measures ~5.4M rows/day (~816 MB/day, ~298 GB/year), which
+// consumes this box's free space in about five years. The bound exists so that
+// cost is a known constant something can budget against rather than an open
+// liability.
+//
+// ⛔ WHATEVER THIS IS SET TO, THE NEWEST ROW PER (indicator_id, device_id)
+// SURVIVES. That protection is the engine's, not this helper's -- see its
+// header. A floor in the engine clamps this value upward, so a too-small
+// setting cannot shorten the window past what the evidence needs.
+function getIndicatorHitRetentionDays() {
+  const fallback = DEFAULT_INDICATOR_HIT_RETENTION_DAYS;
+  const raw = parseInt(process.env.INDICATOR_HIT_RETENTION_DAYS, 10);
+  if (Number.isInteger(raw) && raw >= 1) {
+    return raw;
+  }
+  if (process.env.INDICATOR_HIT_RETENTION_DAYS) {
+    logger.warn(
+      `INDICATOR_HIT_RETENTION_DAYS value "${process.env.INDICATOR_HIT_RETENTION_DAYS}" is not a valid positive integer — falling back to ${fallback}.`
     );
   }
   return fallback;
@@ -1067,10 +1111,12 @@ async function runDashboardSnapshotJob(options = {}) {
 // snmp-poll for a device connection. Each table's DELETE is independently
 // try/caught so one table's failure doesn't block the other's cleanup.
 //
-// TWO WINDOWS, not one: the three sampled-telemetry tables share
-// getSnapshotRetentionDays(), while vpn_sessions gets its own far longer
-// getVpnSessionRetentionDays() — see that helper for why they must not be
-// merged.
+// THREE WINDOWS, not one: the three sampled-telemetry tables share
+// getSnapshotRetentionDays(), vpn_sessions gets its own far longer
+// getVpnSessionRetentionDays(), and indicator_hits gets a third from
+// getIndicatorHitRetentionDays() — see those helpers for why none of them may
+// be merged into another. Each table's cleanup is independently try/caught, so
+// a third window cannot cost the first two their run.
 async function runSnapshotRetentionJob() {
   const start = Date.now();
   const retentionDays = getSnapshotRetentionDays();
@@ -1123,9 +1169,33 @@ async function runSnapshotRetentionJob() {
   } catch (err) {
     logger.error(`Job [snapshot-retention] vpn_sessions cleanup failed: ${err.stack || err.message}`);
   }
+  // indicator_hits (roadmap row 74) — its OWN window again, keyed on hit_date,
+  // and it NEVER deletes the newest row for an (indicator_id, device_id) pair at
+  // any age. runIndicatorHitRetention() never throws and reports its own error;
+  // the try/catch is the same belt-and-braces as above.
+  //
+  // ⛔ ITS SUMMARY REPORTS WHAT WAS KEPT AND BY WHICH PROTECTION, not only what
+  // was deleted, for the reason [config-retention] does the same: an operator
+  // reading engine.log must be able to tell retention from data loss. A `null`
+  // count means the read FAILED and is rendered as such — never as a zero,
+  // which would read as "there was nothing to delete".
+  const indicatorHitRetentionDays = getIndicatorHitRetentionDays();
+  let indicatorHitsDeleted = null;
+  try {
+    const hitSummary = await runIndicatorHitRetention(pool, {
+      retentionDays: indicatorHitRetentionDays,
+    });
+    indicatorHitsDeleted = hitSummary.deleted;
+    for (const line of formatIndicatorHitRetentionSummary(hitSummary)) {
+      if (line.includes('FAILED')) logger.error(`Job [snapshot-retention] ${line}`);
+      else logger.info(`Job [snapshot-retention] ${line}`);
+    }
+  } catch (err) {
+    logger.error(`Job [snapshot-retention] indicator_hits cleanup failed: ${err.stack || err.message}`);
+  }
   const durationMs = Date.now() - start;
   logger.info(
-    `Job [snapshot-retention] finished in ${durationMs}ms — deleted ${vpnDeleted} vpn_session_snapshots row(s), ${snmpDeleted} snmp_metric_snapshots row(s), ${connDeleted} device_connectivity_history row(s), ${vpnSessionsDeleted} vpn_sessions row(s) (${vpnSessionRetentionDays}d window).`
+    `Job [snapshot-retention] finished in ${durationMs}ms — deleted ${vpnDeleted} vpn_session_snapshots row(s), ${snmpDeleted} snmp_metric_snapshots row(s), ${connDeleted} device_connectivity_history row(s), ${vpnSessionsDeleted} vpn_sessions row(s) (${vpnSessionRetentionDays}d window), ${indicatorHitsDeleted === null ? 'UNKNOWN (read failed)' : indicatorHitsDeleted} indicator_hits row(s) (${indicatorHitRetentionDays}d window).`
   );
 }
 

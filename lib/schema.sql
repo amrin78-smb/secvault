@@ -3445,7 +3445,24 @@ CREATE TABLE IF NOT EXISTS indicator_hits (
     (indicator_id, device_id, src_ip, matched_field, observed_value, hit_date)
 );
 -- The two reads a surface will make: "what is new" and "everything for this
--- indicator". Both are cheap -- this table is sized by findings, not traffic.
+-- indicator".
+--
+-- /!\ "SIZED BY FINDINGS, NOT TRAFFIC" IS TRUE ONLY AT THE SHIPPED SCOPE, AND
+-- THIS COMMENT USED TO ASSERT IT UNCONDITIONALLY. It holds for the exact and
+-- inexact HOSTNAME/IP types (Phases 1-2): those are bounded by
+-- (indicators x sources x days) and the whole hostname axis measures ~4 MB/day
+-- on this fleet. It becomes FALSE for a `cidr` indicator on `dst_ip`, measured
+-- at ~5.4M rows/day -- that is traffic-sized, and it is why `cidr` is deferred
+-- behind a prefix floor and a row budget rather than simply added as a type.
+-- Whoever lands `cidr` must re-derive both indexes here in the same commit.
+--
+-- /!\ AND THE TABLE IS NO LONGER PERMANENT-WITHOUT-BOUND. Retention lives in
+-- lib/engines/indicatorHitRetention.js, runs inside the daily
+-- [snapshot-retention] job on its own window (INDICATOR_HIT_RETENTION_DAYS),
+-- and NEVER deletes the newest row for an (indicator_id, device_id) pair at any
+-- age -- because an absence of rows reads as "this indicator never hit", so
+-- ageing out the last one would silently turn a YES into a NO. Read that
+-- engine's header before changing anything about this table's lifetime.
 CREATE INDEX IF NOT EXISTS idx_indicator_hits_recent
   ON indicator_hits (last_seen_at DESC);
 CREATE INDEX IF NOT EXISTS idx_indicator_hits_indicator
