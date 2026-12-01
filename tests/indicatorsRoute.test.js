@@ -54,6 +54,10 @@ const {
   HOSTNAME_FIELDS,
   IP_FIELDS,
   PATCHABLE,
+  PREFIX_CEILING,
+  HOSTNAME_PREFIX_TYPE,
+  REQUIRED_NORMALISED,
+  missingNormalised,
   DEFAULT_HIT_LIMIT,
   MAX_HIT_LIMIT,
   INDICATOR_LIMIT,
@@ -64,12 +68,12 @@ const {
   INDICATOR_SELECT_SQL,
 } = D;
 
-const { MATCHED_FIELDS } = require('../lib/syslog/indicatorMatch');
+const { MATCHED_FIELDS, INDICATOR_TYPES } = require('../lib/syslog/indicatorMatch');
 // ⛔ THE REAL ENGINE, not a stand-in. The count semantics below exist only
 // because of what `describeArmedState` does with them, so the assertion that
 // those figures are readable has to be made against the function that reads
 // them.
-const { describeArmedState, deleteRefusal } = require('../lib/engines/indicatorWatchlist');
+const { describeArmedState, deleteRefusal, validateIndicatorInput } = require('../lib/engines/indicatorWatchlist');
 
 const ROOT = path.join(__dirname, '..');
 const DATA_PATH = path.join(ROOT, 'lib', 'engines', 'indicatorWatchlistData.js');
@@ -144,9 +148,9 @@ const sqlFor = (pool, re) => {
   return hit;
 };
 
-const noSqlFor = (pool, re) => {
+const noSqlFor = (pool, re, why) => {
   const hit = pool.calls.find((c) => re.test(c.sql));
-  assert.equal(hit, undefined, `expected NO statement matching ${re}, got:\n${hit ? hit.sql : ''}`);
+  assert.equal(hit, undefined, `${why || `expected NO statement matching ${re}`}, got:\n${hit ? hit.sql : ''}`);
 };
 
 const dbError = (code, constraint, message = 'stub database error') => {
@@ -876,38 +880,69 @@ describe('createIndicator', () => {
 describe('deleteIndicator — ⛔ the refusal that must never be a 500', () => {
 // ==========================================================================
 
+  const NO_HITS = [{ hit_rows: '0' }];
+
   it('deletes an indicator that holds no evidence', async () => {
-    const pool = stubPool({ del: [{ id: ID_A, indicator_type: 'domain', value: 'evil.example.com' }] });
+    const pool = stubPool({ del: [{ id: ID_A, indicator_type: 'domain', value: 'evil.example.com' }], hitCount: NO_HITS });
     const out = await deleteIndicator(pool, ID_A);
     assert.equal(out.ok, true);
     assert.equal(out.restricted, false);
     assert.equal(out.notFound, false);
   });
 
-  it('⛔ THE DELETE IS ATTEMPTED FIRST — no pre-check, so there is no check-then-act window', async () => {
-    const pool = stubPool({ del: [{ id: ID_A }] });
+  it('⛔ TWO HALVES: THE COUNT IS ASKED FIRST, THEN THE STATEMENT RUNS', async () => {
+    const pool = stubPool({ del: [{ id: ID_A }], hitCount: NO_HITS });
     await deleteIndicator(pool, ID_A);
-    assert.match(pool.calls[0].sql, /DELETE FROM threat_indicators/);
-    // The collector flushes every two seconds, so a hit can land between a
-    // count and the statement. A counting pre-check would therefore deliver
-    // exactly the raw foreign-key error it was meant to prevent.
-    noSqlFor(pool, /AS hit_rows FROM indicator_hits/);
+    assert.match(pool.calls[0].sql, /AS hit_rows FROM indicator_hits/, 'ask before acting');
+    assert.match(pool.calls[1].sql, /DELETE FROM threat_indicators/);
+  });
+
+  it('⛔ AND THE CATCH STILL CLOSES THE RACE THE COUNT CANNOT — a hit landing between the two', async () => {
+    // The collector flushes every two seconds, so the count can read zero and a
+    // hit can land before the DELETE. A pre-check ALONE would then hand the
+    // operator the raw foreign-key error it exists to replace. This is that
+    // sequence: count says 0, the statement raises 23503, and the refusal is
+    // still a named 409 rather than a 500.
+    const pool = stubPool({ del: dbError('23503', HIT_INDICATOR_FK), hitCount: NO_HITS });
+    const out = await deleteIndicator(pool, ID_A);
+    assert.match(pool.calls[1].sql, /DELETE FROM threat_indicators/, 'the statement must really have been attempted');
+    assert.equal(out.restricted, true);
+    assert.equal(out.ok, false);
+    assert.equal(out.offer, 'disable');
+    assert.ok(out.error.length > 40);
+  });
+
+  it('⛔ AN UNREADABLE COUNT REFUSES — the half the catch cannot see', async () => {
+    // RESTRICT fires on rows EXISTING, not on our ability to count them, so a
+    // failed count beside genuinely zero hits would DELETE successfully. That is
+    // irreversible, against the one store nothing can rebuild, so this half
+    // fails CLOSED — the opposite call from the prefix ceiling, because that is
+    // a cost and this is permanent evidence.
+    assert.equal(deleteRefusal({ hitCount: null }).allowed, false,
+      'if the engine ever allows an unreadable count this test stops exercising the guard');
+    const pool = stubPool({ del: [{ id: ID_A }], hitCount: new Error('count failed') });
+    const out = await deleteIndicator(pool, ID_A);
+    assert.equal(out.restricted, true);
+    assert.equal(out.hitRows, null, 'never 0 — that would claim no evidence exists');
+    assert.equal(out.offer, 'disable');
+    noSqlFor(pool, /DELETE FROM threat_indicators/, 'nothing may be destroyed on a figure nobody read');
   });
 
   it('an id that matches nothing is notFound, not a failed write', async () => {
-    const pool = stubPool({ del: [] });
+    const pool = stubPool({ del: [], hitCount: NO_HITS });
     const out = await deleteIndicator(pool, ID_A);
     assert.equal(out.ok, false);
     assert.equal(out.notFound, true);
     assert.equal(out.restricted, false);
   });
 
-  it('⛔ 23503 ON indicator_hits_indicator_id_fkey IS A NAMED REFUSAL offering disable, never a 500', async () => {
+  it('⛔ A KNOWN-NONZERO COUNT IS A NAMED REFUSAL offering disable, and the statement is never attempted', async () => {
     const pool = stubPool({
       del: dbError('23503', HIT_INDICATOR_FK, 'update or delete on table "threat_indicators" violates foreign key constraint'),
       hitCount: [{ hit_rows: '23' }],
     });
     const out = await deleteIndicator(pool, ID_A);
+    noSqlFor(pool, /DELETE FROM threat_indicators/, 'with hits known to exist there is nothing to attempt');
     assert.equal(out.ok, false);
     assert.equal(out.restricted, true);
     assert.equal(out.notFound, false);
@@ -920,7 +955,7 @@ describe('deleteIndicator — ⛔ the refusal that must never be a 500', () => {
     assert.doesNotMatch(out.error, /indicator_hits_indicator_id_fkey/, 'never surface an internal constraint name');
   });
 
-  it('⛔ THE DATABASE\'S REFUSAL IS FINAL — a derived verdict of "allowed" can never unrestrict it', async () => {
+  it('⛔ IN THE CATCH, `restricted` IS A LITERAL — a derived "allowed" can never unrestrict an EXECUTED statement', async () => {
     // The FK fired, so rows exist. If the post-refusal count then reads 0 the
     // engine legitimately answers `allowed: true` — verified against the real
     // engine — and letting that overrule an EXECUTED statement is how a guard
@@ -932,22 +967,15 @@ describe('deleteIndicator — ⛔ the refusal that must never be a 500', () => {
     );
     const zero = stubPool({ del: dbError('23503', HIT_INDICATOR_FK), hitCount: [{ hit_rows: '0' }] });
     const outZero = await deleteIndicator(zero, ID_A);
+    assert.match(zero.calls[1].sql, /DELETE FROM threat_indicators/, 'half one allowed it, so half two must have run');
     assert.equal(outZero.restricted, true);
     assert.equal(outZero.ok, false);
     assert.ok(outZero.error, 'the refusal must still carry a sentence');
     assert.equal(outZero.offer, 'disable', 'the offer must survive an engine verdict that names none');
   });
 
-  it('⛔ an unreadable hit count leaves hitRows null and the refusal standing', async () => {
-    const pool = stubPool({ del: dbError('23503', HIT_INDICATOR_FK), hitCount: new Error('count failed') });
-    const out = await deleteIndicator(pool, ID_A);
-    assert.equal(out.restricted, true);
-    assert.equal(out.hitRows, null, 'a 0 here would claim no evidence exists inside the refusal raised because it does');
-    assert.ok(out.error);
-  });
-
   it('⛔ 23503 naming the DEVICE foreign key is NOT this case — the names share a prefix', async () => {
-    const pool = stubPool({ del: dbError('23503', 'indicator_hits_device_id_fkey') });
+    const pool = stubPool({ del: dbError('23503', 'indicator_hits_device_id_fkey'), hitCount: NO_HITS });
     const out = await deleteIndicator(pool, ID_A);
     assert.equal(out.restricted, false, 'a substring test would offer a remedy for a fault the operator does not have');
     assert.equal(out.ok, false);
@@ -955,7 +983,7 @@ describe('deleteIndicator — ⛔ the refusal that must never be a 500', () => {
   });
 
   it('⛔ 23503 with no constraint reported is not this case', async () => {
-    const pool = stubPool({ del: dbError('23503', undefined) });
+    const pool = stubPool({ del: dbError('23503', undefined), hitCount: NO_HITS });
     const out = await deleteIndicator(pool, ID_A);
     assert.equal(out.restricted, false);
     assert.match(out.error, /constraint not reported/);
@@ -973,7 +1001,7 @@ describe('deleteIndicator — ⛔ the refusal that must never be a 500', () => {
     assert.equal(isDuplicateIndicator(undefined), false);
   });
 
-  it('the count for the message is keyed on indicator_id — one bounded index range', async () => {
+  it('the count is keyed on indicator_id — one bounded index range', async () => {
     const pool = stubPool({ del: dbError('23503', HIT_INDICATOR_FK), hitCount: [{ hit_rows: '2' }] });
     await deleteIndicator(pool, ID_A);
     const call = sqlFor(pool, /AS hit_rows FROM indicator_hits/);
