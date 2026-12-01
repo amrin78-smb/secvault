@@ -294,10 +294,28 @@ has progress, `progress_at` and a reaper). One day per batch, bounded by a state
 clean** — 49 of 51 days are unmeasured today and the sweep's whole value is that it says so.
 
 ### Phase 5 — free feeds (optional)
-abuse.ch URLhaus/Feodo, Spamhaus DROP — no paid dependency. ⛔ These are **not signed**, unlike the
-two hub feeds, so follow the `cloud_apps` catalogue pattern instead: a **per-source plausibility
-floor**, below which nothing is written or deleted and the sync reports failed. A truncated 200 must
-not be able to empty the watchlist. ⛔ An empty catalogue means UNKNOWN, never "no indicators".
+abuse.ch URLhaus/Feodo, Spamhaus DROP — no paid dependency.
+
+⛔ **MEASURED FROM PRODUCTION 2026-12-01 AND ALL THREE ARE UNUSABLE AS WRITTEN ABOVE. Read
+`.ai-codex/roadmap.md` row 81 before building any of this.** URLhaus's unauthenticated downloads
+answer **HTTP 410 Gone** (an Auth-Key is now required); Feodo's `ipblocklist.txt` answers **200 with
+565 bytes whose own header reads `Last updated: 2026-03-04`** — nine months frozen, a correct-looking
+200 over a dead feed, which is the `checked_at`-vs-`generated_at` trap sitting upstream of us; only
+Spamhaus DROP is live and fresh, and it is **100% CIDR**, so it is blocked on **row 75** whatever
+transport carries it. **A 200 is not freshness** — a consumer here must read the feed's own
+last-updated line and report on it, the way `corpusAdvance()` does for the CVE corpus.
+
+⛔ **"NOT SIGNED" IS NO LONGER A PROPERTY OF THE DESIGN, ONLY OF THE DIRECT ROUTE.** Routed through
+`nocvault-eol` these feeds are signed by the same pinned Ed25519 key as the CVE and OS corpora, which
+also solves the Auth-Key problem (one key held by the publisher, nothing new in a customer's
+`.env.local`) — and reachability is **not** the argument, because all three publishers answer
+production's own egress perfectly well. The blocker is **redistribution rights**, a legal question to
+settle before any code. Row 81 carries the full measurement, the three arguments and the refusals.
+
+⛔ The `cloud_apps` catalogue pattern still applies as a **second** line of defence, not the only
+one: a **per-source plausibility floor**, below which nothing is written or deleted and the sync
+reports failed. A truncated 200 must not be able to empty the watchlist. ⛔ An empty catalogue means
+UNKNOWN, never "no indicators".
 
 ### Obligations triggered by the later phases
 - An `indicator_hit` work-queue source would be the **fourteenth**, and CLAUDE.md's Work Queue
