@@ -2158,6 +2158,103 @@ CLAMPS a too-small setting UPWARD — a safety floor, not a tuning knob, same ca
 makes. `formatIndicatorHitRetentionSummary(summary)` reports what was KEPT and by which protection
 beside what was deleted, so engine.log distinguishes retention from data loss.
 
+## lib/engines/indicatorWatchlist.js   (indicator watchlist Phase 3, added 2026-12-01, v2.241.0)
+
+PURE — no pool, no `Date.now()` it is not handed. The judgement layer for `/indicators`, split from
+the plumbing for the reason `segmentation.js` and `applicationView.js` are: the judgement is the
+value, so the judgement has to be testable.
+
+`INDICATOR_TYPE_META` — a frozen ORDERED array, one entry per `INDICATOR_TYPES` value in
+`lib/syslog/indicatorMatch.js`, each `{type, label, help, example, matchedFields}`.
+⛔ **DERIVED BY ITERATING THAT OBJECT, NEVER A HAND-TYPED LIST.** A hand-typed SUBSET is exactly what
+caused bug B1 — every non-`domain` type filed into the exact-IP map, where it could never match,
+while `size` still incremented so the collector reported it ARMED. A form offering a subset of the
+types the matcher supports is the same defect one layer up. ⛔ `cidr` MUST NOT appear: measured and
+refused, roadmap row 75.
+
+`SEVERITIES` — frozen ordered array plus `null`. ⛔ `null` means **UNRATED**, never "low": nobody
+published a severity, and defaulting one would invent a figure. An unknown severity is REFUSED, not
+coerced.
+
+`WATCHLIST_CLAIM` / `ABSENCE_CLAIM` — the ONE sentence the surface may make about a hit, and the
+sentence for zero hits.
+⛔ **`ABSENCE_CLAIM` MAY NOT CONTAIN** *no threats*, *clean*, *all clear*, *secure*, *none found*,
+*not present* or *safe*, and a test rejects each word. A clean watchlist is NOT proof of absence:
+only **7 of 17** firewalls send hostname-bearing logs, and Palo Alto writes a URL row only for
+`block-url`/`alert` — there is no plain-allow row — so the watchlist sees blocked and alerted
+requests, not all web traffic.
+
+`validateIndicatorInput(input, {types})` -> `{ok, errors:{field:message}, normalised|null}`.
+⛔ **IT REUSES `normaliseIndicatorValue` FROM `lib/syslog/indicatorMatch.js`, NEVER A SECOND
+NORMALISER.** A value the matcher cannot normalise must be refused AT THE FORM, because otherwise it
+is stored, counted as armed, and never matches — armed-but-inert. `hostname_prefix` under
+`MIN_PREFIX_CHARS` (3) is refused at normalisation. An unknown `type` is refused BY NAME.
+
+`describeArmedState({total, enabled, expired, now})` -> `{state, tone, sentence}`, states
+`'unknown' | 'empty' | 'none_armed' | 'armed'`.
+⛔ **`total: null` IS `'unknown'`, NEVER `'empty'`.** "Nobody has added an indicator" and "we could
+not read the list" are opposite facts with opposite first steps — the distinction
+`services/collector.js` already draws for this same table when its loader's refresh fails.
+
+`summariseHits(rows)` -> `{hitRows, totalMatches, distinctIndicators, distinctFirewalls,
+unattributed, truncated}`. ⛔ An unreadable member yields `null` for THAT figure, never `0`.
+⛔ `unattributed` counts hits whose `device_id` is NULL, which is a REAL grain member (an unmanaged
+firewall logging to us), never a bug and never dropped.
+
+`coverageNote({hostnameDevices, ipDevices, totalDevices})` ->
+`{hostname:{n,of,state}, ip:{n,of,state}, blended:null}`.
+⛔ **`blended` IS ALWAYS `null` AND A TEST PINS THAT.** Measured on production 2026-11-30 in ONE
+window: hostname matching reached **1** firewall and IP matching **3** — a 3x difference inside one
+feature. One reassuring averaged number covering two very different coverage levels is the failure
+this field's existence prevents, which is why it is a hard `null` rather than a convention.
+
+`deleteRefusal({hitCount})` -> `{allowed, reason, offer:'disable'|null}` — the decision behind the
+409 below, pure so it can be exercised without a database.
+
+## lib/engines/indicatorWatchlistData.js   (indicator watchlist Phase 3, added 2026-12-01, v2.241.0)
+
+The reads and writes, `pool` always LAST. `listIndicators(pool, opts)` /
+`listRecentHits(pool, opts)` -> `{ok, rows, error}`; `getIndicatorCounts(pool)` ->
+`{total, enabled, expired}`; `getHitCoverage(pool, opts)` ->
+`{hostnameDevices, ipDevices, totalDevices}`; `createIndicator(pool, input, who)` ->
+`{ok, id, error, conflict}`; `updateIndicator(pool, id, patch, who)`; `deleteIndicator(pool, id)`.
+Also exported for the tests and for the drift guard: `ARMED_PREDICATE_SQL`,
+`EXPIRED_PREDICATE_SQL`, `HOSTNAME_FIELDS`, `IP_FIELDS`, `PATCHABLE`, `DEFAULT_HIT_LIMIT`,
+`MAX_HIT_LIMIT`, `INDICATOR_LIMIT`, `HIT_INDICATOR_FK`, `INDICATOR_UNIQUE`,
+`isHitEvidenceRestriction`, `isDuplicateIndicator`, and a re-export of `INDICATOR_SELECT_SQL`.
+
+⛔ **A FAILED READ IS `{ok:false, error}`, NEVER AN EMPTY LIST, AND THIS IS THE SURFACE WHERE THAT
+MATTERS MOST**: zero hits is also the ordinary healthy state, so an unreadable table and a clean
+estate would render identically. Each figure of `getIndicatorCounts`/`getHitCoverage` is
+individually `null` on a failed read rather than the whole object failing.
+
+⛔ **`deleteIndicator` CATCHES `indicator_hits_indicator_id_fkey` BY NAME** (the
+`constraintNameOf`/`isDeviceFkViolation` shape `lib/syslog/indicatorStore.js` already uses) and
+returns the 409 refusal. `ON DELETE RESTRICT` is deliberate — CASCADE would destroy the evidence an
+indicator found the moment somebody tidies the list — and the matches **cannot be rebuilt**, because
+the raw logs expire. ⛔ A DIFFERENT 23503 is NOT this case and must not be reported as one.
+⛔ A duplicate value is `uq_threat_indicators` -> 409 naming the existing holder, not a 500.
+
+⛔ **`created_by` COMES FROM THE SESSION, NEVER THE REQUEST BODY** — the saved-views and
+compliance-exceptions rule.
+
+⛔ **`listRecentHits` ALWAYS CARRIES A `LIMIT` AND REPORTS `truncated` WHEN IT BITES.** A truncated
+list that looks complete is the more insidious failure: the operator reads to the bottom and
+believes they have seen every match. `PER_SOURCE_CAP` is the precedent.
+
+⛔ **IT ADDS NO INDEX AND NO COLUMN.** Reads go through the three that already exist —
+`idx_indicator_hits_recent (last_seen_at DESC)`,
+`idx_indicator_hits_indicator (indicator_id, hit_date DESC)` and
+`idx_indicator_hits_device (device_id, hit_date DESC) WHERE device_id IS NOT NULL`. The
+`(indicator_id, device_id, hit_date DESC)` index roadmap row 75 owes is for the RETENTION
+protection and is still owed; nothing here depends on it.
+
+⛔ **IT RE-EXPORTS `INDICATOR_SELECT_SQL` SO A TEST CAN ASSERT THE TWO ARMED/EXPIRED PREDICATES
+AGAINST THE STATEMENT THE COLLECTOR REALLY RUNS.** Two definitions of "is this indicator armed" —
+one on the page, one in the matcher — would eventually disagree, and the visible symptom would be an
+indicator shown as armed on screen that matches nothing, which is indistinguishable from a clean
+estate.
+
 ## lib/engines/configRetention.js
 
 `runConfigRetention(pool, options)` -> `Promise<{dryRun, durationMs, deviceConfigs, configBackups}>` — daily retention over `device_configs` + `config_backups`. ⛔ NEVER THROWS (per-table errors land in `summary.<table>.error`), idempotent, and structurally incapable of deleting a baseline, a device's newest row, its `MIN_KEEP_*` most recent rows, or a non-`'auto'` backup — every one of those tests is written TWICE, once in the classify query and once in the DELETE. `options`: `{configRetentionDays, backupRetentionDays, minKeepConfigs, minKeepBackups, maxRowsPerRun, dryRun}`; `dryRun:true` runs only the classification and reports `wouldDelete`. Per-run row cap (5000/table, oldest-first) so a first run on a huge table drains over several runs rather than one giant transaction, reported as `capped:true` so the log never understates.

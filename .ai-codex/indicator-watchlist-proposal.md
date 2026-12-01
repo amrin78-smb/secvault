@@ -1,9 +1,11 @@
 # Indicator watchlist — match at INGEST, not at hunt time
 
-⛔ **STATUS: PHASES 1 AND 2 ARE BUILT AND VERIFIED (v2.238.0 and v2.239.1, 2026-11-30). `cidr` IS MEASURED AND DEFERRED — roadmap row 75. PHASES 3-5 ARE PROPOSAL ONLY.**
+⛔ **STATUS: PHASES 1, 2 AND 3 ARE BUILT. 1 AND 2 ARE VERIFIED ON PRODUCTION (v2.238.0 and v2.239.1, 2026-11-30); PHASE 3 IS BUILT AND PENDING DEPLOY (v2.241.0, 2026-12-01) AND IS **NOT** VERIFIED ON PRODUCTION. `cidr` IS MEASURED AND DEFERRED — roadmap row 75. PHASES 4-5 ARE PROPOSAL ONLY.**
+⛔ **BUILT IS NOT VERIFIED, AND SAYING SO IS THIS FEATURE’S OWN LESSON APPLIED TO ITS SURFACE.** Phase 1 records that a passing test proves the matcher COMPUTES and only a live hit proves it is WIRED. Phase 3 has never been opened against production, production holds **0 indicators and 0 hits**, so the first operator to add an indicator is also the first acceptance check. Do not upgrade this line to "verified" without a measurement and a date beside it.
 ⛔ **THIS LINE SAID "PHASES 2-5 ARE PROPOSAL ONLY" FOR TWO RELEASES AFTER PHASE 2 SHIPPED, AND SO DID ITS ENTRY IN CLAUDE.md'S INDEX — the seventh time that phrase has gone stale in that list, and the second time in a file that asks for the correction in the same commit as the ship. Corrected 2026-12-01 alongside roadmap row 74.**
+⛔ **AND THE EIGHTH DID NOT HAPPEN: Phase 3 shipped with this status line, CLAUDE.md’s index entry, roadmap row 71 and the Phase 3 section below all corrected in the SAME commit** (v2.241.0). That is evidence about the RULE and not about anybody’s diligence — the rule is "same commit", because a sentence that needs editing by whoever ships the NEXT phase has nothing enforcing it. **When Phase 4 ships, correct all four again, together.**
 ⛔ **RETENTION NOW EXISTS** (`lib/engines/indicatorHitRetention.js`, roadmap row 74): `indicator_hits` was permanent and appeared in no retention job. It is bounded by `INDICATOR_HIT_RETENTION_DAYS` inside the daily 00:30 job, and the newest row per (indicator_id, device_id) pair is never deleted at any age.
-⛔ **PHASE 1 IS BUILT AND VERIFIED ON PRODUCTION (v2.238.0, 2026-11-30).** Deployed at 14:55 +07; both plants fired within one refresh tick (first hit 15:02:44, the tick itself). Measured over ~90 seconds: **`www.bing.com` → `url_hostname`, 84 rows / 1,438 matches / 84 distinct sources / 1 firewall**, and **`23.215.7.18` → `dst_ip`, 25 rows / 137 matches / 25 sources / 3 firewalls**. ⛔ **THE TWO MATCHERS' COVERAGE DIFFERS BY 3x ON THE SAME FLEET IN THE SAME WINDOW**, which is the measured case for never averaging them into one number. Path stripping worked on live PAN `host/path` values (`observed_value` came back bare). 0 unattributed rows. The `ON DELETE RESTRICT` evidence guard was exercised too: deleting a plant while hits existed was refused with **23503**, and the message named only `indicator_hits_indicator_id_fkey`, confirming the app-level named refusal is genuinely owed in Phase 3. Plants and all 128 hit rows removed; production holds 0 indicators and 0 hits. **When a phase ships, correct this line AND the entry in CLAUDE.md's index list in the
+⛔ **PHASE 1 IS BUILT AND VERIFIED ON PRODUCTION (v2.238.0, 2026-11-30).** Deployed at 14:55 +07; both plants fired within one refresh tick (first hit 15:02:44, the tick itself). Measured over ~90 seconds: **`www.bing.com` → `url_hostname`, 84 rows / 1,438 matches / 84 distinct sources / 1 firewall**, and **`23.215.7.18` → `dst_ip`, 25 rows / 137 matches / 25 sources / 3 firewalls**. ⛔ **THE TWO MATCHERS' COVERAGE DIFFERS BY 3x ON THE SAME FLEET IN THE SAME WINDOW**, which is the measured case for never averaging them into one number. Path stripping worked on live PAN `host/path` values (`observed_value` came back bare). 0 unattributed rows. The `ON DELETE RESTRICT` evidence guard was exercised too: deleting a plant while hits existed was refused with **23503**, and the message named only `indicator_hits_indicator_id_fkey`, confirming the app-level named refusal is genuinely owed in Phase 3 — ⛔ **and it is now DELIVERED (v2.241.0): `deleteIndicator` catches that constraint BY NAME and answers 409 with a sentence saying the recorded matches are evidence that cannot be rebuilt once the raw logs expire, offering `is_enabled = false` instead. A DIFFERENT 23503 is not this case and is not dressed up as one.** Plants and all 128 hit rows removed; production holds 0 indicators and 0 hits. **When a phase ships, correct this line AND the entry in CLAUDE.md's index list in the
 SAME commit** — that phrase has gone stale five times in that list, and every one of those entries
 records what it cost.
 
@@ -281,11 +283,110 @@ row is inserted BEFORE a genuine `ip` row and silently EVICTS it — then blames
 skipped count. And `matchEvent` carries a SECOND independent gate, so fixing `isEmpty()` alone
 leaves it returning `[]`: a fix applied to one of two gates is the v2.228.10 trap.
 
-### Phase 3 — the read surface
-Hit list, per-indicator and per-firewall, with the coverage sentence above rendered rather than
-implied. ⛔ Classify the route and page in `lib/deviceScopeCoverage.js` **in the same commit** or
-the build fails; it names device data, so `blocked` is the default-deny answer until it is
-scope-aware.
+### Phase 3 — the operator surface — ⛔ **BUILT v2.241.0, PENDING DEPLOY, NOT VERIFIED ON PRODUCTION**
+
+What was proposed: a hit list, per-indicator and per-firewall, with the coverage sentence above
+rendered rather than implied.
+
+⛔ **WHAT WAS BUILT IS WIDER THAN "a read surface", AND IT HAD TO BE.** Phases 1 and 2 are shipped
+and production-verified, and **no operator could use any of it**: nothing under `app/` or
+`components/` touched `threat_indicators` or `indicator_hits`, so an indicator could only be armed
+by hand-written SQL. A read surface over a list nobody can add to is a page that renders the
+`ABSENCE_CLAIM` for ever. So Phase 3 is the read surface **plus the minimum entry path** — add,
+edit, enable/disable, delete — which is also what makes the shipped matcher exercisable from the
+GUI at all.
+
+**What exists:**
+
+| | |
+|---|---|
+| `/indicators` | `app/(dashboard)/indicators/page.js`, nav label and `<PageHeader>` title both **`Indicators`** (byte-equal, and `tests/pageTitles.test.js` checks both directions) |
+| `app/api/indicators/route.js` | `GET` (list), `POST` (create) |
+| `app/api/indicators/[id]/route.js` | `PATCH` (enable/disable/edit), `DELETE` |
+| `lib/engines/indicatorWatchlist.js` | PURE — no pool, no clock it is not handed. `INDICATOR_TYPE_META`, `SEVERITIES`, `WATCHLIST_CLAIM`, `ABSENCE_CLAIM`, `validateIndicatorInput`, `describeArmedState`, `summariseHits`, `coverageNote`, `deleteRefusal` |
+| `lib/engines/indicatorWatchlistData.js` | the reads and writes, `pool` last. `listIndicators`, `listRecentHits`, `getIndicatorCounts`, `getHitCoverage`, `createIndicator`, `updateIndicator`, `deleteIndicator` |
+| `components/indicators/` | the panels; `lib/navRegistry.js` carries the entry under **Investigate** |
+
+**The decisions that must not drift:**
+
+⛔ **`INDICATOR_TYPE_META` IS DERIVED BY ITERATING `INDICATOR_TYPES` in `lib/syslog/indicatorMatch.js`,
+never hand-typed.** A hand-typed subset is what caused bug B1 — every non-`domain` type filed into
+the exact-IP map where it could never match, while `size` still incremented, so the collector
+reported it as ARMED. A form offering a subset of the types the matcher supports is the same defect
+one layer up. ⛔ `cidr` MUST NOT appear: measured and refused, roadmap row 75.
+
+⛔ **`validateIndicatorInput` REUSES `normaliseIndicatorValue`, never a second normaliser.** A value
+the matcher cannot normalise must be REFUSED at the form, because otherwise it is stored, counted as
+armed, and never matches — armed-but-inert, which is exactly the state B1 produced.
+`hostname_prefix` under `MIN_PREFIX_CHARS` is refused. An unknown type is refused BY NAME; an
+unknown severity is refused, never defaulted (`NULL` means UNRATED — nobody published one).
+
+⛔ **`coverageNote().blended` IS ALWAYS `null`, AND A TEST PINS IT.** Measured on production
+2026-11-30 in ONE window: hostname matching reached **1** firewall and IP matching **3** — a 3x
+difference inside one feature. One reassuring averaged number covering two very different coverage
+levels is the failure this whole section exists to prevent. The two figures are reported
+separately, each with its own denominator.
+
+⛔ **`ABSENCE_CLAIM` MAY NOT READ AS AN ALL-CLEAR**, and a test rejects *no threats*, *clean*,
+*all clear*, *secure*, *none found*, *not present* and *safe*. Only 7 of 17 firewalls send
+hostname-bearing logs, and Palo Alto writes a URL row only for `block-url`/`alert` — there is no
+plain-allow row — so zero hits is a statement about what SecVault could see, not about the estate.
+
+⛔ **`describeArmedState({total: null})` IS `'unknown'`, NEVER `'empty'`.** "Nobody has added an
+indicator" and "we could not read the list" are opposite facts with opposite first steps, and
+`collector.js` already draws that distinction for the same table.
+
+⛔ **DELETE IS A NAMED 409, NEVER A 500 AND NEVER A CASCADE.** `indicator_hits.indicator_id` is
+`ON DELETE RESTRICT`, so deleting an indicator with hits raises 23503 naming
+`indicator_hits_indicator_id_fkey` — exercised live on 2026-11-30, which is why the refusal was
+owed. The recorded matches are evidence that **cannot be rebuilt**, because the raw logs expire;
+the refusal says so and offers `is_enabled = false` instead. ⛔ A different 23503 is NOT this case.
+A duplicate value hits `uq_threat_indicators` and is also a 409 naming the indicator that already
+holds it.
+
+⛔ **`created_by` COMES FROM THE SESSION, NEVER THE BODY** — the saved-views and
+compliance-exceptions rule.
+
+⛔ **`listRecentHits` HAS A `LIMIT` AND REPORTS `truncated` WHEN IT BITES.** A truncated list that
+looks complete is the more insidious failure; `PER_SOURCE_CAP` is the precedent.
+
+⛔ **A `device_id IS NULL` HIT IS A REAL GRAIN MEMBER**, not a bug — an unmanaged firewall logging
+to us. It is rendered as "not attributed to a managed firewall", never dropped and never assigned a
+guessed device.
+
+**RBAC.** READ (page + `GET`) is **`view_log_search`**, the same capability as `/logs` and for the
+same reason rather than by analogy: `indicator_hits` carries `src_user`, `src_ip`, `dst_ip` and the
+observed hostname. WRITE (`POST`/`PATCH`/`DELETE`) is **`manage_devices`** via `can()`, following
+`app/api/advisories/[cveId]/conditions/route.js`, the closest curation surface. RBAC guard FIRST,
+licence guard after — RBAC fails closed, licence fails open. ⛔ The PAGE refuses on its own as well
+as the nav hiding the entry: a hidden entry whose URL still works is decoration, not a boundary.
+⛔ This is NOT a fourth documented GET exception — see CLAUDE.md's RBAC section, where the count is
+of REASONS and `GET /api/logs/export` has always sat under this same one.
+
+**Device scope.** ⛔ All three surfaces are **`blocked`** in `lib/deviceScopeCoverage.js`, which is
+the default-deny answer rather than a TODO, and `AWARE_FLOOR` is untouched at 6. Making this
+`aware` is a real piece of design, not one `WHERE` clause: a hit whose `device_id` is NULL may have
+come from a firewall outside the account's scope, so a scoped account cannot be shown unattributed
+hits either.
+
+**No schema change.** Phase 3 reads the three indexes that already exist —
+`idx_indicator_hits_recent (last_seen_at DESC)`,
+`idx_indicator_hits_indicator (indicator_id, hit_date DESC)` and
+`idx_indicator_hits_device (device_id, hit_date DESC) WHERE device_id IS NOT NULL` — and added
+none. The index roadmap row 75 still owes (`(indicator_id, device_id, hit_date DESC)`, for the
+retention protection) is unaffected by this phase and is still owed.
+
+**What Phase 3 deliberately did NOT do**, so nobody reads its absence as an oversight:
+
+- **No work-queue source.** That would be the FOURTEENTH, and CLAUDE.md's Work Queue section names
+  the sentence to correct. A hit is `measured` evidence and so MAY reach `act_now`, which makes it
+  worth doing properly rather than in the same change as a page.
+- **No outbound alert type.** It needs a stable natural key and a `cleared_at` in
+  `notificationDispatch.js` so a re-occurrence can re-notify — and production has zero notification
+  channels, so it could not be verified end to end today (roadmap row 0).
+- **No retro sweep.** That is Phase 4, and the sweep is where "49 of 51 days are unmeasured" has to
+  be said out loud.
+- **No scope-awareness.** Stated above; `blocked` is the honest intermediate state.
 
 ### Phase 4 — the retro sweep, as a real job
 What was hand-run and abandoned on 2026-11-27 becomes a `background_jobs` type (that table already

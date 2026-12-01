@@ -347,6 +347,60 @@ whoever made it, so it takes a second deliberate action. 400 on any shape that w
 silently (scheme vs transport, path, query, credentials, no scheme). Returns `backupPath`,
 `restartRequired` and a `recovery` sentence naming the file and the service to restart.
 
+## /api/indicators   (indicator watchlist Phase 3, v2.241.0)
+
+GET /api/indicators [auth: `view_log_search`] [db] — the whole page payload in ONE response:
+`{types, severities, claim, absence, indicators, hits, counts, coverage, armed, hitSummary,
+coverageNote, filters}`. Params `indicatorId`, `deviceId`, `type`, `limit`.
+⛔ **GATED ON `view_log_search`, THE SAME CAPABILITY AS `/api/logs/search` AND FOR THE SAME REASON
+rather than by analogy**: `indicator_hits` carries `src_user`, `src_ip`, `dst_ip` and the observed
+hostname (`lib/schema-grants.sql` says so in terms), so the hit list is a narrow, pre-filtered slice
+of exactly the personal data the log search is gated for. Gating it lower would let an Operator read
+through the watchlist what they may not read through the search. ⛔ Not a FOURTH documented GET
+exception — CLAUDE.md's RBAC section records that the count is of REASONS and that
+`GET /api/logs/export` has always sat under this same one.
+⛔ **EVERY PARAM IS REFUSED BY NAME (400), NEVER IGNORED.** A non-uuid `indicatorId`/`deviceId` would
+reach a uuid-typed column and raise a raw 22P02 — and, worse, DROPPING it would widen the query from
+one indicator to the whole fleet's hits with nothing on screen saying so. An unreadable `limit` is
+refused rather than replaced with the default, because silently serving a different page size means
+the caller cannot tell a short page from a narrow one. An unknown `type` is named, with what was
+received.
+⛔ **THE FOUR READS CARRY THEIR OWN FAILURE** (`{ok, rows, error}` / per-figure nulls) and are
+returned verbatim rather than flattened — a failed read is not an empty watchlist, and this is the
+one surface where an empty answer is also the ordinary healthy state. `armed` is `'unknown'` when a
+count is null, never `'empty'`.
+⛔ **`coverageNote.blended` IS ALWAYS `null`.** Hostname matching reached 1 firewall and IP matching
+3 in the SAME production window — a 3x difference inside one feature — so the two are reported
+separately with their own denominators and are never averaged.
+
+POST /api/indicators [auth: `manage_devices`] [db] — create. `{ok:true, id}` 201.
+⛔ `manage_devices` via `can()`, following `app/api/advisories/[cveId]/conditions/route.js`, the
+closest curation surface. RBAC guard FIRST, then the licence guard: RBAC fails closed, licence fails
+open.
+⛔ **`created_by` COMES FROM `actorOf(session)` AND NOTHING ELSE** — `body.created_by`/`createdBy`
+are not read, the saved-views and compliance-exceptions rule.
+⛔ **400 with per-field `errors` on a value the MATCHER could not normalise.** Validation reuses
+`normaliseIndicatorValue` from `lib/syslog/indicatorMatch.js`, never a second normaliser: a value
+only this route accepts would be stored, counted as armed, and never match — armed-but-inert, the
+state bug B1 produced.
+⛔ **409 + `{conflict:true, existing}` on `uq_threat_indicators (indicator_type, value_normalised)`**,
+naming the indicator that already holds the value — not a 500, and not a silent second row whose
+`value` spelling differs from the first's.
+
+## /api/indicators/[id]   (v2.241.0)
+
+PATCH /api/indicators/[id] [auth: `manage_devices`] [db] — enable/disable and edit. 400 on a
+non-uuid id or a non-object body, 404 when no such row, 409 + `{conflict:true}` when the edit would
+collide with another indicator's normalised value.
+
+DELETE /api/indicators/[id] [auth: `manage_devices`] [db] — 404 when no such row.
+⛔ **409, NEVER 500, WHEN THE INDICATOR HAS HITS.** `indicator_hits.indicator_id` is
+`ON DELETE RESTRICT`, so the delete raises **23503** naming `indicator_hits_indicator_id_fkey` —
+exercised live on production 2026-11-30, which is why the named refusal was owed. The constraint is
+caught BY NAME (a different 23503 is NOT this case and is not dressed up as one) and the refusal
+says the recorded matches are evidence that **cannot be rebuilt**, because the raw logs expire, and
+offers `is_enabled = false` instead.
+
 ## /api/logs/export
 
 GET /api/logs/export [auth: `view_log_search`] [db] — the current log search as a **CSV
@@ -385,7 +439,7 @@ Rendered by `lib/syslog/logExport.js`; cells escaped by `lib/csv.js`.
 
 ## /api/logs/search
 
-GET /api/logs/search [auth] [db] — raw log search over `syslog_events`. Params mirror `logSearch.FILTERS`: `from`/`to`/`limit`/`page` plus deviceId, vendor, action, logClass, logSubtype, protocol, application, ruleName, ruleId, srcUser, srcCountry, dstCountry, threatName, urlCategory, urlHostname, sourceIp, srcIp, dstIp, srcPort, dstPort, `authOutcome` (`success`/`failure`/`any`), and
+GET /api/logs/search [auth: `view_log_search`] [db] — raw log search over `syslog_events`. Params mirror `logSearch.FILTERS`: `from`/`to`/`limit`/`page` plus deviceId, vendor, action, logClass, logSubtype, protocol, application, ruleName, ruleId, srcUser, srcCountry, dstCountry, threatName, urlCategory, urlHostname, sourceIp, srcIp, dstIp, srcPort, dstPort, `authOutcome` (`success`/`failure`/`any`), and
 `q` (raw-message contains). Returns `{rows, truncated, limit, from, to, clamped, applied, rejected, ms}`.
 ⛔ **A search stopped by the 10s statement timeout answers 504, not 200** (v2.148.0), carrying the same body including `timedOut:true` and the reason. `searchEvents` already refuses to return an empty result set as an answer; wrapping that in a 200 with `rows: []` reintroduced the exact failure one layer up, for any consumer that checks `res.ok` and reads `rows`.
 Deliberately NOT admin-gated — read-only, persists nothing, same reasoning as `access-path`/`path-query`. ⛔ A query error returns **500**, never an empty `rows` array: "0 results" from a failed query reads as "that traffic never happened". Added 2026-09-08.

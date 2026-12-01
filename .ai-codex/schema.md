@@ -497,6 +497,18 @@ Indexes: `idx_indicator_hits_recent (last_seen_at DESC)`, `idx_indicator_hits_in
 device_id IS NOT NULL` — the two reads a surface will make ("what is new", "everything for this
 indicator").
 
+⛔ **PHASE 3 (v2.241.0) MADE NO SCHEMA CHANGE AT ALL, AND THAT WAS A CONSTRAINT ON THE PHASE RATHER
+THAN A HAPPY ACCIDENT.** `/indicators` and `app/api/indicators/**` read these three indexes and
+added none: "what is new" is `idx_indicator_hits_recent`, per-indicator is
+`idx_indicator_hits_indicator`, per-firewall is `idx_indicator_hits_device`. So the sentence above
+("the two reads a surface will make") is now a measured description of a surface that exists, not a
+prediction. ⛔ **The `(indicator_id, device_id, hit_date DESC)` index roadmap row 75 owes is for the
+RETENTION protection's window function and is STILL OWED** — nothing in Phase 3 needs it, and
+nothing in Phase 3 discharges it. ⛔ `idx_indicator_hits_device` is PARTIAL
+(`WHERE device_id IS NOT NULL`), so a read that must include unattributed hits — which the hit list
+does, because a NULL `device_id` is a real grain member — does not use it. That is correct at the
+shipped volume and is the thing to re-derive, not work around, if `cidr` ever lands.
+
 ⛔ **"SIZED BY FINDINGS, NOT BY TRAFFIC" IS TRUE AT THE SHIPPED SCOPE AND IS NOT A PROPERTY OF THE
 TABLE.** `schema.sql` justifies both of those indexes with that sentence, and it holds for `domain`,
 `ip`, `domain_suffix` and `hostname_prefix` — the whole hostname axis is ~4 MB/day. It **breaks the
@@ -678,14 +690,20 @@ the `device_credentials` exclusion treatment.
 — **and it is granted on PRECEDENT, not on a judgement that the data is harmless**: `syslog_events`
 is already granted to both roles and already carries exactly those three fields, so a hit row is a
 derived SUBSET of what these roles can read today and introduces no new class of exposure.
-⛔ **THE HTTP SURFACE IS A SEPARATE DECISION AND MUST BE STRICTER.** When the Phase 3 read surface
-lands, gate it on **`view_log_search`** like `/logs`, which CLAUDE.md gates for precisely this data
-("raw syslog carries usernames, internal addresses and URLs") — NEVER on the fact that a diagnostics
-role can read the table. A readonly database role is reachable only by someone holding the
-credential; an API route is reachable by every signed-in operator. ⛔ And because it names device
-data, that route and page also owe a `lib/deviceScopeCoverage.js` classification in the SAME commit
-that creates them, or the build fails; `blocked` is the default-deny answer until they are
-scope-aware.
+⛔ **THE HTTP SURFACE IS A SEPARATE DECISION AND IS STRICTER — DONE AS SPECIFIED (v2.241.0).** This
+paragraph used to say "when the Phase 3 read surface lands, gate it on `view_log_search`". It landed
+and it is: `GET /api/indicators` and `GET /api/indicators/[id]`'s page are gated on
+**`view_log_search`**, like `/logs`, which CLAUDE.md gates for precisely this data ("raw syslog
+carries usernames, internal addresses and URLs") — and NEVER on the fact that a diagnostics role can
+read the table. A readonly database role is reachable only by someone holding the credential; an API
+route is reachable by every signed-in operator. Writes are `manage_devices`.
+⛔ **AND THE CLASSIFICATION WAS WRITTEN IN THE SAME COMMIT, AS THIS PARAGRAPH REQUIRED**: all three
+surfaces (`app/api/indicators/route.js`, `app/api/indicators/[id]/route.js`,
+`app/(dashboard)/indicators/page.js`) are **`blocked`** in `lib/deviceScopeCoverage.js`, which is the
+default-deny answer rather than a TODO, and `AWARE_FLOOR` is untouched at 6. ⛔ Making them `aware`
+is a genuine design question and not one `WHERE` clause: a hit whose `device_id` is NULL may have
+come from a firewall outside the account's scope, so a scoped account may not be shown unattributed
+hits either.
 
 ### config_backups
 ```

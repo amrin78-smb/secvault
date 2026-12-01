@@ -375,3 +375,59 @@ columns, and whether the date is the vendor's or an aggregator's. ⛔ Its read h
 outside `getLifecycleData()`'s `Promise.all`, so a server mid-deploy without `os_branch_cycles`
 loses the section rather than the page — and the failure is RENDERED, never swallowed into an empty
 table.
+
+## `app/(dashboard)/indicators/page.js` -> `/indicators` (indicator watchlist Phase 3, v2.241.0)
+
+Server component, `force-dynamic`. Nav: **Investigate → Indicators**, `requires: 'view_log_search'`.
+⛔ The `<PageHeader title="Indicators">` is byte-equal to the nav label — `tests/pageTitles.test.js`
+checks BOTH directions, so the two can never be edited apart.
+
+**Why it exists.** The watchlist matcher shipped and was production-verified in v2.238.0/v2.239.1,
+and **no operator could use it**: nothing under `app/` or `components/` touched `threat_indicators`
+or `indicator_hits`, so an indicator could only be armed by hand-written SQL, and production holds
+**0 indicators / 0 hits**. This is the read surface *plus* the minimum entry path, because a read
+surface over a list nobody can add to renders the `ABSENCE_CLAIM` for ever.
+
+Layout: `KpiRow cols={4}` — **Armed**, **Indicators that matched**, **Firewalls with a match**,
+**Matches recorded** — then `IndicatorCoverageNote`, then `IndicatorTable` (with `IndicatorForm`
+behind it), then `IndicatorHitList`.
+
+⛔ **EVERY TILE PASSES `unmeasured` EXPLICITLY, NOT A GREY COLOUR.** `StatCard` arms its dashed
+border from the `unmeasured` prop; v2.228.12 records three callers that rendered a `NotMeasured`
+em-dash inside a SOLID border because they encoded the fact in a colour string instead. Each tile's
+condition is `=== null`, so a GENUINE ZERO — which on this page is the ordinary healthy state —
+renders as a measured 0 and an unreadable count renders dashed with its own reason
+(`COUNT_UNREADABLE_REASON` / `HITS_UNREADABLE_REASON`).
+
+⛔ **RBAC FIRST AND IT FAILS CLOSED.** No session, an unknown role and a legacy `viewer` row all
+resolve to no capabilities and all three land on `NoAccess`. ⛔ **The page refuses on its own; the
+hidden nav entry only stops discovery** — a hidden entry whose URL still works is decoration, not a
+boundary (the VPN identity-tab rule). ⛔ The refusal NAMES the data rather than the capability
+string: a match record carries the source address, the user the firewall reported and the hostname
+contacted, which is the same unredacted log data `/logs` is gated for.
+
+⛔ **`canWrite` IS `can(session, MANAGE_DEVICES)`, COMPUTED HERE AND PASSED DOWN.** It matches the
+POST/PATCH/DELETE routes exactly, so the UI gate is never STRICTER than the API it fronts — and
+`IndicatorTable` defaults it to `false`, so a future caller that forgets the prop gets the read-only
+table rather than a button whose call will 403.
+
+⛔ **ONE `now` FOR THE WHOLE RENDER**, threaded into every row's `indicatorExpiry()` and into
+`describeArmedState()`. Two clocks one component apart is how an indicator renders armed in the
+table and lapsed in the summary above it.
+
+⛔ **THE FOUR READS SHARE A `Promise.all` AND EACH CARRIES ITS OWN FAILURE** rather than failing the
+page. `armed` is `'unknown'` — never `'empty'` — when a count is null: "nobody has added an
+indicator" and "we could not read the list" are opposite facts with opposite first steps.
+
+⛔ **AN EMPTY HIT LIST IS NOT AN ALL-CLEAR AND THE PAGE SAYS SO IN WORDS.** `ABSENCE_CLAIM` is
+rendered, not implied, and a test rejects *no threats*, *clean*, *all clear*, *secure*, *none found*,
+*not present* and *safe*. Only 7 of 17 firewalls send hostname-bearing logs, and Palo Alto writes a
+URL row only for `block-url`/`alert` — there is no plain-allow row.
+
+⛔ **HOSTNAME AND IP COVERAGE ARE TWO FIGURES, NEVER AN AVERAGE** — measured 3x apart on production
+in ONE window — which is why `coverageNote().blended` is a hard `null` with a test behind it.
+
+⛔ **`blocked` IN `lib/deviceScopeCoverage.js`, WITH BOTH ITS API ROUTES.** The default-deny answer,
+not a TODO: it renders hits per firewall and does not narrow by scope. Scope-awareness here is a
+design question rather than one `WHERE` clause, because a hit with a NULL `device_id` may have come
+from a firewall outside the account's scope.

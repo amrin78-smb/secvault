@@ -74,6 +74,15 @@ const PAGE_KEYWORDS = {
   '/segmentation': ['segmentation', 'zones', 'intent', 'east-west', 'boundary'],
   '/applications': ['applications', 'apps', 'flows', 'declared', 'cloud',
     'office 365', 'microsoft 365', 'saas', 'intent'],
+  // ⛔ 'ioc' AND 'iocs' ARE THE LOAD-BEARING ENTRIES HERE, not 'indicators'.
+  // The page is LABELLED "Indicators", but an analyst arriving from an advisory,
+  // a CERT bulletin or a threat-intel platform types "IOC" — that is the word
+  // the industry uses for the thing, and it appears nowhere in the label. Same
+  // rule the /capacity and /segmentation comments above give: the label stays
+  // honest about what the page delivers, the keywords stay generous about how it
+  // is looked for.
+  '/indicators': ['indicator', 'indicators', 'ioc', 'iocs', 'watchlist',
+    'threat intel', 'threat intelligence', 'hunt', 'c2'],
 };
 
 // ⛔ SETTINGS TABS ARE DESTINATIONS TOO (v2.221.0). Measured: "password",

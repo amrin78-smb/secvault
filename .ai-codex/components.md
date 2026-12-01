@@ -1347,3 +1347,50 @@ pre-migration deploy costs the section rather than the page.
 ⛔ **THE PAGE PASSES A PLAIN PROJECTION, NOT THE LOADER'S `corpus` OBJECT**, which carries a `lookup`
 FUNCTION. This is a server component so nothing is serialised today — which is exactly how v2.120.0
 shipped a blank `/reports`.
+
+## `components/indicators/` (indicator watchlist Phase 3, v2.241.0)
+
+Five files behind `/indicators`. `IndicatorTable` and `IndicatorForm` are `'use client'` (they
+mutate); `IndicatorHitList` and `IndicatorCoverageNote` are server-rendered; `indicatorRows.js` is
+pure helpers shared by both halves.
+
+| file | export | props |
+|---|---|---|
+| `IndicatorTable.js` | default `IndicatorTable` | `indicators`, `types`, `severities`, `canWrite = false` |
+| `IndicatorForm.js` | default `IndicatorForm` | `types`, `severities`, `onSaved`, `onCancel` |
+| `IndicatorHitList.js` | default `IndicatorHitList` + `HIT_COUNT_CAVEAT` | `hits`, `summary`, `absenceClaim` |
+| `IndicatorCoverageNote.js` | default `IndicatorCoverageNote` + `HOSTNAME_CAVEAT` / `IP_CAVEAT` / `SEPARATE_NOTE` | `coverage`, `claim` |
+| `indicatorRows.js` | `normaliseIndicatorRow`, `normaliseHitRow`, `hitAttribution`, `armedStateColor`, `indicatorExpiry`, `UNATTRIBUTED_TEXT`, `UNATTRIBUTED_REASON`, `COUNT_UNREADABLE_REASON` | — (pure) |
+
+⛔ **`canWrite = false` IS THE DEFAULT, AND THE DEFAULT IS THE POINT.** A caller that forgets the
+prop renders the read-only table, not an Add button whose POST the route will refuse with a 403 —
+and the API refuses independently either way, because a UI gate is never the boundary. ⛔ The reverse
+is also enforced upstream: the page computes `canWrite` from `can(session, MANAGE_DEVICES)`, so the
+button is never STRICTER than the route it fronts (CLAUDE.md's rule — a hidden button whose route
+would have accepted the call makes the operator conclude the product is broken).
+
+⛔ **`IndicatorCoverageNote` RENDERS TWO FIGURES AND NEVER AVERAGES THEM**, which is why
+`HOSTNAME_CAVEAT` and `IP_CAVEAT` are separate exported strings rather than one sentence with a
+blended number: measured on production 2026-11-30 in ONE window, hostname matching reached 1
+firewall and IP matching 3. `coverageNote().blended` is always `null` and a test pins it, so there is
+nothing for this component to render even if someone reached for it.
+
+⛔ **`UNATTRIBUTED_TEXT` IS `'Not attributed to a managed firewall'`, NOT A BLANK CELL AND NOT A
+GUESS.** A hit whose `device_id` is NULL is a real grain member — an unmanaged firewall logging to
+us — so `hitAttribution()` labels it and `UNATTRIBUTED_REASON` says what it means. Dropping the row
+would make the fleet look quieter than it is; inventing a device would be worse.
+
+⛔ **`HIT_COUNT_CAVEAT` EXISTS BECAUSE `indicator_hits.hit_count` IS NOT EXACT.** It is idempotent
+under neither replay nor the spool's own duplicate semantics (`first_seen_at`/`last_seen_at` are,
+via `LEAST`/`GREATEST`; the count is not), by exactly as much as a replay duplicates rows in
+`syslog_events` itself. The surface says so rather than presenting the number as a measurement.
+
+⛔ **`armedStateColor` MUST NOT GIVE A GAP A SEVERITY HUE.** `describeArmedState`'s `'unknown'` means
+a count could not be read — our failure, not the customer's — so it is hueless, the rule
+`NotMeasured` and `--unmeasured` already carry. `'empty'` (nobody has added an indicator) is likewise
+not a severity.
+
+⛔ **`indicatorExpiry(expiresAt, now)` TAKES `now` AS A PARAMETER** and the page passes ONE `now` for
+the whole render, so a row's expiry chip and the armed-state sentence above it cannot disagree about
+whether an indicator has lapsed. An unreadable `expires_at` falls CLOSED to expired and says the
+date is unknown rather than inventing one — `compliance_exceptions`' rule.

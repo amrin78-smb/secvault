@@ -261,6 +261,10 @@ const API_ROUTES = [
   // It exposes a job type, a device name and a status, all of which any
   // signed-in user already sees on the device page that started the job.
   { path: '/api/jobs', methods: ['GET'], capability: null },
+  // ⛔ MIXED CAPABILITIES ON ONE PATH: GET is `view_log_search`, POST is
+  // `manage_devices`. Declared as the GET gate because the probe is GET-only.
+  { path: '/api/indicators', methods: ['GET', 'POST'], capability: 'view_log_search' },
+  { path: '/api/indicators/{id}', methods: ['PATCH', 'DELETE'], capability: 'manage_devices' },
   { path: '/api/jobs/{id}', methods: ['GET'], capability: null },
   { path: '/api/ldap-mappings', methods: ['GET', 'POST', 'DELETE'], capability: 'manage_users' },
   { path: '/api/license', methods: ['GET', 'POST', 'DELETE'], capability: 'manage_license' },

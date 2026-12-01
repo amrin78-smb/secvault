@@ -1159,6 +1159,24 @@ const REGISTRY = [
   // each source, so harvestSwallowedErrors is what actually reads the verdict.
   { mod: 'lib/engines/workQueueData.js', fn: 'gatherWorkQueue', args: () => [], spec: { object: ['items', 'sources'] } },
 
+  // ── Indicator watchlist, Phase 3 (v2.241.0) ─────────────────────────
+  //
+  // ⛔ ONLY THE FOUR READS ARE REGISTERED. createIndicator/updateIndicator/
+  // deleteIndicator write, so the statement guard would refuse them and the
+  // readonly role could not execute them anyway — their SQL is covered by
+  // tests/indicatorsRoute.test.js against a stub pool instead, which is weaker
+  // and is stated rather than implied.
+  //
+  // ⛔ ALL FOUR SWALLOW A FAILED READ into {ok:false,…} or an all-null count
+  // object carrying `error`, which is correct for a surface that must degrade to
+  // NOT MEASURED rather than throw — and it is exactly the shape
+  // harvestSwallowedErrors exists for. Without these entries a broken query here
+  // would render as an em-dash on the page and pass every gate in the repo.
+  { mod: 'lib/engines/indicatorWatchlistData.js', fn: 'listIndicators', args: () => [{}], spec: { object: ['ok', 'rows', 'truncated'] } },
+  { mod: 'lib/engines/indicatorWatchlistData.js', fn: 'listRecentHits', args: () => [{}], spec: { object: ['ok', 'rows', 'truncated'] } },
+  { mod: 'lib/engines/indicatorWatchlistData.js', fn: 'getIndicatorCounts', args: () => [{}], spec: { object: ['total', 'enabled', 'expired', 'armed'] } },
+  { mod: 'lib/engines/indicatorWatchlistData.js', fn: 'getHitCoverage', args: () => [{}], spec: { object: [] } },
+
   // ── OS branch lifecycle (v2.229.0) ──────────────────────────────────────
   //
   // ⛔ REGISTERED SEPARATELY ALTHOUGH gatherWorkQueue ALREADY REACHES THEM.

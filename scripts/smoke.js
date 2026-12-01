@@ -191,6 +191,24 @@ const STATIC_ROUTES = [
       'is not part of the',
     ],
   },
+  // ⛔ NOT 'Indicators': that is the nav label, and the shared layout renders
+  // every label into every page, so a label marker is satisfied by a working
+  // shell around a dead page -- the exact failure this harness exists to catch.
+  // 'What this watchlist can see' is rendered by IndicatorCoverageNote from
+  // SERVER-COMPUTED PROPS, so it proves the child component rendered, which is
+  // the v2.120.0 server->client prop shape. The two EmptyState titles cover a
+  // fleet with no indicator and one with no match, and the last branch is
+  // NoAccess -- this page is gated on view_log_search exactly as /logs is, so a
+  // SMOKE_USER without it legitimately lands on the refusal.
+  {
+    path: '/indicators',
+    markers: [
+      'What this watchlist can see',
+      'No indicator has been added',
+      'No match has been recorded',
+      'is not part of the',
+    ],
+  },
   { path: '/reports', markers: ['Point-in-time PDFs you can hand to an auditor'] },
   { path: '/devices', markers: ['Firewalls sending syslog from an address that is not in the inventory', 'Add firewall'] },
   { path: '/devices/discovered', markers: ['Discovered Senders'] },

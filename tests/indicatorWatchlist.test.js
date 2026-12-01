@@ -1,0 +1,1420 @@
+'use strict';
+
+// tests/indicatorWatchlist.test.js
+//
+// ⛔ WHAT THIS FILE IS FOR.
+//
+// Every bug this surface can ship is one of three shapes, and the cases below
+// lead with the first because it is the one that regresses silently:
+//
+//   1. A FAILED READ RENDERED AS A RESULT. An empty hit list reading as "this
+//      fleet is clean"; a watchlist nobody could read reading as "nobody has
+//      added an indicator"; a total summed over the rows that happened to parse.
+//      Each produces a confident, plausible, wrong number rather than a crash,
+//      so every group here includes the "could not measure" case and not only
+//      pass and fail.
+//   2. A UNIT ERROR. `hitRows` counts grain rows and `totalMatches` sums
+//      `hit_count`; the production Phase 1 plant measured 84 against 1,438. They
+//      are asserted apart deliberately.
+//   3. A SECOND DEFINITION. `value_normalised` is THE MATCH KEY. A validator
+//      with its own normaliser stores a key the collector re-derives
+//      differently — an indicator the operator can see, that is counted as
+//      armed, and that can never match. The tests below drive the REAL
+//      `normaliseIndicatorValue` and compare against it rather than against
+//      hand-typed expectations.
+//
+// ⛔ AND THE VOCABULARY IS DERIVED, NOT LISTED. `INDICATOR_TYPE_META` must hold
+// exactly one entry per `INDICATOR_TYPES` member, because a hand-named SUBSET of
+// that vocabulary is bug B1 (see lib/syslog/indicatorMatch.js's BUCKET_PROPERTY
+// header: four silent faults, one of which reported a dead row as ARMED). The
+// set equality below is what stops a fifth type being silently missing from the
+// form, and the module-load throw is tested by actually provoking it.
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+const { stripComments } = require('./stripComments');
+
+const {
+  INDICATOR_TYPE_META,
+  SEVERITIES,
+  WATCHLIST_CLAIM,
+  ABSENCE_CLAIM,
+  validateIndicatorInput,
+  describeArmedState,
+  summariseHits,
+  coverageNote,
+  deleteRefusal,
+} = require('../lib/engines/indicatorWatchlist');
+
+const {
+  INDICATOR_TYPES,
+  MATCHED_FIELDS,
+  normaliseIndicatorValue,
+} = require('../lib/syslog/indicatorMatch');
+
+// The OTHER engine that ranks these words, driven rather than scraped.
+const { severityRank } = require('../lib/engines/workQueue');
+
+const ENGINE_PATH = path.join(__dirname, '..', 'lib', 'engines', 'indicatorWatchlist.js');
+
+/**
+ * Load a FRESH copy of the engine against a stubbed matcher, then restore both
+ * cache entries.
+ *
+ * ⛔ A CACHE SWAP IS THE ONLY WAY TO PROVE THE IMPORT IS CONSULTED. The engine
+ * DESTRUCTURES `normaliseIndicatorValue` at module load, so patching the live
+ * exports object afterwards changes nothing — and asserting the identifier
+ * merely APPEARS in the source is satisfied by the import line itself, which is
+ * verbatim the `useFocusTrap`-satisfied-by-an-import failure this repo records.
+ * ⛔ The stub also answers `derivePrefixMinimum`'s probe, which runs at load.
+ * ⛔ The fake cache entry is a plain object rather than a `Module` instance:
+ * node's fast path reads only presence plus `loaded`, so this depends on a Node
+ * internal and is stated rather than left to be discovered.
+ */
+function withStubbedMatcher(overrides, fn) {
+  const matchPath = require.resolve('../lib/syslog/indicatorMatch');
+  const enginePath = require.resolve('../lib/engines/indicatorWatchlist');
+  const realMatchEntry = require.cache[matchPath];
+  const realEngineEntry = require.cache[enginePath];
+  const realMatch = require('../lib/syslog/indicatorMatch');
+  try {
+    require.cache[matchPath] = {
+      id: matchPath, filename: matchPath, loaded: true, children: [], paths: [],
+      exports: Object.assign({}, realMatch, overrides),
+    };
+    delete require.cache[enginePath];
+    // eslint-disable-next-line global-require
+    return fn(require('../lib/engines/indicatorWatchlist'));
+  } finally {
+    require.cache[matchPath] = realMatchEntry;
+    require.cache[enginePath] = realEngineEntry;
+  }
+}
+
+/** Run a snippet in a child process under a fixed TZ. Returns trimmed stdout. */
+function inZone(tz, script) {
+  const r = spawnSync(process.execPath, ['-e', script], {
+    cwd: path.join(__dirname, '..'),
+    env: Object.assign({}, process.env, { TZ: tz }),
+    encoding: 'utf8',
+  });
+  assert.equal(r.status, 0, `child failed under TZ=${tz}: ${r.stderr}`);
+  return (r.stdout || '').trim();
+}
+
+/** An object whose every property read throws — the one input a bare `obj.x` cannot survive. */
+function hostile() {
+  return new Proxy({}, { get() { throw new Error('hostile getter'); } });
+}
+
+/**
+ * A describable name for a test input, which `JSON.stringify` is not: it reads
+ * properties, so it THROWS on `hostile()` and the failure then names the
+ * harness instead of the case. Found by this file's first run — six subtests
+ * reported 'hostile getter' while the engine itself had survived every one.
+ */
+function label(value) {
+  if (value === null) return 'null';
+  if (value === undefined) return 'undefined';
+  if (typeof value === 'object') {
+    try { return JSON.stringify(value); } catch { return '<unreadable object>'; }
+  }
+  return `${typeof value} ${String(value)}`;
+}
+
+// ──────────────────────────────────────────────────────────────────────────
+describe('INDICATOR_TYPE_META is derived from the matcher, never hand-typed', () => {
+  it('holds exactly one entry per INDICATOR_TYPES member — the set equality that stops B1', () => {
+    const offered = INDICATOR_TYPE_META.map((m) => m.type);
+    const known = Object.values(INDICATOR_TYPES);
+    // Both directions: a missing type is a shipped matcher capability the
+    // operator cannot reach, and an extra one is a form offering something
+    // nothing will ever match.
+    assert.deepEqual([...offered].sort(), [...known].sort());
+    // ⛔ AND THE DUPLICATE CHECK HAS TO BE A SET, which the length comparison
+    // above could never be: two INDICATOR_TYPES keys holding one value appear in
+    // BOTH arrays, so the sorted deepEqual passes while the form offers the same
+    // type twice. The old assertion carried the word 'no duplicates' and did not
+    // test for one.
+    assert.equal(new Set(offered).size, offered.length, 'no duplicate type offered');
+  });
+
+  it('preserves the matcher\'s own iteration order', () => {
+    assert.deepEqual(INDICATOR_TYPE_META.map((m) => m.type), Object.values(INDICATOR_TYPES));
+  });
+
+  it('⛔ does NOT offer `cidr` — measured and deferred, not unimplemented', () => {
+    assert.equal(INDICATOR_TYPE_META.some((m) => m.type === 'cidr'), false);
+    // ⛔ THE LOAD-BEARING PREMISE IS THE `ip` TYPE, NOT THE WORD 'cidr'.
+    // `normaliseIndicatorValue('cidr', …)` is null for ANY unknown type string
+    // ('banana' too), so asserting that tested the dispatch fallthrough and not
+    // CIDR at all. B1's fourth fault was that "a normalised CIDR network would
+    // have become a matchable exact IPv4 key, firing on one host while being
+    // reported as range coverage" — so what must hold is that the type we DO
+    // offer refuses the syntax.
+    assert.equal(normaliseIndicatorValue(INDICATOR_TYPES.IP, '10.0.0.0/8'), null);
+    assert.equal(normaliseIndicatorValue(INDICATOR_TYPES.IP, '10.0.0.0/32'), null);
+    // And an unknown type is null whatever it is called, which is a weaker and
+    // separate fact.
+    assert.equal(normaliseIndicatorValue('cidr', '10.0.0.0/8'), null);
+    assert.equal(normaliseIndicatorValue('banana', '10.0.0.0/8'), null);
+  });
+
+  it('gives every type a label, help text, an example and at least one matched field', () => {
+    for (const m of INDICATOR_TYPE_META) {
+      assert.equal(typeof m.label, 'string');
+      assert.ok(m.label.length > 0, `${m.type} label`);
+      assert.equal(typeof m.help, 'string');
+      assert.ok(m.help.length > 20, `${m.type} help is a sentence, not a word`);
+      assert.equal(typeof m.example, 'string');
+      assert.ok(m.example.length > 0, `${m.type} example`);
+      assert.ok(Array.isArray(m.matchedFields) && m.matchedFields.length > 0, `${m.type} fields`);
+    }
+  });
+
+  it('names only real `indicator_hits.matched_field` values — it is a schema contract', () => {
+    const real = new Set(Object.values(MATCHED_FIELDS));
+    for (const m of INDICATOR_TYPE_META) {
+      for (const f of m.matchedFields) assert.ok(real.has(f), `${m.type} -> ${f}`);
+    }
+    // The `ip` type genuinely reaches two columns; a surface showing one would
+    // understate where an IP indicator can fire.
+    const ip = INDICATOR_TYPE_META.find((m) => m.type === INDICATOR_TYPES.IP);
+    assert.deepEqual([...ip.matchedFields].sort(), [MATCHED_FIELDS.DST_IP, MATCHED_FIELDS.SRC_IP].sort());
+  });
+
+  it('every example VALIDATES against the real matcher — an example that cannot be stored is a lie', () => {
+    for (const m of INDICATOR_TYPE_META) {
+      const r = validateIndicatorInput({ type: m.type, value: m.example });
+      assert.equal(r.ok, true, `${m.type}: ${JSON.stringify(r.errors)}`);
+    }
+  });
+
+  it('is frozen, entries and field lists included', () => {
+    assert.equal(Object.isFrozen(INDICATOR_TYPE_META), true);
+    for (const m of INDICATOR_TYPE_META) {
+      assert.equal(Object.isFrozen(m), true, m.type);
+      assert.equal(Object.isFrozen(m.matchedFields), true, m.type);
+    }
+  });
+
+  // ⛔ THE COULD-NOT-MEASURE CASE FOR THE VOCABULARY ITSELF: a type the matcher
+  // knows and this file has no words for. Both silent alternatives were
+  // rejected (skip it = B1's shape; synthesise a label = invented help text),
+  // so the module must THROW at load. Provoked rather than read, by swapping
+  // the matcher in `require.cache` — tests/moduleLoad.test.js then turns that
+  // throw into a build failure on the real commit.
+  it('⛔ THROWS AT MODULE LOAD for a matcher type with no operator-facing description', () => {
+    const matchPath = require.resolve('../lib/syslog/indicatorMatch');
+    const enginePath = require.resolve('../lib/engines/indicatorWatchlist');
+    const realMatchEntry = require.cache[matchPath];
+    const realEngineEntry = require.cache[enginePath];
+    const realMatch = require('../lib/syslog/indicatorMatch');
+
+    try {
+      require.cache[matchPath] = {
+        id: matchPath,
+        filename: matchPath,
+        loaded: true,
+        children: [],
+        paths: [],
+        exports: Object.assign({}, realMatch, {
+          INDICATOR_TYPES: Object.freeze(
+            Object.assign({}, realMatch.INDICATOR_TYPES, { CIDR: 'cidr' }),
+          ),
+        }),
+      };
+      delete require.cache[enginePath];
+      assert.throws(
+        () => require('../lib/engines/indicatorWatchlist'),
+        (err) => {
+          // ⛔ THE SENTENCE THAT IDENTIFIES *THIS* GUARD, not merely two words
+          // that any init-time throw might happen to contain. `/cidr/` plus
+          // `/description/i` could be satisfied by an unrelated failure.
+          assert.match(err.message, /cidr/);
+          assert.match(err.message, /TYPE_DESCRIPTIONS/);
+          assert.match(err.message, /same commit/);
+          return true;
+        },
+      );
+    } finally {
+      require.cache[matchPath] = realMatchEntry;
+      require.cache[enginePath] = realEngineEntry;
+    }
+
+    // ⛔ BOTH MODULES ARE CHECKED BACK, not just the engine. A botched MATCHER
+    // restore is the one that would poison other subjects, and nothing was
+    // asserting it. (The suite runs a file per process — scripts/runTests.js
+    // spawns `node --test <files>` — so a leak is contained to this file; the
+    // assertion is what makes that containment checkable rather than assumed.)
+    const matchAfter = require('../lib/syslog/indicatorMatch');
+    assert.equal(matchAfter, realMatch, 'the real matcher is back');
+    assert.equal('CIDR' in matchAfter.INDICATOR_TYPES, false, 'and carries no fake type');
+    assert.equal(
+      require('../lib/engines/indicatorWatchlist').INDICATOR_TYPE_META,
+      INDICATOR_TYPE_META,
+      'and the engine is the same object this file imported',
+    );
+  });
+
+  it('moduleLoad.test.js really does turn that throw into a build failure', () => {
+    // ⛔ A CROSS-FILE CLAIM THE COMMENT ABOVE MAKES, PINNED. The throw is only a
+    // gate because something requires this file; if lib/engines ever left that
+    // guard's DIRS, or this engine joined its PARSE_ONLY set, the throw would
+    // become unreachable and the vocabulary could go out of step in silence.
+    const guard = stripComments(fs.readFileSync(
+      path.join(__dirname, 'moduleLoad.test.js'), 'utf8',
+    ));
+    assert.match(guard, /'lib\/engines'/, 'moduleLoad still sweeps lib/engines');
+    assert.equal(
+      /indicatorWatchlist/.test(guard), false,
+      'this engine is not exempted from the load sweep',
+    );
+  });
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+describe('SEVERITIES', () => {
+  it('⛔ carries `null` as a REAL member — UNRATED is an answer, not an absence', () => {
+    assert.ok(SEVERITIES.includes(null), 'unrated must be an offerable choice');
+    assert.equal(SEVERITIES[SEVERITIES.length - 1], null, 'and it sits last, after the rated ones');
+  });
+
+  it('is frozen and worst-first', () => {
+    assert.equal(Object.isFrozen(SEVERITIES), true);
+    const rated = SEVERITIES.filter((s) => s !== null);
+    assert.deepEqual(rated, ['critical', 'high', 'medium', 'low', 'info']);
+  });
+
+  it('⛔ every word here RANKS in lib/engines/workQueue.js, and ranks worst-first', () => {
+    // One severity vocabulary, so a future `indicator_hit` work-queue source has
+    // nothing to reconcile.
+    //
+    // ⛔ ITS EXPORTED FUNCTION IS DRIVEN, NOT ITS SOURCE SCRAPED. The first
+    // version of this test regex'd `SEVERITY_RANK = {...}` out of that file,
+    // which fails on CORRECT code the moment the table is expressed any other
+    // way (Object.fromEntries, an array, a nested brace) — the cry-wolf
+    // direction, which is how a guard gets waived. It also could not see the
+    // ORDERING claim, because it sorted both sides.
+    const rated = SEVERITIES.filter((s) => s !== null);
+    const ranks = rated.map((s) => severityRank(s));
+    for (const [i, r] of ranks.entries()) {
+      assert.equal(Number.isFinite(r), true, `${rated[i]} has no rank in workQueue.js`);
+    }
+    assert.equal(new Set(ranks).size, rated.length, 'no two words share a rank');
+    assert.deepEqual(ranks, [...ranks].sort((a, b) => a - b), 'SEVERITIES is worst-first');
+    // A word workQueue does not know falls back to its `medium` rank, which is
+    // why "has a finite rank" alone would not be enough: the set must be exact.
+    assert.equal(ranks.length, 5);
+  });
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+describe('the two claims this surface is allowed to make', () => {
+  // ⛔ EACH BANNED WORDING GETS ITS OWN ASSERTION, so a failure names the one
+  // that crept in rather than reporting that "a word" did.
+  const BANNED = ['no threats', 'clean', 'all clear', 'secure', 'none found', 'not present', 'safe'];
+  for (const word of BANNED) {
+    it(`⛔ ABSENCE_CLAIM does not contain "${word}"`, () => {
+      assert.equal(
+        ABSENCE_CLAIM.toLowerCase().includes(word),
+        false,
+        `ABSENCE_CLAIM may not read as an all-clear: it contains "${word}"`,
+      );
+    });
+  }
+
+  it('ABSENCE_CLAIM says what it IS, not only what it is not', () => {
+    const t = ABSENCE_CLAIM.toLowerCase();
+    // It must state the two measured coverage gaps, because those are the
+    // reason an empty list is not a measurement of absence.
+    assert.ok(t.includes('observed'), 'names what SecVault saw');
+    assert.ok(t.includes('hostname'), 'names the hostname coverage gap');
+    assert.ok(/palo alto/.test(t), 'names the vendor that writes no plain-allow URL row');
+    assert.ok(t.includes('coverage'), 'points at the coverage figures');
+    assert.ok(ABSENCE_CLAIM.length > 120, 'a one-liner cannot carry the caveat');
+  });
+
+  it('⛔ WATCHLIST_CLAIM does not claim a connection succeeded', () => {
+    const t = WATCHLIST_CLAIM.toLowerCase();
+    assert.ok(t.includes('log line'), 'a hit is an observation of a log line');
+    assert.ok(/blocked/.test(t), 'a blocked request is a hit — Palo Alto writes no allow row');
+    // The inference the reader wants to make, refused by name.
+    assert.equal(/\bcontacted\b/.test(t), false, 'never "contacted"');
+    assert.equal(/\bcompromised\b/.test(t), false, 'never "compromised"');
+    assert.equal(/\bguarantee\b/.test(t), false);
+  });
+
+
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+describe('validateIndicatorInput — the refusals first', () => {
+  it('⛔ an unreadable input is refused, never treated as an empty form', () => {
+    for (const bad of [null, undefined, 'domain', 42, [], [{ type: 'domain' }], true]) {
+      const r = validateIndicatorInput(bad);
+      assert.equal(r.ok, false, label(bad));
+      assert.equal(r.normalised, null);
+      assert.ok(Object.keys(r.errors).length > 0);
+    }
+  });
+
+  it('never throws, even on an object whose getters throw', () => {
+    const r = validateIndicatorInput(hostile());
+    assert.equal(r.ok, false);
+    assert.equal(r.normalised, null);
+  });
+
+  it('a missing type is refused and a missing value is refused', () => {
+    const r = validateIndicatorInput({});
+    assert.equal(r.ok, false);
+    assert.ok(r.errors.type, 'type');
+    assert.ok(r.errors.value, 'value');
+  });
+
+  it('⛔ an unknown type is refused BY NAME, with the available kinds listed', () => {
+    const r = validateIndicatorInput({ type: 'url_regex', value: 'x' });
+    assert.equal(r.ok, false);
+    assert.match(r.errors.type, /url_regex/);
+    for (const m of INDICATOR_TYPE_META) assert.match(r.errors.type, new RegExp(m.type));
+  });
+
+  it('⛔ `cidr` is refused with its MEASURED reason, not a generic "unknown type"', () => {
+    const r = validateIndicatorInput({ type: 'cidr', value: '10.0.0.0/8' });
+    assert.equal(r.ok, false);
+    assert.match(r.errors.type, /cidr/);
+    assert.match(r.errors.type, /row budget|prefix/i, 'names why it is deferred');
+    assert.match(r.errors.type, /exact IP address/i, 'names what to use instead');
+  });
+
+  it('⛔ a CIDR typed into the `ip` type is refused as a NETWORK, not as unreadable text', () => {
+    // normaliseIp returns null for it, so without the named reason the operator
+    // would be told "could not be read as an IP address" and retype it.
+    const r = validateIndicatorInput({ type: INDICATOR_TYPES.IP, value: '10.0.0.0/8' });
+    assert.equal(r.ok, false);
+    assert.match(r.errors.value, /network, not an address/i);
+    assert.match(r.errors.value, /row budget|prefix/i);
+  });
+
+  it('⛔ a type named twice and disagreeing is refused, never silently resolved', () => {
+    const r = validateIndicatorInput({ type: 'domain', indicatorType: 'ip', value: 'evil.com' });
+    assert.equal(r.ok, false);
+    assert.match(r.errors.type, /two different/i);
+  });
+
+  it('accepts either spelling of the type field, and both when they agree', () => {
+    assert.equal(validateIndicatorInput({ type: 'domain', value: 'evil.com' }).ok, true);
+    assert.equal(validateIndicatorInput({ indicatorType: 'domain', value: 'evil.com' }).ok, true);
+    assert.equal(
+      validateIndicatorInput({ type: 'domain', indicatorType: 'domain', value: 'evil.com' }).ok,
+      true,
+    );
+  });
+
+  it('⛔ an explicitly empty `types` list refuses everything rather than failing OPEN', () => {
+    const r = validateIndicatorInput({ type: 'domain', value: 'evil.com' }, { types: [] });
+    assert.equal(r.ok, false);
+    assert.match(r.errors.type, /configuration fault/i);
+    // A narrowed list is honoured in the ordinary direction too.
+    const narrow = validateIndicatorInput({ type: 'ip', value: '1.1.1.1' }, { types: ['domain'] });
+    assert.equal(narrow.ok, false);
+    assert.match(narrow.errors.type, /"ip"/);
+  });
+
+  it('⛔ a supplied `types` list with nothing usable in it refuses too', () => {
+    // A third shape beside an explicit [] and a non-array: a list whose members
+    // are all non-strings. It must reach the same fail-CLOSED branch, not fall
+    // back to the full vocabulary.
+    const r = validateIndicatorInput({ type: 'domain', value: 'evil.com' }, { types: [1, 2] });
+    assert.equal(r.ok, false);
+    assert.match(r.errors.type, /configuration fault/i);
+  });
+
+  it('an unreadable `opts` falls back to the matcher\'s own types', () => {
+    for (const opts of [null, undefined, {}, { types: 'domain' }, hostile()]) {
+      assert.equal(validateIndicatorInput({ type: 'domain', value: 'evil.com' }, opts).ok, true);
+    }
+  });
+
+  it('⛔ a value the MATCHER cannot normalise is refused at the form, per type', () => {
+    const cases = [
+      [INDICATOR_TYPES.DOMAIN, 'trusted.com evil.com', /hostname/i],
+      [INDICATOR_TYPES.DOMAIN, '/images/a.png', /hostname/i],
+      [INDICATOR_TYPES.IP, '192.168.010.1', /octal|ambiguous/i],
+      [INDICATOR_TYPES.IP, 'not-an-address', /IP address/i],
+      [INDICATOR_TYPES.DOMAIN_SUFFIX, 'evil..com', /empty label/i],
+      [INDICATOR_TYPES.HOSTNAME_PREFIX, 'ab', /at least 3 characters/i],
+      [INDICATOR_TYPES.HOSTNAME_PREFIX, 'a', /at least 3 characters/i],
+    ];
+    for (const [type, value, re] of cases) {
+      // The premise: the matcher really does refuse it. If it stops refusing,
+      // this expectation is wrong and should fail here rather than silently.
+      assert.equal(normaliseIndicatorValue(type, value), null, `matcher refuses ${type} ${value}`);
+      const r = validateIndicatorInput({ type, value });
+      assert.equal(r.ok, false, `${type} ${value}`);
+      assert.match(r.errors.value, re, `${type} ${value}`);
+    }
+  });
+
+  it('the prefix minimum is DERIVED from the matcher, not copied — 3 is refused\'s boundary', () => {
+    assert.equal(validateIndicatorInput({ type: INDICATOR_TYPES.HOSTNAME_PREFIX, value: 'ab' }).ok, false);
+    assert.equal(validateIndicatorInput({ type: INDICATOR_TYPES.HOSTNAME_PREFIX, value: 'abc' }).ok, true);
+  });
+
+  it('a bad value is NOT blamed when the type is the thing that is wrong', () => {
+    // With no usable type there is nothing to normalise against, so reporting a
+    // value error would send the operator to the wrong field.
+    const r = validateIndicatorInput({ type: 'nonsense', value: 'anything at all' });
+    assert.equal(r.ok, false);
+    assert.ok(r.errors.type);
+    assert.equal(r.errors.value, undefined);
+  });
+
+  it('⛔ an unknown severity is refused, NEVER defaulted to medium', () => {
+    const r = validateIndicatorInput({ type: 'domain', value: 'evil.com', severity: 'sev1' });
+    assert.equal(r.ok, false);
+    assert.match(r.errors.severity, /sev1/);
+    assert.equal(r.normalised, null, 'and nothing is stored with a guessed rating');
+    for (const bad of [5, true, {}, 'CRITICAL']) {
+      assert.equal(
+        validateIndicatorInput({ type: 'domain', value: 'evil.com', severity: bad }).ok,
+        false,
+        label(bad),
+      );
+    }
+  });
+
+  it('absent or empty severity is UNRATED (null), which is a real answer', () => {
+    for (const sev of [undefined, null, '']) {
+      const r = validateIndicatorInput({ type: 'domain', value: 'evil.com', severity: sev });
+      assert.equal(r.ok, true, label(sev));
+      assert.equal(r.normalised.severity, null);
+    }
+    for (const sev of SEVERITIES.filter((s) => s !== null)) {
+      const r = validateIndicatorInput({ type: 'domain', value: 'evil.com', severity: sev });
+      assert.equal(r.ok, true, sev);
+      assert.equal(r.normalised.severity, sev);
+    }
+  });
+
+  it('⛔ `isEnabled` is not coerced — Boolean("false") is true, and that would arm a disabled row', () => {
+    const base = { type: 'domain', value: 'evil.com' };
+    assert.equal(validateIndicatorInput(base).normalised.isEnabled, true, 'absent = column default');
+    assert.equal(validateIndicatorInput({ ...base, isEnabled: false }).normalised.isEnabled, false);
+    assert.equal(validateIndicatorInput({ ...base, isEnabled: 'false' }).normalised.isEnabled, false);
+    assert.equal(validateIndicatorInput({ ...base, isEnabled: 'true' }).normalised.isEnabled, true);
+    assert.equal(validateIndicatorInput({ ...base, enabled: false }).normalised.isEnabled, false);
+    // ⛔ THE TWO SPELLINGS DISAGREEING IS REFUSED, not silently resolved. Before
+    // the fix the FIRST key won, so `{isEnabled: true, enabled: false}` ARMED an
+    // indicator somebody had switched off — the dangerous direction, and the
+    // `type`/`indicatorType` rule above already said why not to guess.
+    const clash = validateIndicatorInput({ ...base, isEnabled: true, enabled: false });
+    assert.equal(clash.ok, false);
+    assert.match(clash.errors.isEnabled, /disagree/i);
+    // Agreeing is fine.
+    assert.equal(
+      validateIndicatorInput({ ...base, isEnabled: false, enabled: false }).normalised.isEnabled,
+      false,
+    );
+    for (const bad of [0, 1, 'yes', 'on', 'FALSE', {}]) {
+      const r = validateIndicatorInput({ ...base, isEnabled: bad });
+      assert.equal(r.ok, false, label(bad));
+      assert.ok(r.errors.isEnabled);
+    }
+  });
+
+  it('⛔ an unreadable expiry is REFUSED, not dropped into "never expires"', () => {
+    const r = validateIndicatorInput({ type: 'domain', value: 'evil.com', expiresAt: 'next tuesday' });
+    assert.equal(r.ok, false);
+    assert.match(r.errors.expiresAt, /could not be read/i);
+    assert.equal(r.normalised, null);
+  });
+
+  it('an absent expiry is "no expiry", and a readable one survives as a Date', () => {
+    const none = validateIndicatorInput({ type: 'domain', value: 'evil.com' });
+    assert.equal(none.normalised.expiresAt, null);
+    const blank = validateIndicatorInput({ type: 'domain', value: 'evil.com', expiresAt: '' });
+    assert.equal(blank.normalised.expiresAt, null);
+    const set = validateIndicatorInput({
+      type: 'domain', value: 'evil.com', expiresAt: '2027-01-01T00:00:00.000Z',
+    });
+    assert.ok(set.normalised.expiresAt instanceof Date);
+    assert.equal(set.normalised.expiresAt.toISOString(), '2027-01-01T00:00:00.000Z');
+  });
+
+  it('an expiry handed in as a real Date survives, and a hostile one is refused', () => {
+    const d = new Date('2027-06-01T12:00:00.000Z');
+    const r = validateIndicatorInput({ type: 'domain', value: 'evil.com', expiresAt: d });
+    assert.equal(r.ok, true);
+    assert.equal(r.normalised.expiresAt.toISOString(), d.toISOString());
+    // A value whose coercion THROWS is refused, not crashed on: `new
+    // Date(Symbol())` raises a TypeError.
+    const bad = validateIndicatorInput({
+      type: 'domain', value: 'evil.com', expiresAt: Symbol('nope'),
+    });
+    assert.equal(bad.ok, false);
+    assert.ok(bad.errors.expiresAt);
+  });
+
+  it('⛔ a PAST expiry is accepted here, because this function holds no clock', () => {
+    // The armed/lapsed judgement is indicatorStore.loadIndicatorRows', made in
+    // SQL against the database's clock — the clock the collector matched with.
+    // Refusing a past date here would need a second clock that can disagree
+    // with it, and a past expiry simply never arms.
+    const r = validateIndicatorInput({
+      type: 'domain', value: 'evil.com', expiresAt: '2001-01-01T00:00:00.000Z',
+    });
+    assert.equal(r.ok, true);
+    assert.ok(r.normalised.expiresAt instanceof Date);
+  });
+
+  it('optional text: empty and whitespace become null, a non-string is refused', () => {
+    for (const field of ['label', 'source', 'reference']) {
+      const blank = validateIndicatorInput({ type: 'domain', value: 'evil.com', [field]: '   ' });
+      assert.equal(blank.ok, true, field);
+      assert.equal(blank.normalised[field], null, `${field} '' is the absence of a value`);
+      const bad = validateIndicatorInput({ type: 'domain', value: 'evil.com', [field]: 7 });
+      assert.equal(bad.ok, false, field);
+      assert.ok(bad.errors[field], field);
+    }
+  });
+
+  it('⛔ `source` is NOT defaulted to "operator" — NULL means provenance unknown', () => {
+    const r = validateIndicatorInput({ type: 'domain', value: 'evil.com' });
+    assert.equal(r.normalised.source, null);
+  });
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+describe('validateIndicatorInput — what it produces', () => {
+  it('⛔ reuses the matcher\'s normaliser for every type, byte for byte', () => {
+    const values = [
+      [INDICATOR_TYPES.DOMAIN, 'WWW.Bing.com/search?q=1'],
+      [INDICATOR_TYPES.DOMAIN, 'evil.com.'],
+      [INDICATOR_TYPES.DOMAIN, 'host.example.com:8443'],
+      [INDICATOR_TYPES.IP, '23.215.7.18'],
+      [INDICATOR_TYPES.IP, '2001:0DB8::1'],
+      [INDICATOR_TYPES.IP, '[2001:db8::1]'],
+      [INDICATOR_TYPES.IP, 'fe80::1%eth0'],
+      [INDICATOR_TYPES.DOMAIN_SUFFIX, '.Google.COM.'],
+      [INDICATOR_TYPES.HOSTNAME_PREFIX, 'Clients'],
+      [INDICATOR_TYPES.HOSTNAME_PREFIX, 'etailers.'],
+    ];
+    for (const [type, value] of values) {
+      const r = validateIndicatorInput({ type, value });
+      assert.equal(r.ok, true, `${type} ${value}: ${JSON.stringify(r.errors)}`);
+      assert.equal(
+        r.normalised.valueNormalised,
+        normaliseIndicatorValue(type, value.trim()),
+        `${type} ${value}`,
+      );
+    }
+  });
+
+  it('⛔ the MATCHER\'s function is CONSULTED AT CALL TIME, proven by a sentinel', () => {
+    // ⛔ WHAT THIS ADDS OVER THE VALUE-AGREEMENT TEST ABOVE. That one compares
+    // the engine's key against `normaliseIndicatorValue`'s output on ten
+    // inputs — strong evidence, but a second normaliser that happened to agree
+    // on all ten would pass it. This replaces the real function with one that
+    // answers SENTINEL for everything: only code that actually calls the
+    // import can produce that.
+    const seen = withStubbedMatcher(
+      { normaliseIndicatorValue: () => 'SENTINEL' },
+      (engine) => engine.validateIndicatorInput({ type: 'domain', value: 'evil.com' }),
+    );
+    assert.equal(seen.ok, true);
+    assert.equal(seen.normalised.valueNormalised, 'SENTINEL');
+    // And the real engine is untouched afterwards.
+    assert.equal(
+      validateIndicatorInput({ type: 'domain', value: 'evil.com' }).normalised.valueNormalised,
+      'evil.com',
+    );
+  });
+
+  it('⛔ AN UNDERIVABLE PREFIX FLOOR NAMES NO NUMBER rather than printing a guess', () => {
+    // The engine derives the minimum by probing the real normaliser, and
+    // documents that an underivable one must omit the figure — "a refusal that
+    // names the wrong threshold is worse than one that names none, because the
+    // operator acts on it". Nothing in production reaches that branch, so it is
+    // provoked: a normaliser that refuses every prefix however long.
+    const real = require('../lib/syslog/indicatorMatch');
+    const msg = withStubbedMatcher({
+      normaliseIndicatorValue: (type, raw) => (
+        type === real.INDICATOR_TYPES.HOSTNAME_PREFIX
+          ? null
+          : real.normaliseIndicatorValue(type, raw)
+      ),
+    }, (engine) => engine.validateIndicatorInput({
+      type: real.INDICATOR_TYPES.HOSTNAME_PREFIX, value: 'abcdefgh',
+    }).errors.value);
+    assert.match(msg, /is too short/);
+    assert.equal(/at least \d+ characters/.test(msg), false, 'no fabricated threshold');
+    assert.equal(/\d/.test(msg), false, 'and no digit of any kind');
+    // The real engine still names the derived floor.
+    const realMsg = validateIndicatorInput({
+      type: INDICATOR_TYPES.HOSTNAME_PREFIX, value: 'ab',
+    }).errors.value;
+    assert.match(realMsg, /at least 3 characters/);
+  });
+
+  it('IPv6 canonicalisation reaches the stored key, so two spellings are ONE indicator', () => {
+    const a = validateIndicatorInput({ type: INDICATOR_TYPES.IP, value: '2001:0db8::1' });
+    const b = validateIndicatorInput({ type: INDICATOR_TYPES.IP, value: '2001:db8:0:0:0:0:0:1' });
+    assert.equal(a.normalised.valueNormalised, b.normalised.valueNormalised);
+  });
+
+  it('⛔ `valueNormalised` is always DERIVED — a supplied one is ignored', () => {
+    // Taking the match key off the body lets a caller store a key the collector
+    // re-derives differently: an indicator the operator can see that can never
+    // match. (And the UNIQUE constraint would then be guarding the wrong value.)
+    const r = validateIndicatorInput({
+      type: 'domain', value: 'evil.com', valueNormalised: 'something-else.example',
+    });
+    assert.equal(r.ok, true);
+    assert.equal(r.normalised.valueNormalised, 'evil.com');
+  });
+
+  it('⛔ `createdBy` never comes from the input, in any spelling', () => {
+    const r = validateIndicatorInput({
+      type: 'domain', value: 'evil.com', createdBy: 'someone-else', created_by: 'someone-else',
+    });
+    assert.equal(r.ok, true);
+    assert.equal('createdBy' in r.normalised, false);
+    assert.equal('created_by' in r.normalised, false);
+    assert.equal(JSON.stringify(r.normalised).includes('someone-else'), false);
+  });
+
+  it('keeps the operator\'s own spelling in `value` and the match key in `valueNormalised`', () => {
+    // The ldap_role_mappings split: the spelling is what they recognise on
+    // screen, the normalised form is the only thing that may be compared.
+    const r = validateIndicatorInput({ type: 'domain', value: '  WWW.Bing.COM  ' });
+    assert.equal(r.normalised.value, 'WWW.Bing.COM', 'trimmed, not lowercased');
+    assert.equal(r.normalised.valueNormalised, 'www.bing.com');
+  });
+
+  it('emits exactly the row fields the data layer writes, and no others', () => {
+    const r = validateIndicatorInput({ type: 'ip', value: '1.1.1.1' });
+    assert.deepEqual(Object.keys(r.normalised).sort(), [
+      'expiresAt', 'indicatorType', 'isEnabled', 'label',
+      'reference', 'severity', 'source', 'value', 'valueNormalised',
+    ]);
+  });
+
+  it('a successful validation carries no errors, and a failed one carries no row', () => {
+    const ok = validateIndicatorInput({ type: 'domain', value: 'evil.com' });
+    assert.deepEqual(ok.errors, {});
+    assert.notEqual(ok.normalised, null);
+    const bad = validateIndicatorInput({ type: 'domain', value: '' });
+    assert.equal(bad.normalised, null);
+    assert.ok(Object.keys(bad.errors).length > 0);
+  });
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+describe('describeArmedState', () => {
+  it('⛔ a null count is `unknown` and NEVER `empty`', () => {
+    for (const args of [
+      { total: null, enabled: 0, expired: 0 },
+      { total: 3, enabled: null, expired: 0 },
+      { total: 3, enabled: 2, expired: null },
+      { total: undefined, enabled: undefined, expired: undefined },
+      {},
+      null,
+      undefined,
+      hostile(),
+    ]) {
+      const r = describeArmedState(args);
+      assert.equal(r.state, 'unknown', label(args));
+      assert.equal(r.tone, 'unknown', 'hueless — our failed read is not a severity');
+    }
+  });
+
+  it('an unreadable count SHAPE is unknown too, never coerced', () => {
+    for (const bad of ['', ' 3 ', '3.5', '1e3', -1, 1.5, true, {}, [], Number.NaN, '-2']) {
+      const r = describeArmedState({ total: bad, enabled: 0, expired: 0 });
+      assert.equal(r.state, 'unknown', label(bad));
+    }
+  });
+
+  it('⛔ two figures that cannot both be true are unknown, not clamped', () => {
+    // More enabled rows than rows, or more lapsed than enabled, means one read
+    // is wrong. Clamping prints a confident count built from a contradiction.
+    assert.equal(describeArmedState({ total: 2, enabled: 5, expired: 0 }).state, 'unknown');
+    assert.equal(describeArmedState({ total: 5, enabled: 2, expired: 4 }).state, 'unknown');
+  });
+
+  it('`empty` and `unknown` are worded apart, not merely gated apart', () => {
+    const empty = describeArmedState({ total: 0, enabled: 0, expired: 0 });
+    const unknown = describeArmedState({ total: null, enabled: null, expired: null });
+    assert.equal(empty.state, 'empty');
+    assert.notEqual(empty.sentence, unknown.sentence);
+    // Neither may read as a result about the firewalls.
+    for (const r of [empty, unknown]) {
+      assert.equal(/\bclean\b/i.test(r.sentence), false);
+      assert.equal(/no indicators were found/i.test(r.sentence), false);
+    }
+    assert.match(empty.sentence, /gap in this list|nothing to look for/i);
+    assert.match(unknown.sentence, /could not be read/i);
+    assert.match(unknown.sentence, /not a statement that the list is empty/i);
+  });
+
+  it('`none_armed` is a WARNING: rows exist and the operator believes they are live', () => {
+    const r = describeArmedState({ total: 4, enabled: 4, expired: 4 });
+    assert.equal(r.state, 'none_armed');
+    assert.equal(r.tone, 'warn');
+    assert.match(r.sentence, /4 indicators exist/);
+    assert.match(r.sentence, /nothing on this list is watching anything/i);
+    // Disabled-only, with nothing expired, is the same state and says nothing
+    // about expiry.
+    const off = describeArmedState({ total: 2, enabled: 0, expired: 0 });
+    assert.equal(off.state, 'none_armed');
+    assert.equal(/expired/.test(off.sentence), false);
+  });
+
+  it('`armed` reports how many of how many', () => {
+    const r = describeArmedState({ total: 5, enabled: 4, expired: 1 });
+    assert.equal(r.state, 'armed');
+    assert.equal(r.tone, 'ok');
+    assert.match(r.sentence, /3 of 5 indicators/);
+    assert.match(r.sentence, /1 other has expired/);
+  });
+
+  it('reads BIGINT counts, which is how pg returns every count(*)', () => {
+    const r = describeArmedState({ total: '5', enabled: '4', expired: '1' });
+    assert.equal(r.state, 'armed');
+    assert.match(r.sentence, /3 of 5/);
+  });
+
+  it('singular grammar at one indicator', () => {
+    assert.match(describeArmedState({ total: 1, enabled: 1, expired: 0 }).sentence, /1 of 1 indicator is/);
+    assert.match(describeArmedState({ total: 1, enabled: 0, expired: 0 }).sentence, /1 indicator exists and it is not/);
+  });
+
+  it('⛔ `now` CANNOT CHANGE THE STATE — the expiry judgement is the loader\'s, in SQL', () => {
+    // Re-deciding expiry here, from a clock that is not the database's, is how a
+    // surface comes to disagree with the matcher about which indicators are live.
+    const counts = { total: 5, enabled: 4, expired: 1 };
+    const clocks = [
+      undefined, null, '', 'not a date', 0,
+      new Date('1999-01-01T00:00:00Z'), new Date('2099-01-01T00:00:00Z'),
+      '2026-12-01T10:00:00.000Z',
+    ];
+    const states = new Set(clocks.map((now) => describeArmedState({ ...counts, now }).state));
+    assert.deepEqual([...states], ['armed']);
+    const tones = new Set(clocks.map((now) => describeArmedState({ ...counts, now }).tone));
+    assert.deepEqual([...tones], ['ok']);
+  });
+
+  it('an unreadable `now` omits the date rather than inventing one', () => {
+    const bad = describeArmedState({ total: 5, enabled: 4, expired: 1, now: 'not a date' });
+    assert.equal(/as at/.test(bad.sentence), false);
+    const good = describeArmedState({
+      total: 5, enabled: 4, expired: 1, now: new Date('2026-12-01T10:00:00Z'),
+    });
+    assert.match(good.sentence, /as at \d{4}-\d{2}-\d{2}/);
+  });
+
+  it('⛔ the date is the LOCAL day — measured in two zones, in a child process', () => {
+    // ⛔ AN IN-PROCESS TEST CANNOT SEE THIS, and the existing
+    // `/as at \d{4}-\d{2}-\d{2}/` assertion accepts any date at all, so it
+    // cannot tell `isoDay` from `toISOString()`. v2.228.2 is the incident: pg
+    // parses a DATE at LOCAL midnight and UTC formatting reported every day a
+    // day early on the reference deployment (Asia/Bangkok, UTC+7). Under a UTC
+    // host the broken code is correct, and a negative offset cannot expose it
+    // either — so the pair below is a positive and a negative offset, which is
+    // the same pairing tests/complianceTrendZone.test.js uses.
+    const script = (iso) => 'const {describeArmedState}=require("./lib/engines/indicatorWatchlist");'
+      + `process.stdout.write(describeArmedState({total:5,enabled:4,expired:1,now:new Date("${iso}")}).sentence);`;
+
+    // 17:30Z is 00:30 the NEXT day in Bangkok. UTC formatting would say 12-01.
+    assert.match(inZone('Asia/Bangkok', script('2026-12-01T17:30:00.000Z')), /as at 2026-12-02/);
+    // 02:00Z is 21:00 the PREVIOUS day in New York. UTC would say 12-01.
+    assert.match(inZone('America/New_York', script('2026-12-01T02:00:00.000Z')), /as at 2026-11-30/);
+    // And +14, the far edge.
+    assert.match(inZone('Pacific/Kiritimati', script('2026-12-01T11:00:00.000Z')), /as at 2026-12-02/);
+  });
+
+  it('⛔ EVERY state\'s tone is pinned — an untested tone is a hue nobody chose', () => {
+    // ⛔ `empty`'s tone was asserted NOWHERE, and a second file in this repo
+    // already disagreed about it (a stub in tests/indicatorSurface.test.js uses
+    // `info`, which is not even in this codebase's tone vocabulary). A gap in
+    // OUR data is hueless, so `empty` and `unknown` share `unknown` — and they
+    // are told apart by their SENTENCES, which is pinned separately above.
+    assert.equal(describeArmedState({ total: null, enabled: null, expired: null }).tone, 'unknown');
+    assert.equal(describeArmedState({ total: 0, enabled: 0, expired: 0 }).tone, 'unknown');
+    assert.equal(describeArmedState({ total: 3, enabled: 0, expired: 0 }).tone, 'warn');
+    assert.equal(describeArmedState({ total: 3, enabled: 3, expired: 0 }).tone, 'ok');
+    // ⛔ NOTHING IS GREEN EXCEPT A GENUINELY ARMED LIST, and no state borrows a
+    // severity tone: a curation gap is not a severity of the customer's.
+    for (const args of [
+      { total: null, enabled: null, expired: null },
+      { total: 0, enabled: 0, expired: 0 },
+      { total: 3, enabled: 0, expired: 0 },
+    ]) {
+      assert.notEqual(describeArmedState(args).tone, 'ok');
+      assert.equal(['critical', 'bad'].includes(describeArmedState(args).tone), false);
+    }
+  });
+
+  it('the lapsed clause is exercised in both numbers and both states', () => {
+    // Grammar branches the four-state test walks past.
+    assert.match(describeArmedState({ total: 3, enabled: 3, expired: 3 }).sentence,
+      /3 of them have expired/);
+    assert.match(describeArmedState({ total: 3, enabled: 1, expired: 1 }).sentence,
+      /1 of them has expired/);
+    assert.match(describeArmedState({ total: 5, enabled: 4, expired: 2 }).sentence,
+      /2 others have expired and are no longer matched/);
+    assert.match(describeArmedState({ total: 5, enabled: 4, expired: 1 }).sentence,
+      /1 other has expired and is no longer matched/);
+    // The dated clause inside the none_armed sentence, which nothing reached.
+    assert.match(
+      describeArmedState({
+        total: 3, enabled: 0, expired: 0, now: new Date('2026-12-01T10:00:00Z'),
+      }).sentence,
+      /being matched \(as at \d{4}-\d{2}-\d{2}\)/,
+    );
+  });
+
+  it('every state is one of the four named by the contract', () => {
+    const seen = new Set([
+      describeArmedState({ total: null, enabled: null, expired: null }).state,
+      describeArmedState({ total: 0, enabled: 0, expired: 0 }).state,
+      describeArmedState({ total: 2, enabled: 0, expired: 0 }).state,
+      describeArmedState({ total: 2, enabled: 2, expired: 0 }).state,
+    ]);
+    assert.deepEqual([...seen].sort(), ['armed', 'empty', 'none_armed', 'unknown']);
+  });
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+describe('summariseHits', () => {
+  const hit = (over = {}) => Object.assign({
+    indicatorId: 'ind-1', deviceId: 'dev-1', hitCount: '1',
+  }, over);
+
+  it('⛔ an unreadable input yields null for EVERY figure, never zeros', () => {
+    for (const bad of [null, undefined, 'rows', 42, { rows: 'nope' }, {}, hostile()]) {
+      const s = summariseHits(bad);
+      assert.equal(s.hitRows, null, label(bad));
+      assert.equal(s.totalMatches, null);
+      assert.equal(s.distinctIndicators, null);
+      assert.equal(s.distinctFirewalls, null);
+      assert.equal(s.unattributed, null);
+    }
+  });
+
+  it('⛔ a BARE ARRAY cannot say whether it was truncated, so `truncated` is null', () => {
+    assert.equal(summariseHits([]).truncated, null);
+    // Reporting `false` here would be the one disclosure that stops a shortened
+    // list reading as a complete one, answered from a list that never said.
+    // (`assert.equal` is strict, so `=== null` already excludes `false`.)
+    assert.equal(summariseHits([hit()]).truncated, null);
+  });
+
+  it('honours the data layer\'s own `{rows, truncated}` shape', () => {
+    assert.equal(summariseHits({ rows: [hit()], truncated: true }).truncated, true);
+    assert.equal(summariseHits({ rows: [hit()], truncated: false }).truncated, false);
+    assert.equal(summariseHits({ rows: [hit()] }).truncated, null, 'absent = unknown');
+    for (const bad of ['yes', 1, {}, null]) {
+      assert.equal(summariseHits({ rows: [hit()], truncated: bad }).truncated, null, label(bad));
+    }
+  });
+
+  it('⛔ a FAILED read (`ok: false`) yields nulls even though it carries an empty array', () => {
+    // The data layer's shape is {ok, rows, error}, so a broken query hands over
+    // `{ok: false, rows: []}`. Summarised as zeros it renders through
+    // ABSENCE_CLAIM as "nothing was observed" — a failed read presented as a
+    // result, on the one output this feature has.
+    const failed = summariseHits({ ok: false, rows: [], error: 'relation does not exist' });
+    assert.equal(failed.hitRows, null);
+    assert.equal(failed.totalMatches, null);
+    assert.equal(failed.distinctIndicators, null);
+    assert.equal(failed.distinctFirewalls, null);
+    assert.equal(failed.unattributed, null);
+    // Even with rows attached — a partial read is still a failed one.
+    assert.equal(summariseHits({ ok: false, rows: [hit()] }).totalMatches, null);
+  });
+
+  it('⛔ only an EXPLICIT `ok: false` refuses — an absent `ok` makes no claim', () => {
+    // Treating a falsy or absent `ok` as failure would refuse every honest
+    // empty window, which is the opposite error.
+    assert.equal(summariseHits({ ok: true, rows: [] }).hitRows, 0);
+    assert.equal(summariseHits({ rows: [] }).hitRows, 0);
+    assert.equal(summariseHits({ ok: undefined, rows: [hit()] }).hitRows, 1);
+    assert.equal(summariseHits([]).hitRows, 0);
+  });
+
+  it('an unreadable `truncated` still reports the figures it COULD read', () => {
+    const s = summariseHits({ rows: [hit()], truncated: 'maybe' });
+    assert.equal(s.truncated, null);
+    assert.equal(s.hitRows, 1);
+    assert.equal(s.totalMatches, 1);
+  });
+
+  it('an empty window is a measured zero, not a gap', () => {
+    const s = summariseHits([]);
+    assert.deepEqual(
+      { r: s.hitRows, m: s.totalMatches, i: s.distinctIndicators, f: s.distinctFirewalls, u: s.unattributed },
+      { r: 0, m: 0, i: 0, f: 0, u: 0 },
+    );
+  });
+
+  it('⛔ TWO UNITS: `hitRows` counts grain rows, `totalMatches` sums hit_count', () => {
+    // The production Phase 1 plant: 84 rows, 1,438 matches. A 17x difference,
+    // so printing one under the other's label is out by an order of magnitude.
+    const rows = [];
+    for (let i = 0; i < 84; i += 1) rows.push(hit({ deviceId: 'dev-1', hitCount: String(i === 0 ? 1355 : 1) }));
+    const s = summariseHits(rows);
+    assert.equal(s.hitRows, 84);
+    assert.equal(s.totalMatches, 1438);
+  });
+
+  it('⛔ ONE unreadable hit_count nulls `totalMatches` and nothing else', () => {
+    const s = summariseHits([hit({ hitCount: '5' }), hit({ hitCount: 'lots' })]);
+    assert.equal(s.totalMatches, null, 'a partial sum presented as a total understates an incident');
+    assert.equal(s.hitRows, 2, 'the row count is still readable');
+    assert.equal(s.distinctIndicators, 1);
+    assert.equal(s.distinctFirewalls, 1);
+  });
+
+  it('a missing hit_count is unreadable, not zero', () => {
+    const row = { indicatorId: 'ind-1', deviceId: 'dev-1' };
+    assert.equal(summariseHits([row]).totalMatches, null);
+  });
+
+  it('reads BIGINT hit_count as a string and in snake_case', () => {
+    const s = summariseHits([
+      { indicator_id: 'a', device_id: 'd1', hit_count: '1438' },
+      { indicatorId: 'b', deviceId: 'd2', hitCount: 137 },
+    ]);
+    assert.equal(s.totalMatches, 1575);
+    assert.equal(s.distinctIndicators, 2);
+    assert.equal(s.distinctFirewalls, 2);
+  });
+
+  it('⛔ a sum that cannot be represented EXACTLY is null, not approximate', () => {
+    const big = String(Number.MAX_SAFE_INTEGER);
+    const s = summariseHits([hit({ hitCount: big }), hit({ hitCount: big })]);
+    assert.equal(s.totalMatches, null);
+    assert.equal(s.hitRows, 2);
+    // A single value beyond the safe range is unreadable on its own.
+    assert.equal(summariseHits([hit({ hitCount: '9007199254740993' })]).totalMatches, null);
+  });
+
+  it('⛔ an unreadable indicator reference nulls `distinctIndicators` only', () => {
+    const s = summariseHits([hit(), hit({ indicatorId: '' }), hit({ indicatorId: { id: 'x' } })]);
+    assert.equal(s.distinctIndicators, null);
+    assert.equal(s.hitRows, 3);
+    assert.equal(s.totalMatches, 3);
+    assert.equal(s.distinctFirewalls, 1);
+  });
+
+  it('⛔ a NULL device_id is an UNATTRIBUTED hit — counted, never dropped, never a firewall', () => {
+    // An unmanaged firewall logging to us is a finding, not noise, and the
+    // schema says never to invent a device for it.
+    const s = summariseHits([
+      hit({ deviceId: 'dev-1' }),
+      hit({ deviceId: null }),
+      hit({ device_id: null, deviceId: undefined }),
+    ]);
+    assert.equal(s.hitRows, 3, 'nothing is dropped');
+    assert.equal(s.distinctFirewalls, 1, 'only firewalls SecVault can name');
+    assert.equal(s.unattributed, 2);
+    assert.equal(s.totalMatches, 3);
+  });
+
+  it('⛔ an unreadable device reference nulls BOTH device figures', () => {
+    // We cannot say whether that row belongs to a firewall or to none, so an
+    // `unattributed` count would silently exclude it.
+    const s = summariseHits([hit({ deviceId: 'dev-1' }), hit({ deviceId: 7 }), hit({ deviceId: null })]);
+    assert.equal(s.distinctFirewalls, null);
+    assert.equal(s.unattributed, null);
+    assert.equal(s.hitRows, 3);
+    assert.equal(s.totalMatches, 3);
+  });
+
+  it('counts DISTINCT indicators and firewalls, not rows', () => {
+    const s = summariseHits([
+      hit({ indicatorId: 'a', deviceId: 'd1' }),
+      hit({ indicatorId: 'a', deviceId: 'd1' }),
+      hit({ indicatorId: 'a', deviceId: 'd2' }),
+      hit({ indicatorId: 'b', deviceId: 'd1' }),
+    ]);
+    assert.equal(s.hitRows, 4);
+    assert.equal(s.distinctIndicators, 2);
+    assert.equal(s.distinctFirewalls, 2);
+  });
+
+  it('⛔ A ROW NOTHING CAN BE READ FROM IS NOT AN UNATTRIBUTED HIT — all six figures', () => {
+    // ⛔ THIS TEST USED TO ASSERT THREE OF THE SIX FIGURES AND SO ENDORSED A REAL
+    // BUG BY OMISSION. Measured against the engine before the fix:
+    // `summariseHits([hostile()])` returned
+    // `{distinctFirewalls: 0, unattributed: 1}` — a confident "zero named
+    // firewalls, one unmanaged sender" computed from a row whose every property
+    // read throws. `device_id IS NULL` is a REAL grain member ("an unmanaged
+    // firewall logging to us is a finding, not noise"); a row we cannot read is
+    // not. Sixteen green mutations could not see it, because every mutation
+    // changes a line that exists and this was a distinction that did not.
+    const s = summariseHits([hostile()]);
+    assert.equal(s.hitRows, 1, 'an object IS a row, even if no field reads');
+    assert.equal(s.totalMatches, null);
+    assert.equal(s.distinctIndicators, null);
+    assert.equal(s.distinctFirewalls, null);
+    assert.equal(s.unattributed, null);
+    assert.equal(s.truncated, null);
+  });
+
+  it('⛔ a member that is not a row at all makes `hitRows` unreadable too', () => {
+    // Counting `[null, 7, 'x']` as three hits reported junk as findings — and
+    // before the fix it reported them as three hits from unmanaged firewalls.
+    const s = summariseHits([null, 7, 'x']);
+    assert.equal(s.hitRows, null);
+    assert.equal(s.totalMatches, null);
+    assert.equal(s.distinctIndicators, null);
+    assert.equal(s.distinctFirewalls, null);
+    assert.equal(s.unattributed, null);
+    // One junk member among good ones still poisons only what it must.
+    const mixed = summariseHits([hit({ deviceId: 'd1' }), null]);
+    assert.equal(mixed.hitRows, null, 'we cannot say how many rows were hits');
+    assert.equal(mixed.distinctFirewalls, null);
+  });
+
+  it('⛔ a row whose projection OMITTED device_id is unreadable, not unattributed', () => {
+    // An absent column says nothing about attribution; a column holding NULL
+    // says a great deal. Collapsing them invents an unmanaged sender.
+    const omitted = summariseHits([{ indicatorId: 'i', hitCount: '1' }]);
+    assert.equal(omitted.distinctFirewalls, null);
+    assert.equal(omitted.unattributed, null);
+    assert.equal(omitted.hitRows, 1);
+    assert.equal(omitted.totalMatches, 1, 'the figures it COULD read survive');
+    // Present-and-null is the opposite answer.
+    const present = summariseHits([{ indicatorId: 'i', hitCount: '1', deviceId: null }]);
+    assert.equal(present.unattributed, 1);
+    assert.equal(present.distinctFirewalls, 0);
+  });
+
+  it('⛔ an id is TRIMMED, so one firewall is never counted as two', () => {
+    // `idOrNull` claimed to match indicatorMatch's `isUsableId`; the PREDICATE
+    // matched and the RETURN did not, so ' d ' and 'd' were two Set members.
+    const s = summariseHits([
+      { indicatorId: ' i ', deviceId: ' d1 ', hitCount: '1' },
+      { indicatorId: 'i', deviceId: 'd1', hitCount: '1' },
+    ]);
+    assert.equal(s.distinctFirewalls, 1);
+    assert.equal(s.distinctIndicators, 1);
+    // Whitespace alone is still not an id.
+    const blank = summariseHits([{ indicatorId: '   ', deviceId: '   ', hitCount: '1' }]);
+    assert.equal(blank.distinctIndicators, null);
+    assert.equal(blank.distinctFirewalls, null);
+  });
+
+  it('reads a BIGINT hit_count given as a real bigint, and refuses an impossible one', () => {
+    assert.equal(summariseHits([hit({ hitCount: 128n })]).totalMatches, 128);
+    assert.equal(summariseHits([hit({ hitCount: -1n })]).totalMatches, null, 'negative');
+    assert.equal(
+      summariseHits([hit({ hitCount: 9007199254740993n })]).totalMatches, null,
+      'beyond exact representation',
+    );
+  });
+
+  it('returns exactly the six contracted figures', () => {
+    assert.deepEqual(Object.keys(summariseHits([])).sort(), [
+      'distinctFirewalls', 'distinctIndicators', 'hitRows', 'totalMatches', 'truncated', 'unattributed',
+    ]);
+  });
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+describe('coverageNote', () => {
+  it('⛔ `blended` IS ALWAYS null — the two axes are never averaged', () => {
+    const inputs = [
+      // The production measurement: hostname reached 1 firewall, IP reached 3,
+      // in the SAME window. Averaging makes the weaker axis look better.
+      { hostnameDevices: 1, ipDevices: 3, totalDevices: 17 },
+      { hostnameDevices: 7, ipDevices: 17, totalDevices: 17 },
+      // The tempting case: the two agree, so a blended figure would be exactly
+      // right today and wrong the first time they diverge.
+      { hostnameDevices: 5, ipDevices: 5, totalDevices: 17 },
+      { hostnameDevices: 0, ipDevices: 0, totalDevices: 17 },
+      { hostnameDevices: 17, ipDevices: 17, totalDevices: 17 },
+      { hostnameDevices: null, ipDevices: null, totalDevices: null },
+      {}, null, undefined, hostile(),
+    ];
+    for (const args of inputs) {
+      const r = coverageNote(args);
+      // ⛔ `assert.equal` is strict, so an ABSENT key already fails here
+      // (`undefined !== null`) — the refusal being a visible field rather than
+      // an omission is pinned by this line, not by a separate `in` check.
+      assert.equal(r.blended, null, label(args));
+    }
+  });
+
+  it('reports the two axes separately, with their own numerators', () => {
+    const r = coverageNote({ hostnameDevices: 1, ipDevices: 3, totalDevices: 17 });
+    assert.deepEqual(r.hostname, { n: 1, of: 17, state: 'partial' });
+    assert.deepEqual(r.ip, { n: 3, of: 17, state: 'partial' });
+    // 3x apart on the same fleet in the same window — the measurement that is
+    // the case against ever averaging them.
+  });
+
+  it('⛔ an unreadable figure is `unknown` with null counts, never 0 of 0', () => {
+    // ⛔ THE AXIS IS NAMED. The first draft picked whichever axis happened to
+    // read `unknown` and then asserted that it was `unknown` — the condition it
+    // had selected on — so a regression on the intended axis failed while
+    // naming the other one.
+    for (const [args, axis] of [
+      [{ hostnameDevices: null, ipDevices: 3, totalDevices: 17 }, 'hostname'],
+      [{ hostnameDevices: 'some', ipDevices: 3, totalDevices: 17 }, 'hostname'],
+      [{ hostnameDevices: -1, ipDevices: 3, totalDevices: 17 }, 'hostname'],
+      [{ hostnameDevices: 1, ipDevices: null, totalDevices: 17 }, 'ip'],
+      // An unreadable DENOMINATOR takes both axes with it.
+      [{ hostnameDevices: 1, ipDevices: 3, totalDevices: null }, 'both'],
+    ]) {
+      const r = coverageNote(args);
+      const axes = axis === 'both' ? ['hostname', 'ip'] : [axis];
+      for (const a of axes) assert.equal(r[a].state, 'unknown', `${a}: ${label(args)}`);
+      if (axis === 'hostname') assert.equal(r.ip.state, 'partial', 'the other axis is unaffected');
+      if (axis === 'ip') assert.equal(r.hostname.state, 'partial', 'the other axis is unaffected');
+    }
+    const nulls = coverageNote({ hostnameDevices: null, ipDevices: null, totalDevices: null });
+    assert.deepEqual(nulls.hostname, { n: null, of: null, state: 'unknown' });
+  });
+
+  it('⛔ 0 of 0 is `unknown`, not `full` — complete coverage of an empty fleet is fabricated', () => {
+    const r = coverageNote({ hostnameDevices: 0, ipDevices: 0, totalDevices: 0 });
+    assert.equal(r.hostname.state, 'unknown');
+    assert.equal(r.ip.state, 'unknown');
+  });
+
+  it('⛔ a numerator larger than its denominator is `unknown`, not a percentage', () => {
+    const r = coverageNote({ hostnameDevices: 20, ipDevices: 3, totalDevices: 17 });
+    assert.equal(r.hostname.state, 'unknown');
+    assert.equal(r.ip.state, 'partial');
+  });
+
+  it('distinguishes none / partial / full', () => {
+    assert.equal(coverageNote({ hostnameDevices: 0, ipDevices: 0, totalDevices: 17 }).hostname.state, 'none');
+    assert.equal(coverageNote({ hostnameDevices: 7, ipDevices: 0, totalDevices: 17 }).hostname.state, 'partial');
+    assert.equal(coverageNote({ hostnameDevices: 17, ipDevices: 0, totalDevices: 17 }).hostname.state, 'full');
+  });
+
+  it('reads BIGINT counts', () => {
+    const r = coverageNote({ hostnameDevices: '1', ipDevices: '3', totalDevices: '17' });
+    assert.deepEqual(r.hostname, { n: 1, of: 17, state: 'partial' });
+  });
+
+  it('returns exactly the three contracted keys', () => {
+    assert.deepEqual(Object.keys(coverageNote({})).sort(), ['blended', 'hostname', 'ip']);
+  });
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+describe('deleteRefusal', () => {
+  it('⛔ an UNCOUNTABLE hit total REFUSES — the one fail-closed decision here', () => {
+    for (const bad of [null, undefined, '', 'many', -1, 1.5, {}, Number.NaN, true]) {
+      const r = deleteRefusal({ hitCount: bad });
+      assert.equal(r.allowed, false, label(bad));
+      assert.equal(r.offer, 'disable');
+      assert.match(r.reason, /could not count/i, label(bad));
+    }
+    for (const args of [null, undefined, {}, hostile()]) {
+      assert.equal(deleteRefusal(args).allowed, false, label(args));
+    }
+  });
+
+  it('the "could not count" refusal has its OWN sentence, not the has-matches one', () => {
+    const unknown = deleteRefusal({ hitCount: null });
+    const has = deleteRefusal({ hitCount: 4 });
+    assert.notEqual(unknown.reason, has.reason);
+    assert.equal(/could not count/i.test(has.reason), false);
+  });
+
+  it('an indicator with no recorded matches may be deleted', () => {
+    for (const zero of [0, '0', 0n]) {
+      const r = deleteRefusal({ hitCount: zero });
+      assert.equal(r.allowed, true, label(zero));
+      assert.equal(r.reason, null);
+      assert.equal(r.offer, null);
+    }
+  });
+
+  it('⛔ an indicator WITH matches is refused, names the count, and offers disable', () => {
+    const r = deleteRefusal({ hitCount: '128' });
+    assert.equal(r.allowed, false);
+    assert.equal(r.offer, 'disable');
+    assert.match(r.reason, /128/);
+    assert.match(r.reason, /cannot be rebuilt/i, 'the evidence, not the foreign key, is the reason');
+    assert.match(r.reason, /expire/i, 'because the raw logs behind the rows expire');
+    assert.match(r.reason, /disable/i);
+    // The raw 23503 / internal constraint name must never reach the operator.
+    assert.equal(/indicator_hits_indicator_id_fkey|23503/.test(r.reason), false);
+  });
+
+  it('singular grammar at one match', () => {
+    assert.match(deleteRefusal({ hitCount: 1 }).reason, /1 recorded match,/);
+    assert.match(deleteRefusal({ hitCount: 2 }).reason, /2 recorded matches,/);
+  });
+
+  it('returns exactly the three contracted keys on EVERY branch', () => {
+    // All three branches, not just the permissive one.
+    for (const args of [{ hitCount: 0 }, { hitCount: 7 }, { hitCount: null }]) {
+      assert.deepEqual(
+        Object.keys(deleteRefusal(args)).sort(), ['allowed', 'offer', 'reason'], label(args),
+      );
+    }
+  });
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+describe('the engine is pure — asserted by BEHAVIOUR first', () => {
+  // ⛔ THESE COME BEFORE THE SOURCE SCAN DELIBERATELY. A scan can only say the
+  // text does not contain `Date.now`; these say the engine ANSWERS as though it
+  // has no clock, which is the property callers depend on.
+
+  it('⛔ with `now` OMITTED the sentence carries no date — there is no clock to fall back on', () => {
+    // A hidden `new Date()` fallback would print today's date here. Nothing can
+    // produce that string except a clock the engine is not allowed to read.
+    const r = describeArmedState({ total: 5, enabled: 4, expired: 1 });
+    assert.equal(/as at/.test(r.sentence), false);
+    assert.equal(/\d{4}-\d{2}-\d{2}/.test(r.sentence), false, 'no date of any shape');
+    // Same for the three other functions: no output may carry a date nobody supplied.
+    const everywhere = JSON.stringify([
+      validateIndicatorInput({ type: 'domain', value: 'evil.com' }),
+      summariseHits([{ indicatorId: 'i', deviceId: 'd', hitCount: '1' }]),
+      coverageNote({ hostnameDevices: 1, ipDevices: 3, totalDevices: 17 }),
+      deleteRefusal({ hitCount: 3 }),
+    ]);
+    assert.equal(/\d{4}-\d{2}-\d{2}T/.test(everywhere), false, 'no timestamp appears from nowhere');
+  });
+
+  it('⛔ identical input gives byte-identical output — nothing varies with the moment', () => {
+    const args = { total: 5, enabled: 4, expired: 1 };
+    assert.deepEqual(describeArmedState(args), describeArmedState(args));
+    assert.deepEqual(
+      validateIndicatorInput({ type: 'ip', value: '1.1.1.1' }),
+      validateIndicatorInput({ type: 'ip', value: '1.1.1.1' }),
+    );
+    assert.deepEqual(coverageNote({ hostnameDevices: 1, ipDevices: 3, totalDevices: 17 }),
+      coverageNote({ hostnameDevices: 1, ipDevices: 3, totalDevices: 17 }));
+    assert.deepEqual(deleteRefusal({ hitCount: 3 }), deleteRefusal({ hitCount: 3 }));
+  });
+
+  it('⛔ no function mutates what it was handed — a frozen input still works', () => {
+    // These objects come off a request body and are read by the caller
+    // afterwards; a validator that wrote back into one would change what the
+    // route thinks it received.
+    const input = Object.freeze({ type: 'domain', value: '  EVIL.com  ', severity: 'high' });
+    const r = validateIndicatorInput(input);
+    assert.equal(r.ok, true);
+    assert.equal(r.normalised.valueNormalised, 'evil.com');
+    assert.deepEqual(Object.keys(input), ['type', 'value', 'severity']);
+
+    const counts = Object.freeze({ total: 5, enabled: 4, expired: 1 });
+    assert.equal(describeArmedState(counts).state, 'armed');
+
+    const rows = Object.freeze([Object.freeze({ indicatorId: 'i', deviceId: 'd', hitCount: '7' })]);
+    assert.equal(summariseHits(rows).totalMatches, 7);
+
+    const cov = Object.freeze({ hostnameDevices: 1, ipDevices: 3, totalDevices: 17 });
+    assert.equal(coverageNote(cov).blended, null);
+
+    assert.equal(deleteRefusal(Object.freeze({ hitCount: 0 })).allowed, true);
+  });
+});
+
+describe('the engine is pure — and the source scan behind it', () => {
+  // ⛔ A SOURCE SCAN, AND ITS LIMITS ARE STATED. It is the only way to assert
+  // the ABSENCE of a thing — there is no input that makes a module prove it
+  // never reached for a clock. It reads comment-stripped source, because the
+  // prose explaining why there is no clock contains the words `Date.now`.
+  // What it CANNOT see: an indirect clock read, or a pool arriving inside an
+  // argument object. Those are covered by the behavioural tests above, each of
+  // which passes a clock explicitly and gets the same answer back.
+  const src = stripComments(fs.readFileSync(ENGINE_PATH, 'utf8'));
+
+  it('⛔ takes no pool and never requires the database', () => {
+    assert.equal(/require\(['"][^'"]*\/db['"]\)/.test(src), false);
+    assert.equal(/\bnew Pool\b/.test(src), false);
+    assert.equal(/\bpool\b/.test(src), false, 'no parameter, property or local named pool');
+  });
+
+  it('⛔ nothing it imports, TRANSITIVELY, reaches lib/db.js or pg', () => {
+    // ⛔ THE FILE-LOCAL SCAN ABOVE IS BLIND TO A POOL ONE IMPORT AWAY, and this
+    // engine is currently safe only because lib/engines/complianceTrend.js
+    // happens to require nothing. That is luck, not a property. Walking the
+    // real module graph is the outcome-level form, and it is what would catch a
+    // future `require('./somethingData')`.
+    const enginePath = require.resolve('../lib/engines/indicatorWatchlist');
+    const seen = new Set();
+    const walk = (mod) => {
+      if (!mod || seen.has(mod.filename)) return;
+      seen.add(mod.filename);
+      for (const child of mod.children || []) walk(child);
+    };
+    walk(require.cache[enginePath]);
+    assert.ok(seen.size >= 2, 'the closure really was walked');
+    for (const f of seen) {
+      assert.equal(/[\\/]lib[\\/]db\.js$/.test(f), false, `reaches the pool via ${f}`);
+      assert.equal(/[\\/]node_modules[\\/]pg[\\/]/.test(f), false, `reaches pg via ${f}`);
+    }
+  });
+
+  it('⛔ never reads the clock — every moment is handed in', () => {
+    assert.equal(/Date\.now\s*\(/.test(src), false);
+    // `new Date()` with no argument is the clock; `new Date(value)` is a parse.
+    assert.equal(/new Date\s*\(\s*\)/.test(src), false);
+    // ⛔ AND `new Date` WITH NO PARENTHESES IS THE SAME CLOCK READ, which the
+    // line above cannot see: `const now = new Date;` and `+new Date` both
+    // parse and both read the clock. So does a bare `Date()` with no `new`,
+    // which returns the current moment as a string.
+    assert.equal(/\bnew Date\b(?!\s*\()/.test(src), false, 'new Date without parens');
+    // ⛔ THE LOOKBEHIND IS REQUIRED: `[^.\w$]Date\s*\(` matches the SPACE in
+    // `new Date(value)`, so the first draft of this line failed on correct code
+    // — the cry-wolf direction, which is how a guard gets waived.
+    assert.equal(/(?<!\bnew\s+)(?<![.\w$])Date\s*\(/.test(src), false, 'bare Date() call');
+    assert.equal(/\bperformance\.now\b/.test(src), false);
+  });
+
+  it('declares no second normaliser of its own (an absence scan)', () => {
+    assert.match(src, /require\(['"]\.\.\/syslog\/indicatorMatch['"]\)/);
+    // ⛔ THE POSITIVE HALF OF THIS USED TO BE `assert.match(src,
+    // /normaliseIndicatorValue/)`, WHICH THE IMPORT LINE SATISFIES. It is now
+    // proven behaviourally by the sentinel test in the suite above; what is left
+    // here is the ABSENCE claim, which no input can demonstrate. It forbids four
+    // names only — an inlined `v.toLowerCase().replace(...)` would pass — so the
+    // sentinel is what actually holds the match key.
+    assert.equal(/function\s+normalise(Host|Ip|Suffix|Prefix)\b/.test(src), false);
+    assert.equal(/function\s+normaliseIndicatorValue\b/.test(src), false);
+  });
+
+  it('⛔ derives the local day through the ONE shared reader, never a UTC one', () => {
+    assert.match(src, /require\(['"]\.\/complianceTrend['"]\)/);
+    assert.equal(/toISOString\s*\(/.test(src), false);
+    // ⛔ `toISOString` IS NOT THE ONLY DOOR TO THE v2.228.2 BUG, and forbidding
+    // only that one is how it comes back in a shape the regex misses.
+    assert.equal(/getUTC(FullYear|Month|Date)\s*\(/.test(src), false, 'UTC date parts');
+    assert.equal(/toLocaleDateString\s*\(/.test(src), false, 'a locale-dependent day key');
+  });
+
+  it('⛔ `blended` is never given a value other than null', () => {
+    // ⛔ THE FIRST DRAFT OF THIS WAS THREE NEAR-VACUOUS REGEXES, one of which
+    // could not catch the mutation it named: `/\bblended\s*=/` looks for an
+    // ASSIGNMENT while the engine writes a PROPERTY (`blended:`), and
+    // `/\/\s*2\b/` forbids exactly one spelling of one mean (missing `* 0.5`,
+    // `>> 1` and `(h + i) / total`). The behavioural test in the coverageNote
+    // suite is what actually holds this; what is kept here is the one form that
+    // can catch a property being given anything else.
+    // ⛔ THE `\s*` LIVES INSIDE THE LOOKAHEAD, AND THAT IS NOT A STYLE CHOICE.
+    // With it outside (`blended\s*[:=]\s*(?!null\b)`) the engine FAILED this
+    // test: the regex backtracks `\s*` to zero width, the lookahead then sees
+    // " null" rather than "null", `null\b` does not match, and the negative
+    // lookahead succeeds on the one line it exists to permit. A guard defeated
+    // by its own backtracking.
+    assert.equal(/\bblended\b\s*[:=](?!\s*null\b)/.test(src), false, 'blended is only ever null');
+    assert.equal(/\baverage\s*\(/.test(src), false);
+  });
+});

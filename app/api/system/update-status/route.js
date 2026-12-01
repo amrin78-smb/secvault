@@ -7,6 +7,13 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.241.0': [
+    'The indicator watchlist now has a screen. You can add a domain or an address to watch for, see every match it has found, and which firewall saw it — all of which previously existed in the database and could only be reached by hand-written SQL, so in practice nobody could use it at all.',
+    'A match record is evidence that cannot be rebuilt: the raw firewall logs behind it expire after about a month. So deleting an indicator that has found matches is refused, with the reason given, and offers to switch it off instead — which stops it matching anything new while keeping what it already found.',
+    'An empty result is NOT a statement that nothing on the estate reached the thing you are watching for, and the screen says so in words rather than leaving it to be assumed. Only 7 of 17 firewalls here send logs carrying a hostname at all, and Palo Alto records a web address only when a request is blocked or alerted on — never for one it simply allowed. Hostname coverage and address coverage are reported as two separate figures, never averaged into one.',
+    'A match that cannot be attributed to a firewall SecVault manages is shown as exactly that, rather than being dropped from the list or filed against a guess. It usually means a device is sending logs here that nobody has added to the inventory.',
+    'Reading the watchlist needs the same permission as log search, because a match record carries the user, the internal address and the web address involved. Adding, editing and removing indicators needs firewall-management permission.',
+  ],
   '2.240.4': [
     'Fixed: for Fortinet firewalls, SecVault was storing only about half of each routing table. Any route that reaches its destination over a VPN tunnel was discarded while reading the device, with no error and nothing on screen to say anything was missing.',
     'Measured on one firewall on this estate: 37 routes on the device, 18 recorded. All 19 missing ones were VPN-routed, including the route back to the subnet SecVault itself runs on.',

@@ -210,14 +210,24 @@ printed inside it, and nothing was scheduled to go back.
   shipped, which is the same drift three times over in one paragraph. Its tracking table
   carries each item's state and the SQL to re-measure; `.ai-codex/roadmap.md` is the living plan
 
-- `.ai-codex/indicator-watchlist-proposal.md` — ⛔ **PHASES 1 AND 2 ARE BUILT AND VERIFIED
-  (v2.238.0, v2.239.1); `cidr` IS MEASURED AND DEFERRED (roadmap row 75); PHASES 3-5 ARE PROPOSAL
-  ONLY.** ⛔ **AND THIS LINE READ "PHASES 2-5 PROPOSAL ONLY" FOR TWO RELEASES AFTER PHASE 2 SHIPPED
-  — THE SEVENTH TIME THAT EXACT PHRASE HAS GONE STALE IN THIS LIST**, in the entry whose own last
-  sentence demanded it be corrected in the SAME commit, directly beneath six others recording what the
-  pattern costs. It is not forgetfulness: a sentence that must be edited by whoever ships the next
-  phase has nothing enforcing it, which is why the entries above ask for the same commit rather than
-  the same day.
+- `.ai-codex/indicator-watchlist-proposal.md` — ⛔ **PHASES 1, 2 AND 3 ARE BUILT — 1 AND 2 VERIFIED
+  ON PRODUCTION (v2.238.0, v2.239.1), 3 BUILT AND PENDING DEPLOY (v2.241.0, NOT yet verified on
+  production); `cidr` IS MEASURED AND DEFERRED (roadmap row 75); PHASES 4-5 ARE PROPOSAL ONLY.**
+  ⛔ **THE "PROPOSAL ONLY" PHRASE WENT STALE IN THIS LIST SEVEN TIMES, AND THE SEVENTH WAS THIS
+  ENTRY** — it read "PHASES 2-5 PROPOSAL ONLY" for two releases after Phase 2 shipped, in the entry
+  whose own last sentence demanded it be corrected in the SAME commit, directly beneath six others
+  recording what the pattern costs. It is not forgetfulness: a sentence that must be edited by
+  whoever ships the next phase has nothing enforcing it, which is why the entries above ask for the
+  same commit rather than the same day. ⛔ **THE EIGHTH DID NOT HAPPEN: Phase 3's own commit
+  corrected this line, the file's status line, the file's own Phase 3 section and roadmap row 71
+  together** — which is evidence about the RULE, not about anybody's diligence, and the rule is the
+  same-commit one. **When Phase 4 (the retro sweep) ships, correct all four in the SAME commit
+  again.**
+  ⛔ **BUILT ≠ VERIFIED, AND THE DISTINCTION IS LOAD-BEARING FOR THIS FEATURE SPECIFICALLY.** Phase
+  1's whole lesson is that a passing test proves the matcher COMPUTES and only a live hit proves it
+  is WIRED; the same applies to a surface. Phase 3 has not been opened against production, and
+  production holds **0 indicators and 0 hits**, so the first operator to use it is also the first
+  acceptance check. Do not upgrade this line to "verified" without a measurement and a date.
   Verified on production 2026-11-30, not merely deployed. **Phase 1** (exact `domain` + `ip`): both
   plants fired, hostname matching reached 1 firewall and IP matching 3 in the same window, and the
   `ON DELETE RESTRICT` evidence guard refused a delete with 23503. **Phase 2** (`domain_suffix` with
@@ -244,10 +254,22 @@ printed inside it, and nothing was scheduled to go back.
   becomes permanently unanswerable, while a hit row accumulates history. ⛔ Write cost on a clean fleet
   is ZERO — nothing is written unless an indicator matches. ⛔ **A clean watchlist is NOT proof of
   absence** (7 of 17 firewalls send hostname-bearing logs; Palo Alto logs no plain-allow URL row), and
-  the IP and hostname coverage figures are reported separately, never averaged. **The phrase was retired in the commit that
-  landed Phase 1, as this line required of itself — the five entries above record what happens
-  otherwise. When Phase 2 (the inexact types) ships, correct this line and the file's status line in
-  the SAME commit.** Tracked as `.ai-codex/roadmap.md` row 71
+  the IP and hostname coverage figures are reported separately, never averaged.
+  ⛔ **PHASE 3 IS THE OPERATOR SURFACE (v2.241.0): `/indicators`, `app/api/indicators/**`,
+  `lib/engines/indicatorWatchlist.js` (pure) + `indicatorWatchlistData.js`.** Until it existed
+  nothing under `app/` or `components/` touched either table, so an indicator could only be added by
+  hand-written SQL — a shipped, production-verified matcher with no way to arm it. ⛔ **READ is
+  `view_log_search`, the same capability as `/logs` and for the same reason rather than by analogy**
+  (`indicator_hits` carries `src_user`, `src_ip`, `dst_ip` and the observed hostname); WRITE is
+  `manage_devices`. ⛔ **All three surfaces are `blocked` in `lib/deviceScopeCoverage.js`** — the
+  default-deny answer, not a TODO — and a hit whose `device_id` is NULL is why scope-awareness here
+  is a design question rather than one `WHERE` clause. ⛔ **Deleting an indicator that has hits is
+  refused by name (409), never a 500**: `ON DELETE RESTRICT` raises 23503 on
+  `indicator_hits_indicator_id_fkey`, the matches are evidence that cannot be rebuilt once the raw
+  logs expire, and the refusal offers `is_enabled = false` instead. ⛔ **`coverageNote().blended` is
+  ALWAYS `null` and a test pins it**, and `ABSENCE_CLAIM` may not contain *no threats*, *clean*,
+  *all clear*, *secure*, *none found*, *not present* or *safe*. Tracked as `.ai-codex/roadmap.md`
+  row 71
 
 ### Maintaining the index — MANDATORY
 
@@ -2994,16 +3016,32 @@ they lack access. `/alerts`, `/compliance/[deviceId]`, `/devices/[id]/analysis` 
 `/vulnerability` therefore gate on `OPERATE`, matching their routes.
 
 Applied to every mutating (POST/PUT/DELETE/PATCH) route; GET routes are never gated **with THREE
-documented exceptions** — two about personal data rather than mutation: `/api/logs/search`
-(`view_log_search` — raw syslog carries usernames, internal addresses and URLs) and the VPN
-identity tabs (`view_identity`); and ⛔ **the third, added v2.225.0, is about CONFIGURATION rather
+documented exceptions** — two about personal data rather than mutation: **`view_log_search`** (raw
+syslog carries usernames, internal addresses and URLs) and the VPN identity tabs
+(**`view_identity`**); and ⛔ **the third, added v2.225.0, is about CONFIGURATION rather
 than data**: `GET /api/reports/schedules` and `GET /api/reports/schedules/[id]` are gated on
 `manage_settings`, the same as their mutating verbs. A schedule names the recipients of fleet-wide
 security documents, so reading the list discloses who receives the estate's posture and on what
 cadence — that is installation configuration, not a personal bookmark like a saved view. ⛔ This
 sentence said "two documented exceptions" while a third was live; if a fourth is ever added, correct
 this count in the SAME commit, because a reader checking whether a GET may be gated will stop at the
-number. ⛔ The VPN guard is TWO-PART: `visibleVpnTabs()` hides the tab so
+number.
+
+⛔ **THE COUNT IS OF REASONS, NOT OF ROUTES, AND THAT WAS CHECKED RATHER THAN ASSUMED (v2.241.0).**
+`GET /api/indicators` and `GET /api/indicators/[id]` are gated on `view_log_search`, and the
+question "is that a FOURTH exception" has a measurable answer: **`GET /api/logs/export` has been
+gated on `view_log_search` since it was written and has never been counted as its own exception**,
+nor has either VPN identity tab individually, nor the second reports-schedules route — so each of
+the three has always covered more than one route and the number counts the *reason plus the
+capability*. ⛔ **So the count STAYS THREE**, and the indicator routes are instances of the first:
+`indicator_hits` carries `src_user`, `src_ip`, `dst_ip` and the observed hostname, i.e. a narrow,
+pre-filtered slice of exactly the personal data `/logs` is gated for — the same reason under the
+same capability, not a new kind of exception. Gating it any lower would let an Operator read through
+the watchlist what they may not read through the search. ⛔ **The sentence above used to name
+`/api/logs/search` alone**, which is precisely how `/api/logs/export` became invisible to a reader
+counting routes; it now names the CAPABILITY, so adding a sixth or seventh route under one of the
+three cannot look like a fourth exception. **A genuinely new reason or a new capability on a GET is
+still a fourth, and still needs this number corrected in the SAME commit.** ⛔ The VPN guard is TWO-PART: `visibleVpnTabs()` hides the tab so
 it cannot be discovered, AND `app/(dashboard)/vpn/page.js` refuses to render an identity tab body
 however the URL was reached. A hidden tab whose URL still works is decoration, not a boundary. **A non-mutating POST that only computes over already-collected data and persists nothing is treated like a GET, not gated** — e.g. `POST /api/devices/[id]/access-path` (query-only, no DB write) — the "mutating" test is about persistence, not HTTP verb; don't read the rule as "every POST needs isAdmin." **The JWT's role is re-validated on every token use, not just at sign-in** — `jwt()` re-queries `SELECT role FROM users WHERE id=$1` for local-provider tokens, failing closed on a DB error, so a role change/demotion takes effect immediately rather than waiting for a stale JWT to expire.
 
@@ -3152,7 +3190,10 @@ device-touching set from SOURCE, catching a file that grew a device query after 
 39 no-device-data; measured 2026-11-02 at 6 aware / 91 blocked / 25 no-device-data, and
 **re-measured 2026-11-14 at 6 aware / 99 blocked / 26 no-device-data** (131 surfaces) — the aware
 count held while the product grew, which is the number that matters, but note the other two move
-on their own every time a surface is added.
+on their own every time a surface is added. ⛔ **v2.241.0: 6 aware / 102 blocked / 26
+no-device-data** (134 surfaces), the three new `/indicators` surfaces being the whole difference —
+again the aware count held, and again that is the only one of the three that is a claim about
+coverage rather than about how much product exists.
 ⛔ **THE FLOOR IS NOW THE REAL FIGURE (6), AND FOR THREE RELEASES IT WAS NOT.** `AWARE_FLOOR` in
 `tests/deviceScopeCoverage.test.js` sat at the SHIPPED 4 while the real count was 6, so this very
 paragraph claimed the count may never fall while two surfaces could be demoted without failing a
@@ -5882,7 +5923,14 @@ The seven are **Overview / Work queue / Assets / Investigate / Risk / Compliance
 pinned Settings. The registry is DATA in `lib/navRegistry.js`; `components/layout/Sidebar.js` is
 only the renderer. Labels are the operator's language, not the engine's: Dashboard->Overview,
 Devices->Firewalls, Rule Analysis->Rule hygiene, Vulnerability->Vulnerabilities, VPN->VPN & identity,
-Coverage->Data coverage, Topology->Topology & paths.
+Coverage->**Data health** (this said "Data coverage", which is not the label the registry carries
+and not the h1 `tests/pageTitles.test.js` matches it against), Topology->Topology & paths.
+
+⛔ **TWO ENTRIES CARRY A CAPABILITY REQUIREMENT, NOT ONE (v2.241.0).** `/logs` and `/indicators`,
+both `view_log_search`, both inside Investigate, and `lib/navRegistry.js`'s comment above `/logs`
+said "the only nav entry with a capability requirement today" until the second one landed. In both
+cases the gate only stops DISCOVERY — the page itself is what refuses, because a hidden entry whose
+URL still works is decoration rather than a boundary.
 
 ⛔ **HREFS ARE UNCHANGED.** Only labels and grouping moved, so every bookmark, every link inside an
 already-sent notification and every URL pasted into a ticket still resolves. Do not "finish the job"
@@ -5919,7 +5967,10 @@ much room taken", never "no way to get anywhere".
 - **rail** (1024-1279px) icons only, and ⛔ the section headers are HIDDEN while every item shows
   FLAT. At 64px there is no room for a label, so a disclosure would be an unlabelled chevron opening
   unlabelled icons, and a hover flyout would make a whole section reachable only by pointing at it.
-  Flattening keeps all fifteen destinations exactly one click away.
+  Flattening keeps EVERY destination exactly one click away. ⛔ The count is deliberately not
+  restated — this sentence and `lib/navRegistry.js`'s own glyph comment both said "fifteen" while
+  the registry held twenty, and `tests/navigation.test.js` asserts the property against the
+  registry, which cannot go stale.
 - **drawer** (<1024px) off-canvas, and it is the WIDE shape rather than the rail: a panel that takes
   over the screen has room for words. ⛔ No icon-rail selector mentions the drawer shape, so a
   stored `collapsed` preference cannot leak in and render a 64px strip over a phone. ⛔ The closed
