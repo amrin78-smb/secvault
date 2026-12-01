@@ -33,6 +33,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const REPO = path.join(__dirname, '..');
+const { stripComments } = require('./stripComments');
 
 // ⛔ CSS COMMENTS ARE STRIPPED BEFORE ANY TOKEN IS EXTRACTED, AND THIS GUARD
 // HAD TO LEARN THAT THE HARD WAY. The token readers below find a value with
@@ -433,10 +434,12 @@ test('no page or component redeclares the ramp with blue on a severity', () => {
   ];
   const offenders = [];
   for (const file of files) {
-    const code = fs
-      .readFileSync(file, 'utf8')
-      .replace(/\/\*[\s\S]*?\*\//g, '')
-      .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+    // ⛔ Hand-rolled and BLOCK-FIRST until 2026-12-01 (roadmap row 78). This
+    // scan walks 595 source files and 18 of them were genuinely mangled by that
+    // order — +57,835 characters of real code now reach these assertions
+    // (scripts/dbCheck.js +15,071, lib/feeds/paloalto.js +9,052). Measurement
+    // and mechanism: `tests/stripComments.js`'s header.
+    const code = stripComments(fs.readFileSync(file, 'utf8'));
     for (const re of forbidden) {
       if (re.test(code)) offenders.push(`${path.relative(REPO, file)} matches ${re}`);
     }
@@ -545,10 +548,12 @@ function tileDeclarations(code) {
 test('no tile counting a named FINDING TYPE wears a raw --blue or --yellow', () => {
   const offenders = [];
   for (const file of sourceFiles()) {
-    const code = fs
-      .readFileSync(file, 'utf8')
-      .replace(/\/\*[\s\S]*?\*\//g, '')
-      .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+    // ⛔ Hand-rolled and BLOCK-FIRST until 2026-12-01 (roadmap row 78). This
+    // scan walks 595 source files and 18 of them were genuinely mangled by that
+    // order — +57,835 characters of real code now reach these assertions
+    // (scripts/dbCheck.js +15,071, lib/feeds/paloalto.js +9,052). Measurement
+    // and mechanism: `tests/stripComments.js`'s header.
+    const code = stripComments(fs.readFileSync(file, 'utf8'));
 
     for (const t of tileDeclarations(code)) {
       if (!FINDING_TILE_LABEL.test(t.label.trim())) continue;

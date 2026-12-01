@@ -25,6 +25,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const { stripComments } = require('./stripComments');
 
 const REPO = path.join(__dirname, '..');
 
@@ -58,10 +59,23 @@ function walk(dir, out = []) {
  * with different ideas of what counts as code is how that happens; there is now
  * one.
  */
+// ⛔ THIS STRIPPED BLOCK COMMENTS BEFORE LINE COMMENTS UNTIL 2026-12-01, AND
+// THAT IS WHAT THE "known limit" NOTE FURTHER DOWN WAS ACTUALLY DESCRIBING.
+// A `/*` written inside a `//` comment is not a block opener, but a block-first
+// pass cannot tell, so it swallows real code up to the next block terminator.
+// Measured over this scan's own 553 files: block-first discarded 43,658
+// characters of real code from 17 of them — 31% of
+// components/devices/vendorMeta.js, 31% of lib/engines/notificationDispatch.js,
+// 38% of components/ui/DownloadButton.js. It now calls the shared
+// tests/stripComments.js, whose header carries the full measurement and whose
+// ORDER is the load-bearing part.
+//
+// ⛔ AND THIS NOTE IS DELIBERATELY A RUN OF LINE COMMENTS, NOT A BLOCK ONE: a
+// block comment describing this defect has to quote the block terminator, which
+// closes it early. The first draft of this note did exactly that and took the
+// file down to one failing test.
 function stripCommentsAndLiterals(raw) {
-  return raw
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/(^|[^:])\/\/[^\n]*/g, '$1 ')
+  return stripComments(raw)
     .replace(/`(?:\\.|[^`\\])*`/g, '``')
     .replace(/'(?:\\.|[^'\\])*'/g, "''")
     .replace(/"(?:\\.|[^"\\])*"/g, '""');
@@ -134,6 +148,17 @@ describe('pages and components import what they use', () => {
         // disappears from `src`, so the "declared locally" regex below cannot
         // see it. That weakness can still cause a FALSE NEGATIVE elsewhere —
         // it is a known limit of this guard, not a solved problem.
+        //
+        // ⛔ MOST OF IT WAS THE BLOCK-FIRST STRIP ORDER, AND THAT HALF IS NOW
+        // FIXED (2026-12-01) — see the note on stripCommentsAndLiterals above.
+        // Measured either side of the swap: the phantom block opened by a `/*`
+        // inside a `//` comment hid FOUR REAL EXPORTS of
+        // components/devices/vendorMeta.js — VENDOR_META, VENDOR_SLUGS,
+        // MANAGED_VENDOR_SLUGS and VENDOR_SHORT_LABEL — from the policed set
+        // entirely, so no consumer was ever checked for a missing import of the
+        // vendor registry this product reads most. The set went 2,054 -> 2,058
+        // names with zero artefacts dropped. The residual limit is the LITERAL
+        // stripper alone, which is narrower than this note implied.
         if (definedIn === file) continue;
         // Mentioned as a bare identifier (call, JSX use, or reference)?
         //

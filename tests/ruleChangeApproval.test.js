@@ -31,6 +31,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { stripComments } = require('./stripComments');
 
 const engine = require('../lib/engines/ruleChangeRequests');
 const {
@@ -816,11 +817,13 @@ describe('no approval path can reach a completion', () => {
 // never stand in for code doing it.
 // --------------------------------------------------------------------------
 
+// ⛔ codeOf rolled its own stripper, BLOCK-FIRST, until 2026-12-01. A `/*`
+// inside a `//` comment is not a block opener, but a block-first pass cannot
+// tell and swallows real code to the next `*/`, so this scan could read
+// mangled source and pass over a fraction of the file. The measurement is in
+// tests/stripComments.js's header — the order there is load-bearing.
 function codeOf(src) {
-  return src
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/^\s*\/\/[^\n]*$/gm, ' ')
-    .replace(/\s+/g, ' ');
+  return stripComments(src).replace(/\s+/g, ' ');
 }
 const read = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8');
 const ITEM_ROUTE = codeOf(read('app', 'api', 'rule-change-requests', '[id]', 'route.js'));

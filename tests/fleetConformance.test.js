@@ -27,6 +27,7 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const { stripComments } = require('./stripComments');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -653,12 +654,12 @@ function everyString(value, out = []) {
 const SRC_PATH = path.join(__dirname, '..', 'lib', 'engines', 'fleetConformance.js');
 const RAW_SRC = fs.readFileSync(SRC_PATH, 'utf8');
 
-/** ⛔ COMMENTS FIRST. See the test below for why this is not a formality. */
-function stripComments(src) {
-  return src
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/^[ \t]*\/\/[^\n]*$/gm, '');
-}
+// ⛔ COMMENTS FIRST. See the test below for why this is not a formality.
+//
+// ⛔ This rolled its own stripper, BLOCK-FIRST, until 2026-12-01 — and a `/*`
+// inside a `//` comment is not a block opener, so a block-first pass swallows
+// real code to the next `*/`. tests/stripComments.js's header carries the
+// measurement; this scan must never roll a local copy again.
 
 const STRIPPED_SRC = stripComments(RAW_SRC);
 

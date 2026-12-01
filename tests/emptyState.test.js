@@ -41,11 +41,12 @@ function walk(dir, out = []) {
 // `<h2>` — and the scan read that sentence as the thing it forbids. Identical
 // to the defect CLAUDE.md records against `lib/notificationChannels.js`, whose
 // prose saying it holds no device data was read as evidence that it does.
-function stripComments(src) {
-  return src
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
-}
+// ⛔ BLOCK-FIRST WAS THE ORDER HERE UNTIL 2026-12-01, so every scan below read
+// source with any `//` comment mentioning `/*` -- and everything to the next
+// real `*/` -- already deleted. Now the shared one, which strips LINE comments
+// FIRST; see its header for the measurement (52,339 characters of real code
+// discarded across 17 source files under block-first).
+const { stripComments } = require('./stripComments');
 
 // ⛔ BRACE-DEPTH AWARE, NOT A FLAT REGEX OVER THE TAG. A flat `/(\w+)\s*=/`
 // reported `components/compliance/StandardTabs.js` as passing a `statusFilter`

@@ -25,25 +25,32 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { stripComments } = require('./stripComments');
 
 const ROOT = path.join(__dirname, '..');
 const DIRS = ['app', 'components', 'lib'];
 
-/**
- * Strip comments so only code (and therefore string literals) remains.
- *
- * ⛔ Deliberately crude, and biased toward FALSE NEGATIVES rather than false
- * positives: block comments go first (which also covers JSX `{  }` comments,
- * since their body is a block comment), then line comments, skipping `://` so
- * a URL inside a string does not truncate the rest of that line. A missed leak
- * is a bug this test failed to catch; a spurious failure would be a test
- * nobody trusts, which is worse.
- */
-function stripComments(src) {
-  let s = src.replace(/\/\*[\s\S]*?\*\//g, ' ');
-  s = s.replace(/(^|[^:])\/\/[^\n]*/g, '$1');
-  return s;
-}
+// Comment stripping comes from the ONE shared stripper above
+// (tests/stripComments.js), which runs LINE COMMENTS FIRST.
+//
+// ⛔ THIS FILE ROLLED ITS OWN AND RAN BLOCK-FIRST UNTIL 2026-12-01, and the
+// JSDoc that stood here called that order deliberate. It was not safe: a `/*`
+// inside a `//` comment is not a block opener, but a block-first pass cannot
+// tell and swallows everything to the next real `*/`. Measured against this
+// guard's own 582-file scan, that discarded **42,764 characters of real code**
+// from 17 of them — so the scan below was reading a fraction of several files
+// while reporting clean. See tests/stripComments.js's header for the
+// measurement and the reasoning.
+//
+// ⛔ NO VERDICT MOVED: 0 offenders block-first, 0 offenders line-first. The
+// defect here was a corrupted INPUT, not a missed leak — which is the state
+// this codebase names most often, and the reason to fix it while it is still
+// latent rather than after a string literal grows inside one of those 17
+// invisible regions.
+//
+// The residual hazard now runs the safe way: a `//` inside a block comment
+// leaves that line's text in, which OVER-scans, and over-scanning produces a
+// false FAILURE somebody investigates — never a false pass.
 
 function walk(dir, out) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

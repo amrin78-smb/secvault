@@ -7,6 +7,13 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.240.1': [
+    'Internal safety checks only \u2014 no change to any screen, report, score or figure.',
+    'Nineteen of SecVault\u0027s own build-time checks were inspecting a damaged copy of the code they police. Each one removes comments before searching the text, and they did it in an order that could silently discard real code: a note mentioning the characters that begin a comment block caused everything after it to be thrown away, sometimes hundreds of lines.',
+    'Four were genuinely affected. The worst was reading 3,136 of 22,867 characters \u2014 14% \u2014 of the file it was supposed to be checking, and another could not see 173 of the names it existed to verify. The other fifteen turned out to read their files intact; that was measured rather than assumed, and they were corrected anyway so the next file to grow the pattern cannot reintroduce it.',
+    'Nothing was found hiding in the unread regions, and that was tested directly rather than concluded from the checks passing. One of the four guards against internal references appearing in messages shown to operators: a deliberately planted example in the unread region was invisible to the old check and is caught by the new one, so the gap was real and simply unoccupied.',
+    'The coverage accounting behind these checks was also rebuilt. It previously measured something that shrank every time a file was fixed, so paying the problem down made the checks report themselves as covering less. Fixing a file now counts as progress, and coverage rises as the remaining ones are corrected.',
+  ],
   '2.240.0': [
     'The indicator watchlist\u0027s record of matches now has a retention window \u2014 one year by default, and settable. It previously grew for ever with nothing bounding it at all.',
     'One record is never removed, at any age: the most recent match for each watched indicator on each firewall. Without that exception, an indicator contacted once a year ago would eventually disappear entirely, and the answer to "has anything on this estate ever reached this?" would change from yes to never \u2014 with nothing on screen to say the record had been aged out rather than never existing.',

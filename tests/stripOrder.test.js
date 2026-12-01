@@ -277,31 +277,18 @@ function offends(src) {
 // three releases while the file above it claimed the count could not fall.
 //
 // ⛔ EVERY ENTRY IS NAMED WITH WHAT IT IS, never a blanket "pre-existing".
-const PAIR = 'block strip immediately followed by a line strip in the `[^\\n]*` spelling, '
-  + 'which `LINE_SIG` cannot see';
-const KNOWN_WRONG_ORDER = Object.freeze({
-  'anomalyCoverageDenominator.test.js': `${PAIR}; also carries a SQL \`--\` strip`,
-  'complianceControlDetail.test.js': PAIR,
-  'complianceTrend.test.js': `${PAIR} — hand-verified at line 67-69, the pair this gap was measured on`,
-  'cveCoverageCallSites.test.js': PAIR,
-  'cvssScaleDisplay.test.js': `${PAIR} (anchored \`^[ \\t]*\` form)`,
-  'designSystemRamp.test.js':
-    `${PAIR} — and its FIRST block strip is an unrelated CSS-comment strip 380 lines above `
-    + 'the offending pair, which is why the ordering check walks every pair rather than the first',
-  'deviceSecurityScoreCoverage.test.js': `${PAIR} (anchored \`^\\s*\` form)`,
-  'emptyState.test.js': PAIR,
-  'entraSettingsRoute.test.js': `${PAIR}; two such pairs`,
-  'fleetConformance.test.js': `${PAIR} (anchored \`^[ \\t]*\` form)`,
-  'importIntegrity.test.js': PAIR,
-  'noInternalRefs.test.js': PAIR,
-  'pageHeading.test.js': PAIR,
-  'rbac.test.js': `${PAIR} — hand-verified at line 371-372`,
-  'ruleChangeApproval.test.js': `${PAIR} (anchored \`^\\s*\` form)`,
-  'ruleCleanupSurface.test.js': `${PAIR} (anchored \`^\\s*\` form)`,
-  'syslogOnlyAnyVendor.test.js': `${PAIR}; three such pairs, plus a SQL \`--\` strip`,
-  'topFailingControls.test.js': PAIR,
-  'upgradePlanView.test.js': PAIR,
-});
+// ⛔ EMPTY SINCE 2026-12-01 — ALL NINETEEN WERE CONVERTED (roadmap row 78).
+// Kept rather than deleted, because the constant is what makes the two
+// assertions below mean something: with it empty, "no UNLISTED file offends"
+// is simply "no file offends", which is strictly stronger than the ratchet
+// ever was.
+//
+// ⛔ ADDING A NAME HERE IS A REGRESSION, NOT A WORKFLOW. The list existed to
+// let a nineteen-file debt be paid one commit at a time without the guard
+// going quiet in the meantime. That debt is paid. A new offender should be
+// fixed by requiring `{ stripComments }`, which is one line; re-opening this
+// object would re-open the state the row closed.
+const KNOWN_WRONG_ORDER = Object.freeze({});
 
 function testFileNames() {
   return fs.readdirSync(__dirname).filter((n) => n.endsWith('.test.js')).sort();
@@ -320,14 +307,33 @@ describe('⛔ no test file may use the block-before-line order', () => {
   // ⛔ THE ASSERTION THAT FORCES MIGRATION. A test rolling its own stripper is
   // fine; rolling it in the order that silently eats code is not.
 
-  it('finds the strippers at all, or every assertion here is vacuous', () => {
-    const shapes = testFileNames()
-      .filter((f) => !EXEMPT[f])
-      .map((f) => stripperShape(fs.readFileSync(path.join(__dirname, f), 'utf8')));
-    assert.ok(shapes.filter((s) => s.rollsOwn).length > 40,
-      `expected the directory's hand-rolled strippers, found ${shapes.filter((s) => s.rollsOwn).length}`);
-    assert.ok(shapes.filter((s) => s.orderable).length > 25,
-      'expected most of them to carry both comment kinds and so be judgeable');
+  it('finds the comment-strippers at all, or every assertion here is vacuous', () => {
+    // ⛔ THIS CHECK USED TO COUNT HAND-ROLLED STRIPPERS (`> 40` rolling their own,
+    // `> 25` judgeable) AND THOSE BOUNDS WERE RIGHT UNTIL ROW 78 WAS PAID DOWN.
+    // Converting a file REMOVES its hand-rolled stripper, so that population
+    // shrinks every time this guard succeeds at its own purpose: measured
+    // 2026-12-01, 48 -> 33 rolling their own and 34 -> 15 judgeable, which trips
+    // both old bounds. A floor that has to be relaxed to accommodate progress is
+    // not a floor, and relaxing it repeatedly is how a guard ends up at a number
+    // nobody believes.
+    //
+    // ⛔ SO THE POPULATION IS NOW "TEST FILES THAT STRIP COMMENTS AT ALL", by
+    // either route. That denominator is stable, it GROWS with the directory, and
+    // a file moving to the shared helper moves from one covered bucket to the
+    // other rather than leaving the count. The anti-vacuity question this is
+    // really asking — "can this file still see the thing it judges?" — is
+    // answered honestly by it in a way the old bound no longer could.
+    const pop = population();
+    assert.ok(pop.length > 60,
+      `expected the directory's comment-stripping tests, found ${pop.length}`);
+    // At least some must still carry a hand-rolled JS pair, or the ORDER
+    // assertion itself is judging nothing. If this ever fails because every file
+    // uses the shared helper, that is a GOOD outcome and the right response is to
+    // retire the order assertion and keep the require-the-helper one, not to
+    // lower this number.
+    assert.ok(pop.filter((e) => e.judged).length > 10,
+      'no hand-rolled JS block/line pair left anywhere: the order assertion now '
+      + 'judges nothing, so retire it in favour of the shared-helper assertion');
   });
 
   it('every source-scanning test orders it correctly, or is named known debt', () => {
@@ -362,9 +368,10 @@ describe('⛔ no test file may use the block-before-line order', () => {
     assert.equal(offending.size, listed.length,
       `${offending.size} files offend but ${listed.length} are named. The list and the `
       + 'measurement must be the same set.');
-    assert.equal(listed.length, 19,
-      'nineteen is the figure measured 2026-11-30 and recorded in roadmap row 78. It may '
-      + 'only go DOWN, and this number moves in the same commit as the file that fixes one.');
+    assert.equal(listed.length, 0,
+      'ZERO since 2026-12-01: all nineteen named by roadmap row 78 were converted. This was '
+      + '19 and could only go DOWN; it reached the floor. If this ever reads above zero again, '
+      + 'the fix is the one-line require, not a new entry.');
   });
 });
 
@@ -409,54 +416,161 @@ describe('⛔ no test file may use the block-before-line order', () => {
 // file was written to create, whereas there a new CTE query is unverifiable by
 // construction and failing on it would get the guard waived.
 
-// ⛔ MEASURED 2026-11-30 on a clean tree: 34 judged, 14 named, 48 total (70.8%).
-// Up from 13 judged of 48 (27.1%) before the detection was widened.
-const JUDGED_FLOOR = 34;
-// Immediately below the measured 70.8% and above 34/49 = 69.4%, so ONE more
-// unjudgeable stripper fails even if the ceiling were ever relaxed.
-const JUDGED_SHARE_FLOOR = 0.70;
-// ⛔ THE BOUND THAT DOES THE WORK. 14 is what exists; 15 is a new hand-rolled
-// stripper this guard cannot judge, which is the state it was written to end.
-const UNJUDGED_CEILING = 14;
+// ⛔ RE-DERIVED 2026-12-01, AFTER ROADMAP ROW 78 WAS PAID DOWN. The previous
+// figures (34 judged of 48 hand-rolled, 70.8%, ceiling 14) were measured in a
+// directory where nineteen files rolled a block-first stripper. Converting all
+// nineteen took the hand-rolled population 48 -> 33 and the judgeable subset
+// 34 -> 15, which undershot BOTH old floors and overshot the ceiling at once —
+// not a regression, the guard succeeding. See the anti-vacuity note above for
+// why the denominator moved rather than the numbers being lowered.
+//
+// MEASURED on a clean tree, with the three buckets printed by the test itself.
+const COVERED_FLOOR = 60;
+// Immediately below the measured share and above the value one further
+// unjudgeable file would produce, so the NEXT single regression fails rather
+// than being absorbed — the same derivation `sqlColumns.test.js` uses, from
+// both sides.
+const COVERED_SHARE_FLOOR = 0.80;
+// ⛔ STILL THE BOUND THAT DOES THE WORK, and it is the one figure here that
+// should only ever fall. It counts files that roll their own single-kind strip
+// and delegate nothing: this guard cannot judge them and nothing pushes them to
+// migrate. A new one is a new blind spot.
+const UNJUDGED_CEILING = 11;
 
-function classifyStrippers() {
-  const judged = [];
-  const unjudged = [];
+// Does this file take its stripper from the one shared implementation?
+// ⛔ REQUIRE AND CALL, never a mention. This repo has twice watched a guard pass
+// on a file that imported a helper and never called it, and once on a file that
+// merely named it in a comment.
+const SHARED_REQUIRE = /require\(\s*['"]\.\/stripComments['"]\s*\)/;
+function usesSharedStripper(src) {
+  return SHARED_REQUIRE.test(src) && /\bstripComments\s*\(/.test(src);
+}
+
+// Every test file that strips comments AT ALL, by either route, in one of three
+// buckets. See the anti-vacuity note above for why the denominator is this and
+// not the hand-rolled count.
+function population() {
+  const out = [];
   for (const f of testFileNames()) {
     if (EXEMPT[f]) continue;
-    const sh = stripperShape(fs.readFileSync(path.join(__dirname, f), 'utf8'));
-    if (!sh.rollsOwn) continue;                    // nothing hand-rolled to judge
-    if (sh.orderable) { judged.push(f); continue; }
-    unjudged.push(`${f} (block=${sh.blocks.length > 0} js-line=${sh.jsLines.length > 0} `
-      + `sql-line=${sh.sqlLine})`);
+    const src = fs.readFileSync(path.join(__dirname, f), 'utf8');
+    const sh = stripperShape(src);
+    const shared = usesSharedStripper(src);
+    if (!sh.rollsOwn && !shared) continue;         // strips nothing; not in scope
+    if (sh.orderable) {
+      // A hand-rolled JS block/line pair: there IS an order, and it is judged.
+      out.push({ file: f, judged: true, byConstruction: false, shape: sh });
+    } else if (shared) {
+      // ⛔ COMPLIANT BY CONSTRUCTION, and that is a stronger statement than
+      // "judged correct": the shared implementation strips LINE comments first,
+      // so a file delegating to it cannot hold the defect at all. A file that
+      // ALSO keeps a single-kind strip (several now compose an inline SQL `--`
+      // pass over the shared one) still lands here, because a lone SQL strip has
+      // no JS order to get wrong.
+      out.push({ file: f, judged: false, byConstruction: true, shape: sh });
+    } else {
+      // Rolls its own, one kind only, and delegates nothing. This is the real
+      // residual: nothing here can judge it and nothing forces it to migrate.
+      out.push({ file: f, judged: false, byConstruction: false, shape: sh });
+    }
   }
-  return { judged, unjudged };
+  return out;
+}
+
+function classifyStrippers() {
+  const pop = population();
+  return {
+    judged: pop.filter((e) => e.judged).map((e) => e.file),
+    byConstruction: pop.filter((e) => e.byConstruction).map((e) => e.file),
+    unjudged: pop
+      .filter((e) => !e.judged && !e.byConstruction)
+      .map((e) => `${e.file} (block=${e.shape.blocks.length > 0} `
+        + `js-line=${e.shape.jsLines.length > 0} sql-line=${e.shape.sqlLine})`),
+  };
 }
 
 describe('⛔ the order assertion reports how much of the directory it can judge', () => {
   it('⛔ names what it could not judge, and that set may not grow', (t) => {
-    const { judged, unjudged } = classifyStrippers();
+    const { judged, byConstruction, unjudged } = classifyStrippers();
     assertScanFloor(t, {
       label: 'tests/stripOrder.test.js',
-      unit: 'hand-rolled stripper',
-      covered: judged.length,
+      unit: 'comment-stripping test',
+      // ⛔ BOTH COVERED BUCKETS COUNT, and they are not the same claim: `judged`
+      // is "this hand-rolled pair was inspected and is in the right order",
+      // `byConstruction` is "this file cannot hold the defect". The second is the
+      // stronger one, which is why converting a file must not read as a coverage
+      // LOSS — which is exactly what the previous accounting did.
+      covered: judged.length + byConstruction.length,
       skipped: unjudged.length,
       skippedNames: unjudged,
-      minCovered: JUDGED_FLOOR,
-      minCoveredShare: JUDGED_SHARE_FLOOR,
+      minCovered: COVERED_FLOOR,
+      minCoveredShare: COVERED_SHARE_FLOOR,
       maxSkipped: UNJUDGED_CEILING,
-      measuredOn: '2026-11-30',
+      measuredOn: '2026-12-01',
     });
   });
 
-  it('a SQL-only stripper is named rather than judged, and that is correct', () => {
-    const { unjudged } = classifyStrippers();
-    // `indicatorStore.test.js` strips SQL `--` and no JS comments, so there is
-    // genuinely no JS ordering to get wrong — the original skip's own reasoning.
-    // What was wrong was never counting it. If it ever gains a JS stripper it
-    // moves to `judged` and this assertion must be pointed at another file.
-    assert.ok(unjudged.some((n) => n.startsWith('indicatorStore.test.js')),
-      `expected the SQL-only stripper to be named; got:\n  ${unjudged.join('\n  ')}`);
+  it('⛔ delegation means REQUIRE AND CALL — a mention is not delegation', () => {
+    // ⛔ THIS IS A DIRECT TEST OF `usesSharedStripper`, NOT A SCAN, AND IT EXISTS
+    // BECAUSE THE SCAN CANNOT REACH IT. Measured by mutation 2026-12-01: dropping
+    // the call half of that predicate left every assertion in this file GREEN,
+    // because no test file currently requires the shared stripper without calling
+    // it. So the guard against that was inert — present, reasoned, and unable to
+    // fire, which is the shape this repo names most often and has twice shipped
+    // (a `useFocusTrap` check satisfied by an import, and a device-scope check
+    // satisfied by a comment).
+    //
+    // Driving the predicate with synthetic source makes it live without waiting
+    // for somebody to write the file that would have exposed it.
+    const REQUIRED_AND_CALLED = "const { stripComments } = require('./stripComments');\n"
+      + 'const code = stripComments(src);';
+    const REQUIRED_ONLY = "const { stripComments } = require('./stripComments');\n"
+      + 'const code = src; // imported and never used';
+    const MENTIONED_ONLY = '// see ./stripComments for why the order matters\n'
+      + 'const code = src;';
+
+    assert.equal(usesSharedStripper(REQUIRED_AND_CALLED), true,
+      'a file that requires AND calls the shared stripper delegates to it');
+    assert.equal(usesSharedStripper(REQUIRED_ONLY), false,
+      'an unused import is not delegation: that file still strips nothing, so '
+      + 'counting it compliant-by-construction would overstate coverage');
+    assert.equal(usesSharedStripper(MENTIONED_ONLY), false,
+      'prose naming the helper is not delegation — the trap this directory '
+      + 'already records against a comment being read as evidence');
+  });
+
+  it('a stripper this file cannot judge is NAMED, never silently counted clean', () => {
+    // ⛔ THIS ASSERTION USED TO NAME ONE FILE — `indicatorStore.test.js`, the
+    // SQL-only stripper the original skip was reasoned about — AND IT WENT STALE
+    // THE MOMENT THAT FILE WAS CONVERTED (2026-12-01: it now requires the shared
+    // helper, so it is compliant BY CONSTRUCTION and correctly left this bucket).
+    // Its own comment predicted exactly that and asked for the assertion to be
+    // re-pointed at another file. Re-pointing it would just queue up the same
+    // failure, so what is asserted now is the PROPERTY, which cannot go stale on
+    // one file's conversion.
+    const { unjudged, byConstruction } = classifyStrippers();
+
+    // 1. The bucket is real and non-empty. An empty one would mean this whole
+    //    accounting has nothing to report, which is the state to notice rather
+    //    than the state to celebrate — if it ever empties legitimately, the
+    //    ceiling goes to 0 and this becomes a different assertion.
+    assert.ok(unjudged.length > 0,
+      'nothing is unjudgeable any more: set UNJUDGED_CEILING to 0 and say so');
+
+    // 2. Every entry is named WITH ITS SHAPE, so a reader can see why it could
+    //    not be judged rather than taking the classifier's word for it.
+    for (const n of unjudged) {
+      assert.match(n, /\(block=(true|false) js-line=(true|false) sql-line=(true|false)\)$/,
+        `unjudged entries must carry their shape: ${n}`);
+    }
+
+    // 3. ⛔ THE BUCKET MEANS WHAT IT SAYS. A file delegating to the shared
+    //    stripper may never appear here — it cannot hold the defect, so calling
+    //    it unjudgeable would overstate the residual and, worse, make the
+    //    ceiling absorb a conversion instead of a regression.
+    const misfiled = unjudged.filter((n) => byConstruction.includes(n.split(' ')[0]));
+    assert.deepEqual(misfiled, [],
+      `these delegate to the shared stripper and must not be counted unjudgeable:\n  ${misfiled.join('\n  ')}`);
   });
 });
 

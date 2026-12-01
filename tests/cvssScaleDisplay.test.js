@@ -36,6 +36,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { stripComments } = require('./stripComments');
 
 const REPO = path.join(__dirname, '..');
 
@@ -54,11 +55,11 @@ const read = (rel) => fs.readFileSync(path.join(REPO, rel), 'utf8');
 
 // Comments in these files argue AGAINST normalisation at length, so the source
 // guards below have to look at code only.
-function stripComments(src) {
-  return src
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/^[ \t]*\/\/[^\n]*$/gm, '');
-}
+//
+// ⛔ This rolled its OWN stripper, BLOCK-FIRST, until 2026-12-01. A `/*` inside
+// a `//` comment is not a block opener, but a block-first pass cannot tell and
+// swallows real code to the next `*/`. See tests/stripComments.js's header for
+// the measurement; use that one, never a local copy.
 
 // Pull one top-level `function name(...) { ... }` out of a component file by
 // brace matching. Only used on helpers that contain no JSX.

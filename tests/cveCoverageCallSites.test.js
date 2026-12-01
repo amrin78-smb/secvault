@@ -37,6 +37,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { stripComments } = require('./stripComments');
 
 const REPO = path.join(__dirname, '..');
 
@@ -52,8 +53,24 @@ function flat(src) {
 // Code only: line comments and block comments removed, then collapsed. Every
 // assertion about behaviour uses THIS, so a comment that merely describes the
 // right thing can never stand in for code that does it.
+//
+// ⛔ THIS ROLLED ITS OWN STRIPPER AND RAN BLOCK-FIRST UNTIL 2026-12-01. A
+// `/*` inside a `//` comment is not a block opener, but block-first cannot
+// tell and swallows real code to the next real `*/` — and the whole point of
+// codeOf is that the text it returns IS the code, so a corrupted input makes
+// every assertion below pass over a fraction of the file. It now uses the ONE
+// shared stripper, which runs line comments first; tests/stripComments.js's
+// header carries the measurement.
+// ⛔ ON THESE TWO TARGETS: 0 characters recovered and the `// … /*` trigger
+// is present in NEITHER, so no input and no verdict moved —
+// correctness-by-construction against the next comment to carry a regex
+// fragment, not a recovery.
+// ⛔ IT ALSO CLOSED A SECOND HOLE THAT WAS NOT ABOUT ORDER: the old pass was
+// `/^\s*\/\/[^\n]*$/gm`, i.e. FULL-LINE comments only, so a comment TRAILING
+// real code stayed in the "code only" text and could satisfy a behaviour
+// assertion on its own — exactly what this function exists to prevent.
 function codeOf(src) {
-  return flat(src.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/^\s*\/\/[^\n]*$/gm, ' '));
+  return flat(stripComments(src));
 }
 
 const OVERVIEW_SRC = read('components', 'devices', 'OverviewCveCard.js');

@@ -43,6 +43,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const REPO = path.join(__dirname, '..');
+const { stripComments } = require('./stripComments');
 const anomalyData = require('../lib/engines/anomalyDetectionsData');
 
 const NOW = new Date(Date.UTC(2026, 10, 24, 8, 0, 0));
@@ -53,13 +54,23 @@ const DEV_NEVER = '22222222-2222-4222-8222-222222222222';
 // comment inside the query NAMES the predicate it removed, so a raw scan would
 // read the explanation as the thing it forbids — the `notificationChannels.js`
 // prose trap, which this repo has now hit three times.
-const stripSqlComments = (sql) => sql
-  .replace(/\/\*[\s\S]*?\*\//g, ' ')
-  .replace(/--[^\n]*/g, ' ');
+// ⛔ Both strippers were hand-rolled here and stripped BLOCK comments BEFORE
+// LINE comments until 2026-12-01 (roadmap row 78). A `/*` inside a `//` comment
+// is not a block opener, but a block-first stripper cannot tell and swallows
+// everything to the next real `*/` — see `tests/stripComments.js`'s header for
+// the measurement (52,339 characters of real code discarded across 17 source
+// files). `{ sql: true }` is what keeps the SQL `--` strip; dropping it would
+// silently leave SQL prose in the text these assertions scan.
+// ⛔ AND THE TRAILING `--` PASS IS KEPT DELIBERATELY. `{ sql: true }` strips only
+// a WHOLE-LINE `--` comment (`/^\s*--.*$/gm`), which is NARROWER than the strip
+// this file's assertions were written against. All 7 `--` comments in
+// `loadReportingGrid`'s statement are whole-line today, so it changes no verdict
+// now; without it, the first trailing comment added to that query makes the
+// positive assertions below satisfiable by the prose that explains them.
+const stripSqlComments = (sql) =>
+  stripComments(sql, { sql: true }).replace(/--[^\n]*/g, ' ');
 
-const stripJsComments = (src) => src
-  .replace(/\/\*[\s\S]*?\*\//g, ' ')
-  .replace(/(^|[^:])\/\/[^\n]*/g, '$1 ');
+const stripJsComments = (src) => stripComments(src);
 
 /**
  * A pool whose GRID contains two devices — one that reported throughout, one

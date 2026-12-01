@@ -29,17 +29,25 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const { stripComments } = require('./stripComments');
 
 const ROOT = path.join(__dirname, '..');
 
 // Comments stripped first. tests/navLayout.test.js learned this the hard way:
 // its breakpoint guard failed on the SENTENCE in globals.css explaining why no
 // breakpoint may appear there. Prose that discusses <h1> is not an <h1>.
-function code(src) {
-  return src
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
-}
+//
+// ⛔ THE ORDER OF THE TWO PASSES IS ALSO LOAD-BEARING, and this file rolled
+// its own BLOCK-FIRST stripper until 2026-12-01. A `/*` inside a `//` comment
+// is not a block opener, but block-first cannot tell and eats real code up to
+// the next real `*/`. It now uses the ONE shared stripper, which runs line
+// comments first — tests/stripComments.js's header carries the measurement.
+// ⛔ MEASURED ON THIS FILE'S OWN TARGETS: 0 characters recovered, and the `//
+// … /*` trigger appears in NONE of PageHeader.js or the 39 app/**/page.js
+// files. So this conversion changed no input and no verdict; it is
+// correctness-by-construction against the next page to grow the trigger, not
+// a recovery.
+const code = (src) => stripComments(src);
 
 function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

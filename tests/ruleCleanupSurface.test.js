@@ -36,6 +36,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { stripComments } = require('./stripComments');
 
 const {
   getCleanupCandidates,
@@ -47,11 +48,12 @@ const REPO = path.join(__dirname, '..');
 function read(...parts) {
   return fs.readFileSync(path.join(REPO, ...parts), 'utf8');
 }
+// ⛔ codeOf rolled its own stripper, BLOCK-FIRST, until 2026-12-01 — and a
+// `/*` inside a `//` comment is not a block opener, so a block-first pass eats
+// real code to the next `*/` and the scan reads mangled source. The
+// measurement is in tests/stripComments.js's header; order is load-bearing.
 function codeOf(src) {
-  return src
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/^\s*\/\/[^\n]*$/gm, ' ')
-    .replace(/\s+/g, ' ');
+  return stripComments(src).replace(/\s+/g, ' ');
 }
 
 // A pool that answers every query with one canned row set and records the SQL.

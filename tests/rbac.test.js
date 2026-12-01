@@ -25,6 +25,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { stripComments } = require('./stripComments');
 
 const rbac = require('../lib/rbac');
 const {
@@ -367,9 +368,13 @@ describe('the UI never hardcodes a role list', () => {
   it('⛔ no UI file still references the retired viewer role', () => {
     const offenders = [];
     for (const file of FILES) {
-      const src = fs.readFileSync(file, 'utf8')
-        .replace(/\/\*[\s\S]*?\*\//g, ' ')
-        .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+      // ⛔ Hand-rolled and BLOCK-FIRST until 2026-12-01 (roadmap row 78), so a
+      // `/*` inside a `//` comment opened a phantom block running to the next
+      // real `*/`. This scan walks 343 UI files and 3 were mangled by it —
+      // +16,486 characters of real code now reach the `viewer` check (none of
+      // it referenced the retired role, so no verdict changed). Measurement:
+      // `tests/stripComments.js`'s header.
+      const src = stripComments(fs.readFileSync(file, 'utf8'));
       if (/['"]viewer['"]/.test(src)) {
         offenders.push(path.relative(path.join(__dirname, '..'), file));
       }

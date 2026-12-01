@@ -43,6 +43,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { stripComments } = require('./stripComments');
 
 const { decorate } = require('../lib/engines/deviceInventory');
 const { WEIGHTS } = require('../lib/engines/securityScore');
@@ -172,9 +173,13 @@ describe('per-device security score: the coverage signals reach decorate() at al
   );
   // Code only — a comment mentioning a column must not satisfy an assertion
   // about the query projecting it.
-  const CODE = SRC.replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/^\s*\/\/[^\n]*$/gm, ' ')
-    .replace(/\s+/g, ' ');
+  //
+  // ⛔ This stripped BLOCK comments before LINE comments until 2026-12-01, so
+  // a `/*` written inside a `//` comment opened a phantom block that ate real
+  // code to the next `*/` — the scan then read mangled source and its
+  // assertions could pass over a fraction of the file. The measurement is in
+  // tests/stripComments.js's header; order is load-bearing, so use that one.
+  const CODE = stripComments(SRC).replace(/\s+/g, ' ');
 
   it('getDeviceRows projects both signals', () => {
     // ⛔ decorate() cannot read a column the query never SELECTs, and an

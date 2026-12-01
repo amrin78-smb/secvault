@@ -30,6 +30,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { stripComments } = require('./stripComments');
 
 const REPO = path.join(__dirname, '..');
 const read = (...parts) => fs.readFileSync(path.join(REPO, ...parts), 'utf8');
@@ -378,9 +379,28 @@ describe('⛔ the view never promises a firewall becomes safe', () => {
     // Comments are stripped: several deliberately DISCUSS the wrong wording in
     // order to forbid it, and a scan that read those would fail on its own
     // documentation.
-    const code = SRC
-      .replace(/\/\*[\s\S]*?\*\//g, ' ')
-      .replace(/(^|[^:])\/\/[^\n]*/g, '$1 ');
+    //
+    // ⛔ THIS ROLLED ITS OWN STRIPPER AND RAN BLOCK-FIRST UNTIL 2026-12-01.
+    // A `/*` inside a `//` comment is not a block opener, but block-first
+    // cannot tell and eats real code to the next real `*/` — which on a
+    // forbidden-WORD scan is the dangerous direction, because the words it
+    // forbids would vanish with the code carrying them and the guard would
+    // report clean. It now uses the ONE shared stripper, which runs line
+    // comments first; tests/stripComments.js's header carries the
+    // measurement. ⛔ ON THIS TARGET: 0 characters recovered, trigger absent,
+    // so no input and no verdict moved here.
+    //
+    // ⛔ AND THE SENTENCE ABOVE IS A STALE CLAIM, recorded rather than
+    // deleted (measured 2026-12-01): UpgradePlan.js contains NONE of the six
+    // forbidden words today, not even in a comment — 0 occurrences of each.
+    // So stripping is belt-and-braces here, not load-bearing: this assertion
+    // passes identically against RAW source. Verified by mutation — replacing
+    // stripComments with a no-op leaves all 63 tests GREEN. It is kept
+    // because the forbidden words are exactly what a future ⛔ comment would
+    // reach for while forbidding them, which is the case the stripping
+    // exists for; but do not read the sentence above as evidence that the
+    // guard is currently exercised in that direction.
+    const code = stripComments(SRC);
     for (const forbidden of [
       /no longer vulnerable/i,
       /fully patched/i,

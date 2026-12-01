@@ -39,6 +39,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { stripComments } = require('./stripComments');
 const Module = require('node:module');
 
 /** Compile-on-require for the app's own ESM+JSX. */
@@ -479,10 +480,19 @@ describe('TopFailingControls — it renders what it is handed', () => {
     // `deviceScopeCoverage.js` records, where `notificationChannels.js` was
     // classified as holding device data because it said in prose that it does
     // not.
-    const src = fs
-      .readFileSync(path.join(__dirname, '..', 'components', 'compliance', 'TopFailingControls.js'), 'utf8')
-      .replace(/\/\*[\s\S]*?\*\//g, ' ')
-      .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+    //
+    // ⛔ AND THE ORDER OF THE TWO PASSES MATTERS TOO. This rolled its own
+    // stripper BLOCK-FIRST until 2026-12-01: a `/*` inside a `//` comment is
+    // not a block opener, but block-first cannot tell and swallows real code
+    // to the next real `*/`, so the assertion below could have run over a
+    // fraction of the component. It now uses the ONE shared stripper, which
+    // runs line comments first — tests/stripComments.js's header carries the
+    // measurement. ⛔ ON THIS TARGET: 0 characters recovered, trigger absent,
+    // so no input and no verdict moved; correctness-by-construction against
+    // the next regex fragment to land in one of those comments.
+    const src = stripComments(
+      fs.readFileSync(path.join(__dirname, '..', 'components', 'compliance', 'TopFailingControls.js'), 'utf8')
+    );
     assert.doesNotMatch(src, /lib\/db|pool\.query|gatherControls|require\(/);
   });
 

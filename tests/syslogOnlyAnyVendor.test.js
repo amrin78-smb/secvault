@@ -36,6 +36,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const Module = require('node:module');
+const { stripComments } = require('./stripComments');
 
 const REPO = path.join(__dirname, '..');
 
@@ -229,8 +230,19 @@ describe('⛔ it does NOT read as assessed — the inventory row', () => {
 // least three times (notificationChannels.js's device-data comment, the
 // EmptyState heading guard, the dataDirAcl scan), which is why it is written
 // out rather than assumed.
+// ⛔ The JS half was hand-rolled and stripped BLOCK comments BEFORE LINE
+// comments until 2026-12-01 (roadmap row 78) — see `tests/stripComments.js`'s
+// header for the measurement. It now delegates.
+// ⛔ THE TRAILING `--` PASS IS KEPT AND IS NOT REDUNDANT. The shared stripper's
+// `{ sql: true }` strips only a WHOLE-LINE `--` comment (`/^\s*--.*$/gm`),
+// which is narrower than what this file's assertions are pinned to: the
+// anti-vacuity self-test below feeds it `SELECT d.id, -- d.mgmt_method ...` on
+// ONE line, and every projection-list assertion here would go satisfiable-by-prose
+// for any query that ever grows a trailing comment. Verified: all 126 `--`
+// comments in the three live target queries are whole-line today, so this pass
+// changes no verdict now — it is what stops the next trailing comment doing so.
 const stripSqlComments = (sql) =>
-  String(sql).replace(/--[^\n]*/g, ' ').replace(/\/\*[\s\S]*?\*\//g, ' ');
+  stripComments(String(sql), { sql: true }).replace(/--[^\n]*/g, ' ');
 
 /** Records every statement issued, answers everything with no rows. */
 function recordingPool(statements) {
@@ -376,9 +388,10 @@ const text = (props) => html(props).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '
 // watched one be satisfied by the prose explaining the thing it checks
 // (`notificationChannels.js`, the EmptyState heading guard).
 describe('⛔ the marker is actually MOUNTED where a reader meets the device', () => {
-  const stripComments = (src) => src
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/(^|[^:])\/\/[^\n]*/g, '$1 ');
+  // ⛔ Was a LOCAL block-first stripper until 2026-12-01 (roadmap row 78); it
+  // shadowed the shared one. `app/api/devices/[id]/snmp/route.js:69` carries the
+  // `/*`-inside-a-`//` trigger today, so this was armed rather than cosmetic.
+  // Measurement: `tests/stripComments.js`'s header.
 
   const SITES = [
     ['app/(dashboard)/devices/page.js', 'the fleet inventory row'],
@@ -460,8 +473,8 @@ describe('⛔ managed → logs-only conversion is refused, both directions check
   it('⛔ the route actually CALLS it, and answers 409', () => {
     // The pure function above can be perfect and unreferenced — the
     // `getThreatCoverage` shape, awaited into a variable no widget read.
-    const src = fs.readFileSync(path.join(REPO, 'app/api/devices/[id]/route.js'), 'utf8')
-      .replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:])\/\/[^\n]*/g, '$1 ');
+    const src = stripComments(
+      fs.readFileSync(path.join(REPO, 'app/api/devices/[id]/route.js'), 'utf8'));
     assert.match(src, /refuseMonitoringOnlyConversion\s*\(/,
       'the PUT route does not call the conversion refusal');
     assert.match(src, /status:\s*409/,
@@ -480,8 +493,8 @@ describe('⛔ managed → logs-only conversion is refused, both directions check
 // guard that actually protects `device_credentials`; `buildCredentialPlaintext`
 // returning null is a client-side helper and is the thing that WAS tested.
 describe('⛔ the credential refusals exist in the routes themselves', () => {
-  const routeSrc = (rel) => fs.readFileSync(path.join(REPO, rel), 'utf8')
-    .replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:])\/\/[^\n]*/g, '$1 ');
+  const routeSrc = (rel) =>
+    stripComments(fs.readFileSync(path.join(REPO, rel), 'utf8'));
 
   it('POST refuses credential, smc_api_key and credential_profile_id alike', () => {
     const src = routeSrc('app/api/devices/route.js');

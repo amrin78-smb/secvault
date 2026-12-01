@@ -21,6 +21,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { stripComments } = require('./stripComments');
 
 const {
   gatherControlDetail,
@@ -476,12 +477,21 @@ describe('⛔ no percentage, anywhere under this route', () => {
     // codebase already uses to pin that (CLAUDE.md: "A repo scan over the five
     // files where the arithmetic lives pins it").
     for (const file of [PAGE, COMPONENT]) {
-      const src = fs.readFileSync(file, 'utf8')
-        // Comments first: the prose above explains WHY there is no percentage,
-        // and a guard that trips on its own explanation is the mistake
-        // tests/navLayout.test.js already made once.
-        .replace(/\/\*[\s\S]*?\*\//g, '')
-        .replace(/(^|[^:])\/\/[^\n]*/g, '$1')
+      // Comments first: the prose above explains WHY there is no percentage,
+      // and a guard that trips on its own explanation is the mistake
+      // tests/navLayout.test.js already made once.
+      //
+      // ⛔ THIS ROLLED ITS OWN STRIPPER AND RAN BLOCK-FIRST UNTIL 2026-12-01.
+      // A `/*` inside a `//` comment is not a block opener, but block-first
+      // cannot tell and swallows real code to the next real `*/` — so the scan
+      // below could have been reading a fraction of either file while
+      // reporting clean. It now uses the ONE shared stripper, which runs line
+      // comments first; tests/stripComments.js's header carries the
+      // measurement. ⛔ ON THESE TWO TARGETS: 0 characters recovered and the
+      // `// … /*` trigger is present in NEITHER, so no input and no verdict
+      // moved here. This is correctness-by-construction against the next
+      // comment to carry a regex fragment, not a recovery.
+      const src = stripComments(fs.readFileSync(file, 'utf8'))
         // ⛔ A COLUMN WIDTH IS NOT A FIGURE. `tableLayout: 'fixed'` is
         // mandatory with a <colgroup> (CLAUDE.md's React rules), and those
         // widths are percentages of the table. Scanning them would make the

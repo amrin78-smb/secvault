@@ -54,6 +54,7 @@ const {
 } = require(path.join(REPO, 'lib', 'engines', 'complianceTrend.js'));
 
 const VIEW_PATH = path.join(REPO, 'components', 'compliance', 'ComplianceTrendChart.js');
+const { stripComments } = require('./stripComments');
 const VIEW_SRC = fs.readFileSync(VIEW_PATH, 'utf8');
 
 // ⛔ COMMENTS ARE STRIPPED BEFORE ANY "this token must not appear" SCAN, and
@@ -64,9 +65,13 @@ const VIEW_SRC = fs.readFileSync(VIEW_PATH, 'utf8');
 // comment explaining WHY --sev-crit may not encode a standard, and the first
 // draft of the scan read that explanation as a violation. A guard that fires
 // on its own justification gets deleted, which loses the check.
-function stripComments(src) {
-  return src.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
-}
+// ⛔ WAS HAND-ROLLED AND BLOCK-FIRST until 2026-12-01 (roadmap row 78): it
+// stripped block comments before line comments, so a `/*` written inside a `//`
+// comment opened a phantom block that ran to the next real `*/`. The
+// measurement is in `tests/stripComments.js`'s header. This view is undamaged
+// today (0 chars recovered, trigger absent) — the swap is correctness against
+// the next comment anyone adds to it. The self-test below now proves the SHARED
+// stripper, which is the one every other scan in this repo depends on.
 const VIEW_CODE = stripComments(VIEW_SRC);
 
 // ── fixtures ─────────────────────────────────────────────────────────────

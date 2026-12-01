@@ -64,6 +64,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+const { stripComments } = require('./stripComments');
 const { parseEnv, readEnvFile, setEnvValue } = require('../lib/envFile');
 const R = require('../lib/entraSettings');
 
@@ -512,9 +513,11 @@ describe('⛔ "no refusals" and "we could not read the log" are different facts'
     // the route is how the bound gets lost again without the tests above ever
     // going red. Comments stripped first: this file's subject explains the
     // missing bound in prose.
-    const src = fs.readFileSync(ROUTE_PATH, 'utf8')
-      .replace(/\/\*[\s\S]*?\*\//g, ' ')
-      .replace(/(^|[\s{(;,])\/\/[^\n]*/g, '$1 ');
+    // ⛔ Hand-rolled and BLOCK-FIRST until 2026-12-01 (roadmap row 78); the
+    // measurement is in `tests/stripComments.js`'s header. The old line pass
+    // also guarded on `[\s{(;,]` where the shared one guards on `[^:]` —
+    // verified identical on this route (0 `//` occurrences distinguish them).
+    const src = stripComments(fs.readFileSync(ROUTE_PATH, 'utf8'));
     assert.match(src, /refusalQuery\(/, 'the route must build the refusal query through the module');
     assert.doesNotMatch(src, /FROM activity_log/, 'the route must not carry its own copy of that SQL');
   });
@@ -747,9 +750,11 @@ describe('⛔ the client secret is WRITE-ONLY and must never travel to the brows
     assert.equal(r.ok, true);
     assert.equal(r.previous, 'old-secret-value');
 
-    const src = fs.readFileSync(ROUTE_PATH, 'utf8')
-      .replace(/\/\*[\s\S]*?\*\//g, ' ')
-      .replace(/(^|[\s{(;,])\/\/[^\n]*/g, '$1 ');
+    // ⛔ Hand-rolled and BLOCK-FIRST until 2026-12-01 (roadmap row 78); the
+    // measurement is in `tests/stripComments.js`'s header. The old line pass
+    // also guarded on `[\s{(;,]` where the shared one guards on `[^:]` —
+    // verified identical on this route (0 `//` occurrences distinguish them).
+    const src = stripComments(fs.readFileSync(ROUTE_PATH, 'utf8'));
     // ⛔ THE PROPERTY, NOT THE WORD. This route's prose legitimately says "the
     // previous configuration is intact"; what must never appear is a READ of
     // the field, which is the old secret.
