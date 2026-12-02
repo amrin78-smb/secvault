@@ -30,6 +30,7 @@
 // forgets the read is the dangerous input here, so `coverage == null` has its own
 // sentence and the component cannot be made to omit the caveat.
 
+import Disclosure from '../ui/Disclosure';
 import NotMeasured from '../ui/NotMeasured';
 
 // ⛔ A COVERAGE SHORTFALL IS A GAP IN OUR REACH, NEVER A SEVERITY OF THE
@@ -72,22 +73,56 @@ const SWATCH_STYLE = {
 
 const LINE_STYLE = { margin: 0, lineHeight: 1.55 };
 
+// ⛔ THIS PANEL IS THE ONE HOME OF THE COVERAGE CAVEAT (wave 3). The trend, the
+// breakdown and the hit list each carried their own wording of the same measured
+// fact — three versions of one sentence, none of them carrying the figures — and
+// all three have dropped theirs. So everything below is the only place on the
+// page a reader meets the plain-allow row or the reason the two axes differ, and
+// nothing here may be shortened AWAY. What it may be is collapsed.
+//
+// ⛔ THE SPLIT IS FIGURE OUTSIDE, MECHANISM INSIDE, AND THE LINE IS DRAWN BY
+// `components/ui/Disclosure.js`'s OWN TEST: would a reader who never opens the
+// block draw a WRONG CONCLUSION from what is on screen?
+//
+//   OUTSIDE, always: "reaches 7 of 17 firewalls" and "reaches 16 of 17" — two
+//     figures, stated separately, with the never-averaged line beside them. Those
+//     bound every number on the screen above this panel, and a reader who sees
+//     7 of 17 already knows the coverage is partial. Also outside, in full:
+//     every "coverage not measured" and "Coverage could not be measured"
+//     sentence, because a failed read must never need a click to be discovered.
+//   INSIDE: WHY the hostname axis is the narrower one (Palo Alto writes no
+//     plain-allow URL row), why the address axis reaches further (every traffic
+//     row carries an address), and what a recorded match proves. None of those
+//     changes how the figures must be read; they explain how the figures came
+//     to differ.
+//
+// ⛔ AND THE SUMMARY STATES BOTH CONCLUSIONS, so a reader who never opens it has
+// been told that the two figures differ for a reason and that a match proves
+// something narrower than it looks.
+//
+// ⛔ NOT A `title`, EVER. CLAUDE.md: "a coverage caveat behind a hover is one
+// most readers never meet." A <details> is a control a reader can open, reachable
+// by keyboard and by touch; a tooltip is neither, which is why the mechanism went
+// into one rather than onto the figure it explains.
 export const HOSTNAME_CAVEAT =
-  'A hostname indicator can only match a firewall that forwards URL logs. Palo '
-  + 'Alto writes a URL row only for blocked and alerted requests — there is no '
-  + 'plain-allow row — so this axis sees blocked and alerted web requests, not '
-  + 'all web traffic.';
+  'Palo Alto writes no plain-allow URL row, so this axis sees blocked and '
+  + 'alerted web requests, not all web traffic.';
 
+// ⛔ THE LOWERCASE "which every traffic row carries" IS KEPT ON PURPOSE. It is
+// the clause tests/indicatorSurface.test.js pins, and it is what stops the two
+// coverage figures being read as interchangeable. Promoting it to the head of
+// the sentence read better and silently broke that guard — a shorter sentence
+// is not worth weakening the assertion that the distinction is stated.
 export const IP_CAVEAT =
-  'An IP indicator reads the source and destination address, which every traffic '
-  + 'row carries, so it reaches more of the fleet than the hostname axis does.';
+  'An IP indicator reads the source and destination address, which every '
+  + 'traffic row carries, so it reaches more of the fleet.';
 
 // ⛔ THE TWO FIGURES ARE NEVER ADDED, AVERAGED OR COMBINED INTO A SHARE, AND
 // THIS SENTENCE SAYS SO ON SCREEN RATHER THAN ONLY HERE. A reader who sees two
 // coverage figures will try to combine them unless told not to.
 export const SEPARATE_NOTE =
-  'These two figures are reported separately and are never averaged: they '
-  + 'measure different log fields and reach different firewalls.';
+  'Reported separately and never averaged: the two measure different log fields '
+  + 'and reach different firewalls.';
 
 /**
  * Is one axis's figure a measurement, or an absence of one?
@@ -109,10 +144,19 @@ function axisIsMeasured(axis) {
 }
 
 /**
- * One axis's line. A plain function called imperatively, never a component
+ * One axis's FIGURE. A plain function called imperatively, never a component
  * defined inside a component (CLAUDE.md's first Critical Rule).
+ *
+ * ⛔ THE CAVEAT NO LONGER RIDES ON THIS LINE, and the figure is all the poorer
+ * for it only if a reader never opens the block — which is why the figure is
+ * what stayed. "reaches 7 of 17 firewalls" is the measurement; the mechanism
+ * behind it renders in the disclosure below, headed with the same words, so the
+ * two can still be matched up.
+ *
+ * ⛔ THE UNMEASURED BRANCH IS UNCHANGED AND STAYS WHOLE. "coverage not measured"
+ * with its reason is a failed read, and a failed read may not need a click.
  */
-function axisLine(key, heading, axis, caveat) {
+function axisLine(key, heading, axis) {
   if (!axisIsMeasured(axis)) {
     return (
       <p key={key} style={LINE_STYLE}>
@@ -123,8 +167,7 @@ function axisLine(key, heading, axis, caveat) {
             + 'not zero and it is not all of them — no figure was measured.'
           }
           text="coverage not measured"
-        />{' '}
-        {caveat}
+        />
       </p>
     );
   }
@@ -132,8 +175,39 @@ function axisLine(key, heading, axis, caveat) {
     <p key={key} style={LINE_STYLE}>
       <strong style={{ color: 'var(--text-primary)' }}>{heading}:</strong>{' '}
       reaches <strong style={{ color: 'var(--text-primary)' }}>{axis.n}</strong> of{' '}
-      {axis.of} firewalls. {caveat}
+      {axis.of} firewalls.
     </p>
+  );
+}
+
+/**
+ * ⛔ THE SUMMARY STATES BOTH CONCLUSIONS THE BLOCK ARGUES. A reader who never
+ * opens it has been told that the two figures differ for a reason — so they are
+ * not interchangeable — and that a recorded match proves something narrower than
+ * it looks.
+ */
+const MECHANISM_SUMMARY = 'Why the two figures differ, and what a recorded match proves';
+
+// ⛔ MODULE TOP LEVEL, NEVER NESTED — CLAUDE.md's first Critical Rule.
+function CoverageMechanism({ measured, claim }) {
+  const text = typeof claim === 'string' && claim.trim() !== '' ? claim : null;
+  if (!measured && text === null) return null;
+  return (
+    <Disclosure summary={MECHANISM_SUMMARY}>
+      {measured ? (
+        <>
+          <p style={{ margin: 0 }}>
+            <strong style={{ color: 'var(--text-primary)' }}>Hostname indicators:</strong>{' '}
+            {HOSTNAME_CAVEAT}
+          </p>
+          <p style={{ margin: 0 }}>
+            <strong style={{ color: 'var(--text-primary)' }}>IP indicators:</strong>{' '}
+            {IP_CAVEAT}
+          </p>
+        </>
+      ) : null}
+      {text === null ? null : <p style={{ margin: 0 }}>{text}</p>}
+    </Disclosure>
   );
 }
 
@@ -141,7 +215,8 @@ function axisLine(key, heading, axis, caveat) {
  * @param {object|null|undefined} coverage  the `coverageNote()` result.
  * @param {string|null} [claim]  the ONE sentence this surface may claim about a
  *   recorded match (`WATCHLIST_CLAIM`). Rendered here because it belongs beside
- *   the coverage it is bounded by.
+ *   the coverage it is bounded by — inside the mechanism block since wave 3,
+ *   because it explains what a match proves rather than qualifying either figure.
  */
 export default function IndicatorCoverageNote({ coverage, claim }) {
   const lines = [];
@@ -163,8 +238,8 @@ export default function IndicatorCoverageNote({ coverage, claim }) {
       </p>
     );
   } else {
-    lines.push(axisLine('hostname', 'Hostname indicators', coverage.hostname, HOSTNAME_CAVEAT));
-    lines.push(axisLine('ip', 'IP indicators', coverage.ip, IP_CAVEAT));
+    lines.push(axisLine('hostname', 'Hostname indicators', coverage.hostname));
+    lines.push(axisLine('ip', 'IP indicators', coverage.ip));
     lines.push(
       <p key="separate" style={LINE_STYLE}>
         {SEPARATE_NOTE}
@@ -179,9 +254,12 @@ export default function IndicatorCoverageNote({ coverage, claim }) {
         What this watchlist can see
       </div>
       {lines}
-      {claim && (
-        <p style={{ ...LINE_STYLE, color: 'var(--text-muted)' }}>{claim}</p>
-      )}
+      {/* ⛔ THE MECHANISM, AND THE TWO CAVEATS ONLY RENDER WHEN THERE ARE
+          FIGURES FOR THEM TO EXPLAIN. On the caller-forgot-the-read branch there
+          is no `7 of 17` on screen, so a paragraph about why the hostname axis is
+          the narrower one would be explaining a figure nobody can see — the claim
+          still travels, because what a match proves does not depend on them. */}
+      <CoverageMechanism measured={!!coverage && typeof coverage === 'object'} claim={claim} />
     </section>
   );
 }

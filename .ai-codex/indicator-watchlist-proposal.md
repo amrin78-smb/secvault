@@ -561,6 +561,43 @@ and a date.** The first things no test can prove: that the trend renders a real 
 boundary over 1,266 rows, and that the `dst_ip` zero row renders as a measured zero rather than
 vanishing.
 
+#### ⛔ v2.244.0 — three tabs, because v2.243.0 was honest and unreadable
+
+⛔ **EVERY DISCLOSURE RULE WAS SATISFIED AND THE SCREEN WAS STILL UNUSABLE.** The user, hours after
+the v2.243.0 deploy: *"Honestly i think the indicator page is poorly presented. Too much text. Too
+much scrolling down."* Measured before changing anything: **6,167px / 6.9 screens / 21 paragraphs /
+75% of all text explanatory prose**, with **the list of indicators starting on the fourth screen** and
+the v2.242.0 sources collapse at position 8.
+
+⛔ **A PAGE NOBODY READS TO THE BOTTOM CARRIES NO CAVEATS AT ALL.** That is the durable finding and
+it cuts against this file's own instinct: stacking qualifications looks like the conservative choice
+and past some density it is the same failure as omitting them, reached from the other side.
+
+**Shipped:** `lib/indicatorTabs.js` + three `?tab=` views (Overview / Watchlist / Matches), with the
+header, the error banner, the four tiles and the armed sentence above the strip on every tab; visible
+prose across the five widgets cut 3,879 → 1,972 chars; the two breakdown axes laid abreast.
+**After: Overview 2,017px / 2.24 screens, Watchlist 3,666, Matches 925.**
+
+⛔ **NOTHING THAT REPORTS A FAILURE OR A GAP WAS COLLAPSED**, and a test asserts each such sentence
+is in the render and OUTSIDE a `<details>`: every "could not be read"/"not measured", the three
+day-state legend entries, the dst_ip measured zero with its reason, both coverage figures, the
+truncation notice, `ABSENCE_CLAIM`. Not one moved to a tooltip.
+
+⛔ **THE BANNER IS NOT TAB-LOCAL.** All eleven reads run on every tab and every failure is reported
+above the strip — a banner rendering only on the tab owning the broken widget would be this feature's
+signature bug wearing a tab. Verified by rendering all three tabs with each of the nine banner-able
+reads broken in turn.
+
+⛔ **THE SIDE-BY-SIDE BREAKDOWN WAS ONLY ALLOWED BECAUSE THE HAZARD WAS MEASURED FIRST: both axes
+total the SAME 15 hit rows**, since every row carries both a `device_id` and a `matched_field`. Added
+they give 30 — twice the truth — and lining up `src_ip` 93% against `TSR_EKM` 47% compares two
+different questions. `PARTITION_NOTE` states that cause above the pair, each column keeps its own
+total, and there is no shared frame, max or stretch. The layout would have been refused otherwise.
+
+⛔ **WHAT IS STILL NOT VERIFIED ON PRODUCTION** — unchanged in kind from v2.242.0 and v2.243.0, and
+now covering three: the figures were measured against production data and the tabs have never been
+opened against it.
+
 ### Phase 4 — the retro sweep, as a real job
 What was hand-run and abandoned on 2026-11-27 becomes a `background_jobs` type (that table already
 has progress, `progress_at` and a reaper). One day per batch, bounded by a statement timeout.

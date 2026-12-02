@@ -43,6 +43,7 @@
 // 0 — whenever the total could not be read, because a share of a total nobody
 // could read is not a small share.
 
+import Disclosure from '../ui/Disclosure';
 import EmptyState from '../ui/EmptyState';
 import NotMeasured, { NotMeasuredBar } from '../ui/NotMeasured';
 import { CHART_TITLE_STYLE } from '../ui/chartGrammar';
@@ -355,7 +356,7 @@ export function MatchAxis({ axis, showClaim = true }) {
               + 'than a statement that nothing matched.'
           }
         />
-        {showClaim ? <p style={CLAIM_STYLE}>{axis.claim}</p> : null}
+        {showClaim ? <AxisClaim claim={axis.claim} /> : null}
       </div>
     );
   }
@@ -434,8 +435,8 @@ export function MatchAxis({ axis, showClaim = true }) {
         </p>
       ) : (
         <p style={CAPTION_STYLE}>
-          This breakdown is taken by field, so it cannot say how many matches belong to a
-          firewall outside the inventory. The breakdown by firewall answers that.
+          Taken by field, so it cannot say how many matches belong to a firewall outside the
+          inventory — the breakdown by firewall answers that.
         </p>
       )}
 
@@ -464,8 +465,41 @@ export function MatchAxis({ axis, showClaim = true }) {
         </p>
       ) : null}
 
-      {showClaim ? <p style={CLAIM_STYLE}>{axis.claim}</p> : null}
+      {showClaim ? <AxisClaim claim={axis.claim} /> : null}
     </div>
+  );
+}
+
+/**
+ * ⛔ THE CLAIM IS BEHIND A TOGGLE, AND THE SUMMARY STATES ITS CONCLUSION.
+ *
+ * `MATCH_AXIS_CLAIM` is 597 characters and three of its four clauses are the
+ * MECHANISM of a coverage gap — "hostname matching only sees firewalls whose
+ * logs carry a hostname", "Palo Alto records a URL only for a blocked or an
+ * alerted request", "reported separately and never averaged into one". Those
+ * were one of THREE wordings of one measured fact on this page;
+ * `IndicatorCoverageNote` is the single home where the two figures are stated,
+ * so repeating the reasoning here made the card mostly prose on the surface
+ * whose complaint was that there was too much of it.
+ *
+ * ⛔ WHAT A READER WHO NEVER OPENS IT STILL SEES, which is the test
+ * `components/ui/Disclosure.js` sets: the summary states the conclusion the
+ * paragraph argues ("a group with no matches is not a measurement that nothing
+ * reached the fleet"); every measured zero still carries its own `measured
+ * zero` marker and its own reason; the unattributed figure is still printed as
+ * a tri-state count OUTSIDE this block, so the claim's fourth clause is not the
+ * only place that row is disclosed; and every ⚠ incompleteness line is still on
+ * screen. Nothing in here changes how a number above it must be read.
+ */
+const CLAIM_SUMMARY = 'Why a group with no matches is not a measurement that nothing reached the fleet';
+
+// ⛔ MODULE TOP LEVEL, NEVER NESTED — CLAUDE.md's first React Critical Rule.
+function AxisClaim({ claim }) {
+  if (typeof claim !== 'string' || claim.trim() === '') return null;
+  return (
+    <Disclosure summary={CLAIM_SUMMARY}>
+      <p style={{ margin: 0 }}>{claim}</p>
+    </Disclosure>
   );
 }
 
@@ -483,6 +517,80 @@ function claimsOf(axes) {
   }
   return out;
 }
+
+/**
+ * ⛔ THE SENTENCE THAT PAYS FOR THE SIDE-BY-SIDE LAYOUT, AND IT IS MEASURED
+ * RATHER THAN CAUTIOUS.
+ *
+ * The two axes are TWO PARTITIONS OF ONE SET, not two measurements: every row of
+ * `indicator_hits` carries both a `device_id` and a `matched_field`, so the same
+ * hit is counted once on each axis. Measured by running `summariseMatchAxis`
+ * over the real 2026-12-02 production rows — **both axes total 15**, with
+ * per-axis shares (field 0.93 / 0.07 / 0 against firewall 0.47 / 0.47 / 0.07).
+ * So:
+ *
+ *   * ADDING them gives 30, which is twice the truth; and
+ *   * LINING THEM UP row by row is meaningless — `src_ip` at 93% of its own
+ *     total sits beside `TSR_EKM` at 47% of the same 15 matches, and the two
+ *     percentages answer different questions.
+ *
+ * Stacked, nothing invited either error. ABREAST, BOTH ARE ONE GLANCE AWAY, so
+ * the refusal this component already makes in its arithmetic (`shareNote` is
+ * always a share of ONE axis's own total; `coverageNote().blended` is always
+ * null) has to become VISIBLE. It renders only when BOTH axes are supplied —
+ * with one on screen there is nothing to add it to — and it is never collapsed,
+ * because it changes how the numbers beside it must be read.
+ */
+export const PARTITION_NOTE =
+  'The same recorded matches, grouped two ways: every match carries both a firewall and a '
+  + 'matched field, so these two groupings count the same matches and may not be added '
+  + 'together or compared row by row.';
+
+/**
+ * ⛔ A FLEX BASIS, NOT A MEDIA QUERY, AND THAT IS WHAT KEEPS THIS OUT OF THE NAV
+ * RAIL'S WAY. `lib/navLayout.js` owns 1024 and 1280 and `app/globals.css`
+ * carries no copy of either, because a second copy would fork them AND measure
+ * the viewport differently from the `innerWidth` the nav script reads. A flex
+ * basis declares no threshold at all: two columns sit abreast exactly while two
+ * of them fit, and wrap to full width when they do not. `AxisRow` one function
+ * up already works this way and its comment states the same reason.
+ *
+ * ⛔ AND IT SIDESTEPS THE `auto-fit` BAN RATHER THAN ARGUING WITH IT. CLAUDE.md
+ * forbids `auto-fit` for tile rows because it orphans the last tile at some
+ * width; with n=2 it provably cannot, but a reader meeting `auto-fit` here would
+ * have to reconstruct that exemption. Wrapping on a basis needs no exemption.
+ *
+ * ⛔ 380px IS MEASURED, NOT PICKED: it is the narrowest column at which the
+ * TALLER of the two axes stops getting taller. In Chromium against the real
+ * globals.css, the field axis (the worse case — longer labels and an extra
+ * caption) renders 402px tall from 380px through 500px and then GROWS as it
+ * narrows: 420px at 370, 480px at 300. The firewall axis's own knee is 350. Two
+ * columns narrower than the worse-case knee would cost more height than standing
+ * them abreast saves, which is the whole point of the change. Measured outcome
+ * at a 1,152px card: 720px stacked -> 523px abreast, and they wrap back to full
+ * width at a 790px container (2*380 + the 32px gutter = 792).
+ */
+const AXIS_COLUMN = { flex: '1 1 380px', minWidth: 0 };
+
+/**
+ * ⛔ THE GUTTER IS SPACE, AND IT IS WIDER THAN THE GAP INSIDE EITHER COLUMN ON
+ * PURPOSE — `--s6` (32px) against the `--s2`/`--s3` rhythm within an axis. A
+ * NARROW gutter is what makes two columns read as one chart in two halves, which
+ * is the misreading this layout must not create; the Overview band makes the
+ * same call ("A DIVIDER IS MADE OF SPACE, NOT INK"), and for the same reason it
+ * is not a rule: a hairline between two bar groups would read as a shared axis.
+ *
+ * ⛔ `flex-start`, SO THE BOTTOM EDGE IS RAGGED. Stretching the shorter column
+ * to the taller one's height would box the pair into one frame — the v2.222.0
+ * call, where equal heights were buying tidiness with empty space. Here the cost
+ * would be worse than empty space: a shared frame implies a shared scale.
+ */
+const AXIS_ROW = {
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'flex-start',
+  gap: 'var(--s6)',
+};
 
 /**
  * @param {object|null} byField     a `summariseMatchAxis(rows, {axis:'field'})` result.
@@ -505,15 +613,33 @@ export default function IndicatorMatchBreakdown({ byField, byFirewall }) {
       />
     );
   }
+  const pair = !!byField && !!byFirewall;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s5)' }}>
-      {/* ⛔ THE FIELD AXIS FIRST. It is the honesty view: which axis produced
-          evidence at all, and therefore whether a silence on the other one is
-          a result or a coverage gap. */}
-      {byField ? <MatchAxis axis={byField} showClaim={false} /> : null}
-      {byFirewall ? <MatchAxis axis={byFirewall} showClaim={false} /> : null}
+      {/* ⛔ BEFORE EITHER GROUPING, NOT UNDER THEM. It says what the two columns
+          are to each other, so it has to be read before they are — and it is
+          the price of standing them abreast at all. See PARTITION_NOTE. */}
+      {pair ? <p style={CLAIM_STYLE}>{PARTITION_NOTE}</p> : null}
+
+      <div style={AXIS_ROW}>
+        {/* ⛔ THE FIELD AXIS FIRST, which abreast means LEFTMOST and still means
+            first. It is the honesty view: which axis produced evidence at all,
+            and therefore whether a silence on the other one is a result or a
+            coverage gap. ⛔ EACH COLUMN KEEPS ITS OWN TITLE AND ITS OWN STATED
+            TOTAL — `MatchAxis` renders both, unchanged — because those are what
+            tell a reader the two columns have different subjects and no shared
+            denominator. Nothing here introduces a shared axis, a shared maximum
+            or a frame around the pair. */}
+        {byField ? (
+          <div style={AXIS_COLUMN}><MatchAxis axis={byField} showClaim={false} /></div>
+        ) : null}
+        {byFirewall ? (
+          <div style={AXIS_COLUMN}><MatchAxis axis={byFirewall} showClaim={false} /></div>
+        ) : null}
+      </div>
+
       {claimsOf([byField, byFirewall]).map((claim) => (
-        <p key={claim.slice(0, 40)} style={CLAIM_STYLE}>{claim}</p>
+        <AxisClaim key={claim.slice(0, 40)} claim={claim} />
       ))}
     </div>
   );

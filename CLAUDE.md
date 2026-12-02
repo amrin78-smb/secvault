@@ -215,6 +215,17 @@ printed inside it, and nothing was scheduled to go back.
   AND THAT EXERCISE FAILED IT IN TWO WAYS, BOTH FIXED IN v2.242.0 (see the block at the end of this
   entry); **v2.243.0 THEN ADDED CHARTS AND A PER-INDICATOR DRILL-DOWN THAT WERE IN NO PHASE AT ALL**
   (roadmap row 83); `cidr` IS MEASURED AND DEFERRED (roadmap row 75); PHASES 4-5 ARE PROPOSAL ONLY.**
+  ⛔ **AND v2.244.0 IS THE LESSON THAT HONESTY AND LEGIBILITY ARE NOT THE SAME PROPERTY.** v2.243.0
+  satisfied every rule in this file — every chart that could not be read said so, out loud, never in
+  a tooltip — and the user's verdict on the result was *"poorly presented. Too much text. Too much
+  scrolling down."* Measured: **6,167px / 6.9 screens, 21 paragraphs, 75% of all text explanatory
+  prose, and the list of indicators starting on the FOURTH screen of a page called Indicators**, with
+  the v2.242.0 sources collapse sitting at position 8. **A page nobody reads to the bottom carries no
+  caveats at all**, so stacking qualifications is not a conservative choice — past some density it is
+  the same failure as omitting them, reached from the other side. Fixed by three `?tab=` views plus
+  moving the longer justification one click away (never into a hover), NOT by deleting a sentence:
+  every failure, gap and absence claim is still rendered, and a test asserts each is outside a
+  `<details>`. Overview is now 2,017px / 2.24 screens.
   ⛔ **v2.243.0 IS A DIFFERENT FAILURE OF THIS LIST FROM THE SEVEN BELOW, AND WORTH DISTINGUISHING:
   not a phase whose status went stale, but a SCREEN NO PHASE EVER NAMED.** The user asked for
   visualisation and drill-down and asked whether it was "already planned in one of the phases" — it

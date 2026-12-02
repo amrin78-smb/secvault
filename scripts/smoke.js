@@ -234,14 +234,72 @@ const STATIC_ROUTES = [
   // ⛔ NOT the page's own `<h2>`. "Matches per day" and "Where these matches
   // were recorded" are written by the page itself, so either would pass with
   // both widgets rendering nothing — the blank-body shape, one level in.
+  // ⛔ ONE ENTRY PER TAB SINCE v2.244.0, AND THE SWEEP WOULD HAVE PASSED OVER A
+  // DEAD TAB WITHOUT THEM. `/indicators` became three `?tab=` views, and the
+  // markers above were written when it was one stack: measured by rendering the
+  // real page, 'being matched at ingest' is ABSENT from the default (overview)
+  // tab because `IndicatorSources` now lives on `?tab=watchlist`. A sweep that
+  // only ever requests `/indicators` therefore proves ONE of the three views
+  // renders and says nothing about the other two — which is the blank-body
+  // shape this harness exists for, one level up from the one it was built for.
+  //
+  // ⛔ EVERY MARKER BELOW COMES FROM SERVER-COMPUTED PROPS AND NONE IS A PAGE
+  // `<h2>`. "Matches per day", "Where these matches were recorded", "Recorded
+  // matches" and "Where these indicators came from" are all written by the page
+  // itself, so any of them would pass with the widget beneath it rendering
+  // nothing. They are deliberately not used.
   {
     path: '/indicators',
     altMarkers: [
       'is not part of the',
       'No indicator is on the watchlist',
     ],
+    // The coverage panel (`coverageNote` -> IndicatorCoverageNote).
     markers: ['What this watchlist can see'],
-    alsoMarkers: ['being matched at ingest', 'Matches by matched field'],
+    // ⛔ `MatchAxis` renders this title in EVERY state it has, including its own
+    // "could not be computed" panel — which is why it is the breakdown rather
+    // than the trend: the trend legitimately renders a sentence instead of a
+    // chart when nothing has ever been on the watchlist, so a chart-internal
+    // marker would fail on a fresh install for a reason that is not a bug.
+    alsoMarkers: ['Matches by matched field'],
+  },
+  {
+    path: '/indicators?tab=watchlist',
+    altMarkers: [
+      'is not part of the',
+      'No indicator is on the watchlist',
+    ],
+    // `summariseSources` -> IndicatorSources. The v2.120.0 server->client prop
+    // shape this harness was written for, and not satisfiable by the shell.
+    markers: ['being matched at ingest'],
+    // ⛔ NO SECOND REQUIRED MARKER FOR THE TABLE, AND THAT GAP IS STATED RATHER
+    // THAN PAPERED OVER WITH A BRITTLE ONE. This tab renders two independent
+    // sections, which is exactly what `alsoMarkers` exists for — but
+    // `IndicatorTable` offers no stable server-computed string: its pager label
+    // is the bare word "indicators" (which appears all over this page), its
+    // range is data-dependent ("1–25 of 1,266" moves with the Tor feed), its
+    // column headers are static markup that would survive an empty tbody, and
+    // its "Add indicator" control is gated on `canWrite`. A marker that cries
+    // wolf gets waived and the check stops happening, so the table's render is
+    // left to `tests/indicatorSurface.test.js` and
+    // `tests/indicatorsPageWindow.test.js`, which render it WITH a query string.
+    // If a stable sentence ever lands in that component, add it here.
+  },
+  {
+    path: '/indicators?tab=matches',
+    altMarkers: [
+      'is not part of the',
+      // ⛔ THE MEASURED-EMPTY PAGE IS A SEPARATE COMPLETE RENDER, not a third way
+      // to satisfy `markers`. `ABSENCE_CLAIM` opens with this, and it cannot
+      // appear on the populated page, so it can never short-circuit a real one.
+      'No match has been recorded',
+    ],
+    // `rows.length` straight from `listRecentHits` -> IndicatorHitList's scope
+    // line. ⛔ Deliberately NOT 'could not be read': the error banner renders
+    // above the tab strip on EVERY tab, so a failure in an unrelated read would
+    // match it, short-circuit `altMarkers` and let the sweep pass without ever
+    // checking that the hit list rendered.
+    markers: ['most recent recorded matches'],
   },
   { path: '/reports', markers: ['Point-in-time PDFs you can hand to an auditor'] },
   { path: '/devices', markers: ['Firewalls sending syslog from an address that is not in the inventory', 'Add firewall'] },

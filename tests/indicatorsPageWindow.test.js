@@ -28,6 +28,16 @@
 // believing a comment, a `RISK_MARK[tier]` check matching the marker's own
 // text). So this renders the component tree and reads the OUTCOME.
 //
+// ⛔ EVERY RENDER BELOW THAT IS ABOUT THE WATCHLIST TABLE NAMES `tab:
+// 'watchlist'`, AND THAT IS NOT BOILERPLATE. /indicators became three tabs in
+// v2.244.0 (lib/indicatorTabs.js) and the paged table, its filters, its
+// stale-page sentence and the sources panel all live on the second one; Overview
+// is the default. A render that did not name the tab would assert
+// `doesNotMatch(/No indicator has been added/)` over a page that never rendered
+// the table at all — vacuously green, which is the shape of guard this whole
+// file exists to refuse. The headline tiles and the error banner are NOT
+// tab-local and are asserted without a tab, deliberately.
+//
 // ⛔ WHY ITS OWN FILE RATHER THAN tests/indicatorSurface.test.js'S HARNESS.
 // That harness calls `Page()` with no arguments and its `listIndicators` stub
 // returns one fixed result whatever window is asked for, so a stale page cannot
@@ -404,7 +414,7 @@ describe('the harness loaded the real page', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 describe('⛔ a bookmarked page past the end never renders as an empty watchlist', () => {
   it('⛔ ?page=60 over 1,266 indicators renders ROWS and SAYS the page is gone', async () => {
-    const { text } = await renderWith({ page: '60' });
+    const { text } = await renderWith({ page: '60', tab: 'watchlist' });
 
     // ⛔ THE SENTENCE. Without it the mutation that computes the note and never
     // renders it is invisible — measured: 193 of 193 tests stayed green.
@@ -427,14 +437,15 @@ describe('⛔ a bookmarked page past the end never renders as an empty watchlist
   });
 
   it('⛔ the exact total is still printed, so the pager cannot imply 16 rows are all of it', async () => {
-    const { text } = await renderWith({ page: '60' });
-    assert.match(text, /1,266/, 'the exact total is missing from the range label');
+    const { text } = await renderWith({ page: '60', tab: 'watchlist' });
+    assert.match(text, /1–25 of 1,266|1-25 of 1,266|of 1,266/,
+      'the exact total is missing from the range label');
     assert.doesNotMatch(text, /could not be counted/,
       'the count was read perfectly on the re-read and must not be reported unreadable');
   });
 
   it('⛔ an ordinary first page says NOTHING about a stale page', async () => {
-    const { text, pageWindows } = await renderWith(undefined);
+    const { text, pageWindows } = await renderWith({ tab: 'watchlist' });
     assert.doesNotMatch(text, /was requested and there is no page/,
       'a page that exists must not carry a notice about one that does not — a warning '
       + 'that fires when nothing is wrong is one an operator learns to ignore');
@@ -444,7 +455,7 @@ describe('⛔ a bookmarked page past the end never renders as an empty watchlist
   });
 
   it('⛔ a page that exists renders it, rather than being clamped to the first', async () => {
-    const { text, pageWindows } = await renderWith({ page: '3' });
+    const { text, pageWindows } = await renderWith({ page: '3', tab: 'watchlist' });
     assert.deepEqual(pageWindows, [{ limit: 25, offset: 50, matched: null }],
       'page 3 at 25 a page is offset 50; routing the first read through pageWindow '
       + 'before a total is known would have served offset 0 and called it page 3');
@@ -453,7 +464,7 @@ describe('⛔ a bookmarked page past the end never renders as an empty watchlist
   });
 
   it('⛔ the page size the operator chose survives the clamp', async () => {
-    const { text, pageWindows } = await renderWith({ page: '60', limit: '100' });
+    const { text, pageWindows } = await renderWith({ page: '60', limit: '100', tab: 'watchlist' });
     assert.equal(pageWindows[0].limit, 100, 'the requested page size must reach the read');
     assert.match(text, /Page 13 is the last page/,
       '1,266 rows at 100 a page is 13 pages — clamping against the default page size '
@@ -461,7 +472,7 @@ describe('⛔ a bookmarked page past the end never renders as an empty watchlist
   });
 
   it('⛔ a FAILED read is still a failed read, with no stale sentence invented', async () => {
-    const { text } = await renderWith({ page: '60' }, { fail: true });
+    const { text } = await renderWith({ page: '60', tab: 'watchlist' }, { fail: true });
     assert.match(text, /could not be read|unreadable/i,
       'the failure must be bannered');
     assert.doesNotMatch(text, /was requested and there is no page/,
@@ -477,7 +488,7 @@ describe('⛔ a bookmarked page past the end never renders as an empty watchlist
 // ─────────────────────────────────────────────────────────────────────────────
 describe('⛔ the page discloses what its figures are computed over', () => {
   it('⛔ a filtered table says the figures above it are NOT narrowed', async () => {
-    const { text } = await renderWith({ state: 'armed' });
+    const { text } = await renderWith({ state: 'armed', tab: 'watchlist' });
     assert.match(text, /narrowing this table/,
       'a reader comparing the headline count with a short table has nothing telling '
       + 'them the two are over different sets');
@@ -485,12 +496,12 @@ describe('⛔ the page discloses what its figures are computed over', () => {
   });
 
   it('⛔ an UNFILTERED table carries no such note', async () => {
-    const { text } = await renderWith(undefined);
+    const { text } = await renderWith({ tab: 'watchlist' });
     assert.doesNotMatch(text, /narrowing this table/);
   });
 
   it('⛔ DEFECT 1: the range is stated, so 25 rows can never read as 1,266', async () => {
-    const { text } = await renderWith(undefined);
+    const { text } = await renderWith({ tab: 'watchlist' });
     assert.match(text, /1–25 of 1,266|1-25 of 1,266/,
       'the pager range is missing — this is the silent-truncation defect, which on '
       + 'production showed 500 of 1,267 rows with nothing saying so');
@@ -508,7 +519,7 @@ describe('⛔ the page discloses what its figures are computed over', () => {
   });
 
   it('⛔ the sources panel renders ABOVE the table, which is the collapse', async () => {
-    const { markup } = await renderWith(undefined);
+    const { markup } = await renderWith({ tab: 'watchlist' });
     const sources = markup.indexOf('Where these indicators came from');
     const table = markup.indexOf('The watchlist');
     assert.ok(sources > -1, 'the sources section is missing');

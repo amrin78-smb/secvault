@@ -103,6 +103,14 @@ let TrendMod = null;
 let Breakdown = null;
 let BreakdownMod = null;
 let Detail = null;
+// ⛔ THE OTHER THREE WIDGETS ON THIS SURFACE ARE MOUNTED HERE TOO (wave 3),
+// because the question "which sentences may be collapsed" is a property of the
+// WHOLE surface rather than of the trend. tests/indicatorSurface.test.js mounts
+// these against the page and pins their figures; what this file adds is the
+// visible-vs-behind-a-toggle split, which only a reader of the markup can make.
+let CoverageNote = null;
+let Sources = null;
+let HitList = null;
 let loadError = null;
 
 try {
@@ -116,6 +124,9 @@ try {
   BreakdownMod = require('../components/indicators/IndicatorMatchBreakdown');
   Breakdown = BreakdownMod.default;
   Detail = require('../components/indicators/IndicatorDetail').default;
+  CoverageNote = require('../components/indicators/IndicatorCoverageNote').default;
+  Sources = require('../components/indicators/IndicatorSources').default;
+  HitList = require('../components/indicators/IndicatorHitList').default;
 } catch (err) {
   // ⛔ A FAILURE, NEVER A SKIP. A suite that quietly stops checking is the same
   // shape of problem as the bugs it covers.
@@ -659,6 +670,11 @@ describe('⛔ the watchlist-size line never says "armed", and never claims a pas
       for (const x of titlesOf(render(React.createElement(Trend, { series: s })))) {
         assert.equal(x.toLowerCase().includes('armed'), false);
       }
+      // ⛔ AND THE COLLAPSED HALF TOO. `textOf` already reads inside a
+      // <details>, so this is belt-and-braces on the function directly — the
+      // word must not reappear in the half a reader has to click for.
+      assert.equal(String(TrendMod.watchlistLimits(s) || '').toLowerCase().includes('armed'),
+        false, 'the mechanism paragraph may not say "armed" either');
     }
   });
 
@@ -667,21 +683,49 @@ describe('⛔ the watchlist-size line never says "armed", and never claims a pas
     assert.ok(sentence, 'the figure must be stated, not merely carried');
     // The number may only appear inside the clause that qualifies it.
     assert.match(sentence, /1,266 of the indicators on today's watchlist had been added by/);
+    // ⛔ THE REFUSAL TRAVELS WITH THE FIGURE AND IS NEVER COLLAPSED. A reader
+    // who opens nothing must not be able to take 1,266 as a measurement of
+    // 1 December, so both of these stay in the VISIBLE sentence; only the
+    // mechanism below them moved behind a toggle (wave 3).
     assert.match(sentence, /as it stands today/);
     assert.match(sentence, /not what was on it then/);
-    // The two directions of error, both named.
-    assert.match(sentence, /deleted since leaves no trace/);
-    assert.match(sentence, /switched on or had lapsed on a past day is recorded nowhere/);
-    assert.match(sentence, /not figures for what was being matched on those days/);
   });
 
-  it('⛔ no past-tense claim about the SIZE of the list on a day', () => {
-    for (const s of [series(), series({ rows: [] }), series({ days: 400 })]) {
-      const sentence = TrendMod.watchlistSentence(s) || '';
-      // "1,266 were on the watchlist", "1,266 indicators were watched", etc.
-      assert.equal(/[\d,]+\s+(?:indicators?\s+)?(?:were|was)\b/.test(sentence), false,
-        `a size in the past tense claims a measurement nobody has: ${sentence}`);
-      assert.equal(/on the watchlist (?:on|that) (?:that )?day/.test(sentence), false, sentence);
+  it('⛔ the two directions of error are still NAMED, in watchlistLimits', () => {
+    // ⛔ WHY THIS IS A SECOND FUNCTION RATHER THAN A SHORTER PARAGRAPH. The
+    // figure is neither an upper nor a lower bound, and both reasons are real
+    // (measured: the Phase 3 plant was created 2026-12-01 and removed
+    // 2026-12-02, so 2026-12-01 reports 1,266 where 1,267 were genuinely on the
+    // list). Dropping them would be shortening a measurement away; they are
+    // MECHANISM, so they are collapsed rather than deleted.
+    const limits = TrendMod.watchlistLimits(series());
+    assert.ok(limits, 'the mechanism must still be stated somewhere');
+    assert.match(limits, /deleted since leaves no trace/, 'the under-count direction');
+    assert.match(limits, /switched on or had lapsed on a past day is recorded nowhere/,
+      'the over-count direction');
+    assert.match(limits, /neither an upper nor a lower bound/);
+  });
+
+  it('⛔ there is no mechanism paragraph when there is no figure to qualify', () => {
+    // An unreadable ramp makes `watchlistSentence` itself the disclosure, and it
+    // renders in FULL and VISIBLE because it is a failed read. A mechanism
+    // paragraph beside it would describe a figure that is not on screen.
+    assert.equal(TrendMod.watchlistLimits(series({ armedCounts: null })), null);
+  });
+
+  it('⛔ no past-tense claim about the SIZE of the list on a day — in EITHER half', () => {
+    // ⛔ THE GUARD WALKS BOTH FUNCTIONS. Splitting the statement in two would
+    // otherwise have halved this check's reach without failing it, which is the
+    // shape of regression this file exists to catch.
+    for (const s of [series(), series({ rows: [] }), series({ days: 400 }),
+      series({ armedCounts: null })]) {
+      for (const sentence of [TrendMod.watchlistSentence(s) || '',
+        TrendMod.watchlistLimits(s) || '']) {
+        // "1,266 were on the watchlist", "1,266 indicators were watched", etc.
+        assert.equal(/[\d,]+\s+(?:indicators?\s+)?(?:were|was)\b/.test(sentence), false,
+          `a size in the past tense claims a measurement nobody has: ${sentence}`);
+        assert.equal(/on the watchlist (?:on|that) (?:that )?day/.test(sentence), false, sentence);
+      }
     }
   });
 
@@ -726,9 +770,36 @@ describe('⛔ three absences, three wordings, three first steps', () => {
     const t = textOf(markup);
     assert.match(t, /No match has been recorded in this window/);
     assert.match(t, /measured absence of recorded matches on those days/);
-    assert.match(t, /only some firewalls forward hostname-bearing logs/);
+    // ⛔ THE REFUSAL STAYS; THE COVERAGE FIGURES MOVED TO THEIR ONE HOME.
+    // "it is not a statement about what reached the fleet" is what stops this
+    // sentence reading as an all-clear, and it is a REFUSAL — it needs no
+    // figure to be true, so it stays here. The measured reason WHY (how many
+    // firewalls forward a hostname) is `IndicatorCoverageNote`'s, and the next
+    // assertion is what stops a fourth wording of it growing back here.
+    assert.match(t, /not a statement about what reached the fleet/);
     // ⛔ STILL DRAWN: the ticks are the evidence that the matcher ran.
     assert.equal(barsIn(markup), 2);
+  });
+
+  it('⛔ the trend states the coverage caveat NOWHERE — it has exactly one home', () => {
+    // Wave 3: the same measured fact was worded three different ways on this
+    // page (here, in the breakdown's claim, and in the coverage panel), so a
+    // reader met three versions of one sentence and none of them carried the
+    // figures. `IndicatorCoverageNote` is the single home. This asserts the
+    // OUTCOME — that no copy renders from this component in any branch — rather
+    // than that a particular string was deleted from a particular line.
+    for (const s of [series(), series({ rows: [] }), series({ rows: null }),
+      series({ days: 400 }), series({ armedCounts: null })]) {
+      const markup = render(React.createElement(Trend, { series: s }));
+      const hay = `${textOf(markup)} ${titlesOf(markup).join(' ')}`.toLowerCase();
+      for (const copy of ['hostname-bearing', 'plain-allow', 'of 17 firewalls',
+        'forward url logs', 'every traffic row carries']) {
+        assert.equal(hay.includes(copy), false,
+          `the trend grew a copy of the coverage caveat ("${copy}"). It belongs in `
+          + 'IndicatorCoverageNote, where the two figures are stated separately and '
+          + 'never averaged — three wordings of one fact is what wave 3 removed');
+      }
+    }
   });
 
   it('a request fault is the engine\'s own sentence, not a chart of nothing', () => {
@@ -1216,6 +1287,31 @@ describe('⛔ nothing these surfaces render may read as an all-clear', () => {
       ENGINE.summariseMatchAxis(null, { axis: 'field' })]) {
       out.push(render(React.createElement(Breakdown, { byField: a, byFirewall: a })));
     }
+    // ⛔ AND THE THREE WIDGETS WAVE 3 SHORTENED. Trimming prose is exactly when
+    // a reassuring word gets written by accident — a shorter sentence is easier
+    // to make sound calm — so the ban sweeps the rewritten surfaces too, in
+    // every state they have, including their collapsed halves (`textOf` reads
+    // inside a <details>) and their hover text.
+    for (const coverage of [COVERAGE_FIXTURE(), undefined, null,
+      ENGINE.coverageNote({ hostnameDevices: null, ipDevices: null, totalDevices: null }),
+      ENGINE.coverageNote({ hostnameDevices: 0, ipDevices: 0, totalDevices: 17 })]) {
+      out.push(render(React.createElement(CoverageNote, {
+        coverage, claim: ENGINE.WATCHLIST_CLAIM,
+      })));
+    }
+    for (const summary of [SOURCES_FIXTURE(), SOURCES_FIXTURE({ partial: true }),
+      SOURCES_FIXTURE({ sources: [] }), SOURCES_FIXTURE({ unreadable: true }), null]) {
+      out.push(render(React.createElement(Sources, { summary, claim: ENGINE.WATCHLIST_CLAIM })));
+    }
+    const hitRows = HITS_FIXTURE();
+    for (const [hits, summary] of [[hitRows, ENGINE.summariseHits(hitRows)],
+      [hitRows, { ...ENGINE.summariseHits(hitRows), truncated: true }],
+      [hitRows, { ...ENGINE.summariseHits(hitRows), unattributed: null }],
+      [[], ENGINE.summariseHits([])], [null, null]]) {
+      out.push(render(React.createElement(HitList, {
+        hits, summary, absenceClaim: ENGINE.ABSENCE_CLAIM,
+      })));
+    }
     return out;
   };
 
@@ -1268,17 +1364,26 @@ describe('⛔ only the MECHANISM is collapsed — every load-bearing sentence st
     // the sentence that stays and the paragraph that moves cannot tell the two
     // apart, and a guard that cries wolf gets waived.
     [/Every earlier day in this window is marked as not watched/, 'what a pre-boundary day carries'],
-    // the watchlist-size paragraph — the ONLY thing stopping a reader taking
-    // 1,266 as what was being matched on 1 December
+    // the watchlist-size FIGURE and its refusal — the ONLY thing stopping a
+    // reader taking 1,266 as what was being matched on 1 December
     [/1,266 of the indicators on today's watchlist had been added by/, 'the watchlist size'],
     [/as it stands today/, 'that it is today\u2019s list'],
     [/not what was on it then/, 'that it is not a past measurement'],
-    [/deleted since leaves no trace/, 'the under-count direction'],
-    [/switched on or had lapsed on a past day is recorded nowhere/, 'the over-count direction'],
     // the three-state legend
     [/Measured — an indicator existed/, 'the measured legend entry'],
     [/Not watched — nothing was on the watchlist yet/, 'the not-watched legend entry'],
     [/Could not be read — SecVault failed to read this day/, 'the unreadable legend entry'],
+  ];
+
+  // ⛔ THE OTHER SIDE OF THE SAME RULE (wave 3). A sentence that is MECHANISM
+  // must be collapsed rather than DELETED, and a test that only asserted "this
+  // is visible" would stay green if the tidy-up had thrown the mechanism away
+  // instead of moving it. Both halves, or the guard only covers one direction.
+  const COLLAPSED = [
+    [/deleted since leaves no trace/, 'the watchlist under-count direction'],
+    [/switched on or had lapsed on a past day is recorded nowhere/,
+      'the watchlist over-count direction'],
+    [/neither an upper nor a lower bound/, 'that the figure bounds nothing'],
   ];
 
   it('every load-bearing sentence renders where a reader cannot miss it', () => {
@@ -1290,6 +1395,17 @@ describe('⛔ only the MECHANISM is collapsed — every load-bearing sentence st
       assert.equal(re.test(hidden), false,
         `${what} is behind a disclosure — a reader who never opens it would draw a wrong `
         + 'conclusion from the numbers on screen');
+    }
+  });
+
+  it('⛔ and every collapsed sentence is STILL THERE, one click away', () => {
+    const markup = render(React.createElement(Trend, { series: series() }));
+    const visible = collapsedTextOf(markup);
+    const hidden = hiddenTextOf(markup);
+    for (const [re, what] of COLLAPSED) {
+      assert.match(hidden, re, `${what} was shortened AWAY rather than collapsed`);
+      assert.equal(re.test(visible), false,
+        `${what} is still on screen — it is mechanism, and the card was mostly prose`);
     }
   });
 
@@ -1339,6 +1455,481 @@ describe('⛔ only the MECHANISM is collapsed — every load-bearing sentence st
     // The marks themselves are never inside a disclosure.
     assert.equal(barsIn(hiddenTextOf(markup)), 0);
     assert.equal(barsIn(markup), 2);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 9c. THE SAME RULE ACROSS THE OTHER FOUR WIDGETS (wave 3).
+//
+// The page measured 6,167px with 21 paragraphs and 75% of its text was prose;
+// the user's words were "Too much text. Too much scrolling down." So one short
+// sentence stays visible per widget and the longer justification moved behind a
+// <details>. ⛔ THE DANGEROUS WAY TO DO THAT IS TO TAKE A CAVEAT WITH IT, which
+// is why this group exists: every sentence that changes how a number above it
+// must be READ is asserted to render where a reader who opens nothing still
+// meets it, and the sentences that merely explain WHY are asserted to still be
+// there, one click away, rather than deleted.
+//
+// ⛔ NOT A `title`, EVER. CLAUDE.md: "a coverage caveat behind a hover is one
+// most readers never meet", and a `title` is unreachable by touch and invisible
+// to a keyboard. `collapsedTextOf` reads rendered TEXT and never an attribute,
+// so a caveat demoted to a tooltip fails these assertions rather than passing
+// them — which is the outcome, not the mechanism.
+// ─────────────────────────────────────────────────────────────────────────────
+const COVERAGE_FIXTURE = () => ENGINE.coverageNote({
+  hostnameDevices: 7, ipDevices: 16, totalDevices: 17,
+});
+
+// Production as measured 2026-12-02: 1,266 indicators in two reachable groups —
+// the Tor bulk list, which has matched, and the one row a person typed in,
+// which has not. The second is the dangerous row: a chip reading "No match
+// recorded" beside a 0, which is the shape that reads as an all-clear.
+const SOURCE_ROWS = [
+  {
+    source: 'Tor Project bulk exit list', indicators: 1265, armed: 1265, expired: 0,
+    matchedIndicators: 5, hitRows: 9, totalMatches: 15, bulk: true, bulkUnknown: false,
+    matched: true, matchedUnknown: false, lastSeenAt: '2026-12-02T03:00:00.000Z',
+  },
+  {
+    source: null, indicators: 1, armed: 1, expired: 0, matchedIndicators: 0, hitRows: 0,
+    totalMatches: 0, bulk: false, bulkUnknown: false, matched: false, matchedUnknown: false,
+    lastSeenAt: null,
+  },
+];
+const SOURCES_FIXTURE = (over = {}) => ({
+  unreadable: false, partial: false, sourceCount: 2, indicators: 1266, armed: 1266,
+  sources: SOURCE_ROWS, ...over,
+});
+
+const HIT_ROW = (i) => ({
+  id: `h${i}`, indicator_id: 'i1', indicator_value: 'c2.example.com', device_id: 'd1',
+  device_name: 'TSR-TL', matched_field: 'url_hostname',
+  observed_value: `news${i}.c2.example.com`, hit_count: 3,
+  last_seen_at: '2026-11-30T00:00:00.000Z',
+});
+const HITS_FIXTURE = () => [HIT_ROW(1), HIT_ROW(2), HIT_ROW(3)];
+
+describe('⛔ the breakdown keeps every caveat on screen and collapses only the claim', () => {
+  it('⛔ the MEASURED ZERO keeps its figure and its marker visible', () => {
+    // dst_ip is a hard zero on this estate with no rows at all behind it, and
+    // it is the most informative number on the surface. Collapsed, it would be
+    // indistinguishable from a field nobody looked at.
+    const visible = collapsedTextOf(render(React.createElement(Breakdown, {
+      byField: byField(), byFirewall: byFirewall(),
+    })));
+    assert.match(visible, /Destination address/);
+    assert.match(visible, /0 matches/, 'the measured zero must be on screen, not behind a toggle');
+    assert.match(visible, /measured zero/, 'and it must say the zero was MEASURED');
+  });
+
+  it('⛔ every "could not be read" line is visible', () => {
+    const unreadMember = byFirewall([
+      { deviceId: 'd1', deviceName: 'TSR_EKM', matches: null, hitRows: null },
+      { deviceId: 'd2', deviceName: 'TSR-TL', matches: 7, hitRows: 4 },
+    ]);
+    const v1 = collapsedTextOf(render(React.createElement(Breakdown, { byFirewall: unreadMember })));
+    assert.match(v1, /Total not measured/);
+    assert.match(v1, /At least one figure in this breakdown could not be read/);
+
+    const unreadTotal = { ...byFirewall(), unattributed: null, unattributedRows: null };
+    assert.match(
+      collapsedTextOf(render(React.createElement(Breakdown, { byFirewall: unreadTotal }))),
+      /Matches not attributed to a managed firewall: not measured/
+    );
+
+    const refused = ENGINE.summariseMatchAxis(null, { axis: 'firewall' });
+    assert.match(
+      collapsedTextOf(render(React.createElement(Breakdown, { byFirewall: refused }))),
+      /This breakdown could not be computed/
+    );
+
+    const unnamed = byFirewall([...FIREWALL_ROWS, { matches: 4, hitRows: 2 }]);
+    assert.match(
+      collapsedTextOf(render(React.createElement(Breakdown, { byFirewall: unnamed }))),
+      /could not be identified/
+    );
+
+    const odd = byField([...FIELD_ROWS, { matchedField: 'dns_qname', matches: 2, hitRows: 1 }]);
+    assert.match(
+      collapsedTextOf(render(React.createElement(Breakdown, { byField: odd }))),
+      /Shown under its raw name/
+    );
+  });
+
+  it('⛔ the unattributed figure is visible even at zero', () => {
+    // Today it IS zero, which is exactly why collapsing it would never be
+    // noticed until the day it was not — a NULL device_id is an unmanaged
+    // firewall whose traffic matched an indicator, which is a finding.
+    assert.match(
+      collapsedTextOf(render(React.createElement(Breakdown, { byFirewall: byFirewall() }))),
+      /Matches not attributed to a managed firewall: 0/
+    );
+  });
+
+  it('⛔ the CLAIM is behind a toggle whose summary states its conclusion', () => {
+    const markup = render(React.createElement(Breakdown, {
+      byField: byField(), byFirewall: byFirewall(),
+    }));
+    const needle = ENGINE.MATCH_AXIS_CLAIM.slice(0, 60);
+    assert.ok(hiddenTextOf(markup).includes(needle),
+      'the claim was shortened AWAY rather than collapsed');
+    assert.equal(collapsedTextOf(markup).includes(needle), false,
+      'three of its four clauses are the coverage mechanism, whose one home is the '
+      + 'coverage panel — repeating the reasoning here made the card mostly prose');
+    assert.match(collapsedTextOf(markup),
+      /Why a group with no matches is not a measurement that nothing reached the fleet/,
+      'a reader who never opens it must already have been told what it argues');
+  });
+
+  it('⛔ and the claim survives on the refusal path too', () => {
+    const markup = render(React.createElement(BreakdownMod.MatchAxis, {
+      axis: ENGINE.summariseMatchAxis(null, { axis: 'field' }),
+    }));
+    assert.ok(hiddenTextOf(markup).includes(ENGINE.MATCH_AXIS_CLAIM.slice(0, 60)));
+    assert.match(collapsedTextOf(markup), /This breakdown could not be computed/);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 9d. THE TWO AXES STAND ABREAST, AND THE WHOLE RISK IS ARITHMETIC.
+//
+// Measured in Chromium against the real globals.css at a 1,200px page: the
+// breakdown section went 864px -> 529px and the Overview tab 2,316px -> 1,867px
+// (2.57 -> 2.07 screens). That saving is only acceptable because the two columns
+// cannot start reading as comparable or additive, and THAT is what this group
+// pins — not the layout.
+//
+// ⛔ THE HAZARD IS MEASURED, NOT HYPOTHETICAL. Every `indicator_hits` row
+// carries both a `device_id` and a `matched_field`, so the same hit is counted
+// once on each axis: on the production fixtures BOTH AXES TOTAL 15. Adding them
+// gives 30, which is twice the truth, and lining `src_ip` (93% of its own total)
+// up against `TSR_EKM` (47% of the same 15) compares two different questions.
+// Stacked, nothing invited either error; abreast, both are one glance away.
+// ─────────────────────────────────────────────────────────────────────────────
+describe('⛔ abreast, the two axes may not read as comparable or additive', () => {
+  const pair = () => render(React.createElement(Breakdown, {
+    byField: byField(), byFirewall: byFirewall(),
+  }));
+
+  it('⛔ the two axes really do count the SAME matches — the premise, measured', () => {
+    // If this ever stops being true the refusal below is over-cautious rather
+    // than wrong, but it is the reason the refusal exists, so it is asserted
+    // rather than asserted about.
+    assert.equal(byField().total, 15);
+    assert.equal(byFirewall().total, 15);
+  });
+
+  it('⛔ the refusal is VISIBLE, never behind a toggle', () => {
+    const markup = pair();
+    const visible = collapsedTextOf(markup);
+    assert.match(visible, /The same recorded matches, grouped two ways/);
+    assert.match(visible, /may not be added/,
+      'a reader seeing two bar groups abreast will try to add them unless told not to');
+    assert.match(visible, /compared row by row/,
+      'and will try to line them up, which compares two different questions');
+    assert.match(visible, /every match carries both a firewall and a matched field/,
+      'the CAUSE has to be stated, or the refusal reads as arbitrary caution');
+    assert.equal(/The same recorded matches/.test(hiddenTextOf(markup)), false,
+      'it changes how the numbers beside it must be read, so it may never need a click');
+  });
+
+  it('⛔ and it is NOT rendered when only one axis is on screen', () => {
+    // With one grouping there is nothing to add it to or line it up against, and
+    // a refusal of an error nobody can make is noise that teaches a reader to
+    // skip the ones that matter.
+    for (const props of [{ byField: byField() }, { byFirewall: byFirewall() }]) {
+      const t = textOf(render(React.createElement(Breakdown, props)));
+      assert.equal(/The same recorded matches, grouped two ways/.test(t), false);
+    }
+    assert.ok(BreakdownMod.PARTITION_NOTE.length > 40, 'the note is suspiciously short');
+  });
+
+  it('⛔ each column keeps its OWN title and its OWN stated total', () => {
+    // These are what tell a reader the two columns have different subjects and
+    // no shared denominator. Abreast, they are the only thing doing that job
+    // besides the refusal above.
+    const visible = collapsedTextOf(pair());
+    assert.match(visible, /Matches by matched field/);
+    assert.match(visible, /Matches by firewall/);
+    assert.match(visible, /15 matches across 3 fields/);
+    assert.match(visible, /15 matches across 3 firewalls/);
+  });
+
+  it('⛔ NO SUMMED FIGURE APPEARS ANYWHERE — the arithmetic error itself', () => {
+    // The outcome, not the mechanism: 15 + 15 = 30 is the number a reader might
+    // arrive at, and no sentence, hover or figure this component renders may
+    // state it. Also checked at the one-axis and empty shapes, since a future
+    // pair-level total would most likely be added beside the refusal.
+    for (const markup of [pair(),
+      render(React.createElement(Breakdown, { byField: byField(), byFirewall: byFirewall([]) })),
+      render(React.createElement(Breakdown, { byField: byField() }))]) {
+      const hay = `${textOf(markup)} ${titlesOf(markup).join(' ')}`;
+      assert.equal(/\b30 matches\b/.test(hay), false,
+        'the two axes were summed: they partition ONE set of hits, so a total '
+        + 'across both is twice the truth');
+      assert.equal(/across both|combined total|in total across/i.test(hay), false,
+        'a pair-level total has no denominator — the two groupings share none');
+    }
+  });
+
+  it('⛔ nothing FRAMES the pair, because a frame implies a shared scale', () => {
+    // ⛔ A MECHANISM CHECK, SAID PLAINLY — `renderToStaticMarkup` produces no
+    // layout, so a browser is the only place the geometry above could be
+    // measured and it cannot be reproduced here. What IS checkable is the
+    // property whose ABSENCE the safety rests on: the container holding the two
+    // columns carries no border, no background and no shared axis, so the pair
+    // cannot render as one chart in two halves. Kept for the same reason the
+    // maxWidth guard above is kept — the alternative for a CSS property only a
+    // browser can evaluate is no guard at all.
+    const markup = pair();
+    const cols = markup.match(/flex:1 1 380px[^"]*/g) || [];
+    assert.equal(cols.length, 2, `expected exactly two axis columns, got ${cols.length}`);
+    for (const style of cols) {
+      assert.equal(/max-width/.test(style), false,
+        'a column capping its own width caps the track while its labels span the '
+        + 'container — the v2.243.1 defect, one layout over');
+    }
+    const row = /style="display:flex;flex-wrap:wrap;align-items:flex-start;gap:var\(--s6\)"/;
+    assert.match(markup, row,
+      'the pair must wrap on its own basis (no breakpoint to fork lib/navLayout.js\'s '
+      + '1024/1280), start-aligned so the bottom edge stays ragged, and gapped wider '
+      + 'than the rhythm inside either column');
+    // ⛔ AND IT DECLARES NO BREAKPOINT OF ITS OWN. A media query here would be a
+    // second copy of a width in a second language; a flex basis is a threshold
+    // the browser derives.
+    assert.equal(/@media/.test(markup), false);
+  });
+
+  it('⛔ the measured zero and every ⚠ line survive the new layout', () => {
+    // The layout change must not have cost anything on the "stays visible" list,
+    // and the dst_ip zero is the figure this surface exists to carry.
+    const visible = collapsedTextOf(pair());
+    assert.match(visible, /Destination address/);
+    assert.match(visible, /0 matches/);
+    assert.match(visible, /measured zero/);
+    assert.match(visible, /Matches not attributed to a managed firewall: 0/);
+    const partial = collapsedTextOf(render(React.createElement(Breakdown, {
+      byField: byField(),
+      byFirewall: byFirewall([
+        { deviceId: 'd1', deviceName: 'TSR_EKM', matches: null, hitRows: null },
+        { deviceId: 'd2', deviceName: 'TSR-TL', matches: 7, hitRows: 4 },
+      ]),
+    })));
+    assert.match(partial, /Total not measured/);
+    assert.match(partial, /At least one figure in this breakdown could not be read/);
+  });
+});
+
+describe('⛔ the coverage panel is the ONE home: figures outside, mechanism inside', () => {
+  // ⛔ THE PAGE DOES NOT WRAP THIS PANEL IN A DISCLOSURE OF ITS OWN, and that is
+  // a refusal recorded in app/(dashboard)/indicators/page.js: the two figures
+  // bound every number on the screen above them, so wrapping the panel would
+  // have hidden the visible half too. The compression therefore happens IN HERE,
+  // and this group is the line between the two halves.
+  it('⛔ both figures and the never-averaged line are VISIBLE', () => {
+    const visible = collapsedTextOf(render(React.createElement(CoverageNote, {
+      coverage: COVERAGE_FIXTURE(), claim: ENGINE.WATCHLIST_CLAIM,
+    })));
+    assert.match(visible, /Hostname indicators/);
+    assert.match(visible, /reaches 7 of 17 firewalls/);
+    assert.match(visible, /IP indicators/);
+    assert.match(visible, /reaches 16 of 17 firewalls/);
+    // ⛔ STATED SEPARATELY, AND THE SENTENCE SAYING SO IS NEVER COLLAPSED. A
+    // reader who sees two coverage figures will try to combine them unless told
+    // not to, and `coverageNote().blended` is always null precisely so that no
+    // combined figure exists to print.
+    assert.match(visible, /never averaged/);
+  });
+
+  it('⛔ and so is every way of NOT having measured it — a failed read never needs a click', () => {
+    for (const [coverage, re] of [
+      [undefined, /Coverage could not be measured/],
+      [null, /Coverage could not be measured/],
+      ['nonsense', /Coverage could not be measured/],
+      [ENGINE.coverageNote({ hostnameDevices: null, ipDevices: 16, totalDevices: 17 }),
+        /coverage not measured/],
+      [ENGINE.coverageNote({ hostnameDevices: null, ipDevices: null, totalDevices: null }),
+        /coverage not measured/],
+    ]) {
+      const markup = render(React.createElement(CoverageNote, {
+        coverage, claim: ENGINE.WATCHLIST_CLAIM,
+      }));
+      assert.match(collapsedTextOf(markup), re,
+        'a sentence saying SecVault could not read a figure may never be behind a toggle');
+      assert.equal(re.test(hiddenTextOf(markup)), false);
+    }
+  });
+
+  it('⛔ a MEASURED ZERO stays visible and is never reported as unmeasured', () => {
+    // `none` is a real and important finding — this axis reaches NO firewall —
+    // and it is the one state most easily lost to a tidy-up, because it looks
+    // like an absence of data and is not.
+    const visible = collapsedTextOf(render(React.createElement(CoverageNote, {
+      coverage: ENGINE.coverageNote({ hostnameDevices: 0, ipDevices: 0, totalDevices: 17 }),
+      claim: ENGINE.WATCHLIST_CLAIM,
+    })));
+    assert.match(visible, /reaches 0 of 17 firewalls/);
+    assert.equal(/coverage not measured/.test(visible), false);
+  });
+
+  it('⛔ the MECHANISM is collapsed, still there, and its summary states both conclusions', () => {
+    const markup = render(React.createElement(CoverageNote, {
+      coverage: COVERAGE_FIXTURE(), claim: ENGINE.WATCHLIST_CLAIM,
+    }));
+    const hidden = hiddenTextOf(markup);
+    const visible = collapsedTextOf(markup);
+    // ⛔ THE THREE MEASURED FACTS THE OTHER THREE WIDGETS DROPPED THEIR COPIES
+    // OF. They render HERE and nowhere else on the page, so these assertions are
+    // what stop the caveat vanishing from the product rather than merely from one
+    // widget — "shortened away" is the failure this half guards against.
+    for (const re of [/plain-allow/, /not all web traffic/, /every traffic row carries/]) {
+      assert.match(hidden, re, 'the measured caveat was deleted rather than collapsed, and '
+        + 'this panel is its only home');
+      assert.equal(re.test(visible), false,
+        'it is the mechanism behind a figure that is already on screen');
+    }
+    // The engine's claim travels with it, verbatim, in the same block.
+    assert.ok(hidden.includes(textOf(ENGINE.WATCHLIST_CLAIM)));
+    assert.match(visible, /Why the two figures differ, and what a recorded match proves/,
+      'a reader who never opens it must already have been told what it argues');
+    // ⛔ HEADED WITH THE SAME WORDS AS THE FIGURES, so the two can be matched up
+    // across the toggle rather than the reader guessing which caveat is whose.
+    assert.match(hidden, /Hostname indicators:.*plain-allow/);
+    assert.match(hidden, /IP indicators:.*every traffic row carries/);
+  });
+
+  it('⛔ no caveat explains a figure that is not on screen', () => {
+    // On the caller-forgot-the-read branch there is no `7 of 17`, so a paragraph
+    // about why the hostname axis is the narrower one would describe a figure
+    // nobody can see. The CLAIM still travels — what a match proves does not
+    // depend on the figures.
+    const markup = render(React.createElement(CoverageNote, {
+      coverage: undefined, claim: ENGINE.WATCHLIST_CLAIM,
+    }));
+    const hidden = hiddenTextOf(markup);
+    assert.equal(/plain-allow/.test(hidden), false);
+    assert.equal(/every traffic row carries/.test(hidden), false);
+    assert.ok(hidden.includes(textOf(ENGINE.WATCHLIST_CLAIM)));
+  });
+
+  it('⛔ no toggle at all when there is nothing to put in one', () => {
+    const markup = render(React.createElement(CoverageNote, { coverage: undefined, claim: null }));
+    assert.equal(/<details/.test(markup), false,
+      'an empty disclosure is a control that does nothing');
+    assert.match(collapsedTextOf(markup), /Coverage could not be measured/);
+  });
+});
+
+describe('⛔ the sources panel keeps its per-row sentence and collapses only the claim', () => {
+  it('⛔ the headline figures and every per-row sentence are visible', () => {
+    const visible = collapsedTextOf(render(React.createElement(Sources, {
+      summary: SOURCES_FIXTURE(), claim: ENGINE.WATCHLIST_CLAIM,
+    })));
+    assert.match(visible, /being matched at ingest/);
+    // ⛔ THE ROW SENTENCE IS WHAT STOPS A 0 IN THE MATCHES COLUMN READING AS AN
+    // ALL-CLEAR, and the hand-added row is the one in that state today. It is
+    // the engine's wording, rendered verbatim, and it may not be collapsed.
+    assert.match(visible, /None of them has appeared in a log line SecVault read/);
+    assert.match(visible, /not as a measurement of absence/);
+  });
+
+  it('⛔ the CLAIM is behind a toggle whose summary states its conclusion', () => {
+    const markup = render(React.createElement(Sources, {
+      summary: SOURCES_FIXTURE(), claim: ENGINE.WATCHLIST_CLAIM,
+    }));
+    const needle = textOf(ENGINE.WATCHLIST_CLAIM).slice(0, 60);
+    assert.ok(hiddenTextOf(markup).includes(needle), 'the claim was deleted, not collapsed');
+    assert.equal(collapsedTextOf(markup).includes(needle), false);
+    assert.match(collapsedTextOf(markup),
+      /Why a recorded match is not proof a connection succeeded/);
+  });
+
+  it('⛔ the ⚠ partial line and all three refusals stay visible', () => {
+    assert.match(
+      collapsedTextOf(render(React.createElement(Sources, { summary: SOURCES_FIXTURE({ partial: true }) }))),
+      /At least one figure in this table could not be read/
+    );
+    assert.match(
+      collapsedTextOf(render(React.createElement(Sources, { summary: null }))),
+      /The indicator sources did not reach this panel/
+    );
+    assert.match(
+      collapsedTextOf(render(React.createElement(Sources, { summary: SOURCES_FIXTURE({ unreadable: true }) }))),
+      /The indicator sources could not be read/
+    );
+    assert.match(
+      collapsedTextOf(render(React.createElement(Sources, { summary: SOURCES_FIXTURE({ sources: [] }) }))),
+      /No indicator is on the watchlist/
+    );
+  });
+});
+
+describe('⛔ the hit list keeps its scope line and collapses only the count caveat', () => {
+  it('⛔ the scope line still names the rows and points at the tiles', () => {
+    const hits = HITS_FIXTURE();
+    const visible = collapsedTextOf(render(React.createElement(HitList, {
+      hits, summary: ENGINE.summariseHits(hits), absenceClaim: ENGINE.ABSENCE_CLAIM,
+    })));
+    assert.match(visible, /The 3 most recent recorded matches/);
+    assert.match(visible, /describes these 3 rows and nothing more/);
+    assert.match(visible, /totals at the top of the page are counted over every recorded match/,
+      'without this a reader meeting two different numbers for "matches" has no way '
+      + 'to tell which one is the whole table');
+  });
+
+  it('⛔ the truncation disclosure and the unmeasured-completeness line stay visible', () => {
+    const hits = HITS_FIXTURE();
+    assert.match(
+      collapsedTextOf(render(React.createElement(HitList, {
+        hits, summary: { ...ENGINE.summariseHits(hits), truncated: true },
+        absenceClaim: ENGINE.ABSENCE_CLAIM,
+      }))),
+      /cut short at 3 rows/
+    );
+    assert.match(
+      collapsedTextOf(render(React.createElement(HitList, {
+        hits, summary: { ...ENGINE.summariseHits(hits), truncated: null },
+        absenceClaim: ENGINE.ABSENCE_CLAIM,
+      }))),
+      /Completeness not measured/
+    );
+  });
+
+  it('⛔ both absence panels and the unattributed lines stay visible', () => {
+    assert.ok(collapsedTextOf(render(React.createElement(HitList, {
+      hits: [], summary: ENGINE.summariseHits([]), absenceClaim: ENGINE.ABSENCE_CLAIM,
+    }))).includes(textOf(ENGINE.ABSENCE_CLAIM)), 'ABSENCE_CLAIM may never need a click');
+    assert.match(
+      collapsedTextOf(render(React.createElement(HitList, {
+        hits: null, summary: null, absenceClaim: ENGINE.ABSENCE_CLAIM,
+      }))),
+      /The recorded matches could not be read/
+    );
+    const hits = HITS_FIXTURE();
+    assert.match(
+      collapsedTextOf(render(React.createElement(HitList, {
+        hits, summary: { ...ENGINE.summariseHits(hits), unattributed: null },
+        absenceClaim: ENGINE.ABSENCE_CLAIM,
+      }))),
+      /Unattributed matches not counted/
+    );
+  });
+
+  it('⛔ the count caveat is collapsed, and its summary states the conclusion', () => {
+    const hits = HITS_FIXTURE();
+    const markup = render(React.createElement(HitList, {
+      hits, summary: ENGINE.summariseHits(hits), absenceClaim: ENGINE.ABSENCE_CLAIM,
+    }));
+    const needle = 'Read them as a floor on activity, not as an exact total';
+    assert.ok(hiddenTextOf(markup).includes(needle), 'the caveat was deleted, not collapsed');
+    assert.equal(collapsedTextOf(markup).includes(needle), false);
+    assert.match(collapsedTextOf(markup), /Why a match count is a floor, not an exact total/,
+      'the summary is the conclusion itself, so a reader who never opens it has '
+      + 'already been told how to read the column');
+    // ⛔ AND IT IS STILL ON THE CELL'S OWN `title` — belt and braces, never the
+    // only carrier. A hover is unreachable by touch and invisible to a keyboard,
+    // which is why the <details> above is what this assertion is paired with.
+    assert.ok(titlesOf(markup).some((x) => x.includes(needle)));
   });
 });
 

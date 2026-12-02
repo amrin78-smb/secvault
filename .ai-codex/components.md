@@ -1470,6 +1470,44 @@ would say "nothing happened" when the truth is "SecVault was not looking". `axis
 `['', '0']` when `max <= 0`, so an axis over a watched-but-empty window does not invent a scale.
 A `DayTable` behind a `Disclosure` carries the same numbers for a reader who cannot use the chart.
 
+⛔ **v2.244.0 CUT THE VISIBLE PROSE BY HALF AND PUT THE TWO BREAKDOWN AXES ABREAST.** Reported by
+the user: *"Too much text. Too much scrolling down."* Across these five widgets the visible prose
+went **3,879 → 1,972 characters (−49%)** and their combined height 2,241 → 1,808px. The longer
+justification moved into the `Disclosure`/`<details>` pattern `IndicatorMatchTrend` already used
+(*"Why a gap in this series is not a quiet day"*), each summary stating the conclusion its block
+argues: *"Why a group with no matches is not a measurement that nothing reached the fleet"*, *"Why
+the two figures differ, and what a recorded match proves"*, *"Why a recorded match is not proof a
+connection succeeded"*, *"Why a match count is a floor, not an exact total"*.
+⛔ **THE px CUT (−13% ON THE WIDGETS) IS FAR SMALLER THAN THE PROSE CUT (−49%), AND THAT IS THE
+HONEST NUMBER** — these widgets are mostly tables and marks, and each new `<details>` summary costs
+~34px back. The structural win was the tab split, not this.
+⛔ **THE SHARED COVERAGE CAVEAT NOW HAS ONE HOME.** "Only 7 of 17 firewalls send hostname-bearing
+logs" appeared in THREE widgets in three wordings; `IndicatorCoverageNote` keeps it and the trend,
+breakdown and hit list dropped their copies. A "one home" sweep asserts the trend renders no copy in
+any branch or hover.
+⛔ **WHAT WAS DELIBERATELY LEFT VISIBLE, and a test asserts each is in the render and NOT inside a
+`<details>`**: every "could not be read"/"not measured" sentence, the three day-state legend entries,
+the dst_ip measured zero WITH its figure and reason, both coverage FIGURES, the truncation notice,
+"Completeness not measured", the scope line, `ABSENCE_CLAIM`, the trend's boundary sentence and the
+watchlist figure's own refusal. **A warning you must click to find is not a warning.**
+⛔ **TWO JUDGEMENTS WORTH KEEPING:** `SEPARATE_NOTE` ("Reported separately and never averaged")
+stays VISIBLE — it is a caveat on two figures a reader can SEE, not a mechanism, and the component's
+own header says a reader shown two coverage figures will try to combine them unless told not to. And
+`IndicatorSources` keeps the engine's per-row `describeSourceGroup().sentence` verbatim; re-wording
+it in the component would be the second-wording defect.
+⛔ **`IndicatorCoverageNote` IS NOT WRAPPED IN A PAGE-LEVEL DISCLOSURE, REVERSING THIS WORK'S OWN
+FIRST INSTRUCTION.** `components/ui/Disclosure.js` says in its own header that it is "NOT for a
+caveat that changes how the number above it should be read", and CLAUDE.md says a coverage caveat
+behind a click is one most readers never meet. Wrapping the panel would hide the two coverage figures
+that bound every figure above the strip. The compression belongs INSIDE the panel — figures out,
+mechanism in — which is where it is.
+⛔ **`PARTITION_NOTE` (v2.244.0) IS THE PRICE OF THE SIDE-BY-SIDE LAYOUT AND IS WORTH IT.** It adds
+201 chars back to buy 335px, and it is a caveat on numbers a reader can see, so it is visible and
+never collapsed. It renders **only when both axes are supplied** — with one on screen there is
+nothing to add it to, and a refusal of an impossible error teaches readers to skip the ones that
+matter. See the `/indicators` entry in `pages.md` for the measured reason it is mandatory (both axes
+total the same 15 rows).
+
 ⛔ **AND IT SHIPPED WITH ITS AXIS NOT LINING UP WITH ITS OWN MARKS — FIXED v2.243.1.** `DayColumn`
 and `RibbonCell` each carried `maxWidth: BAR_MAX + gap * 2`, which capped not the BAR (its inner span
 already does, and `alignItems: center` centres it) but **the whole track**: 30 cells could not exceed

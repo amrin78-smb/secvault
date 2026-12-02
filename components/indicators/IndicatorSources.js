@@ -46,6 +46,7 @@
 
 import Link from 'next/link';
 import Table from '../ui/Table';
+import Disclosure from '../ui/Disclosure';
 import Badge from '../ui/Badge';
 import TimeAgo from '../ui/TimeAgo';
 import EmptyState from '../ui/EmptyState';
@@ -271,6 +272,32 @@ function matchChip(row) {
 }
 
 /**
+ * ⛔ WHAT A RECORDED MATCH PROVES, BEHIND A TOGGLE WHOSE SUMMARY STATES THE
+ * CONCLUSION.
+ *
+ * `WATCHLIST_CLAIM` is the engine's one sentence about what a hit means, and it
+ * is MECHANISM: that Palo Alto writes a URL row for a blocked or an alerted
+ * request means a hit is not evidence a connection succeeded. It is rendered
+ * verbatim, never reworded — a second wording would be a second claim.
+ *
+ * ⛔ IT IS NOT WHAT STOPS A ZERO IN THE MATCHES COLUMN READING AS AN ALL-CLEAR;
+ * `describeSourceGroup`'s per-row sentence is, and that stays visible on every
+ * row. So a reader who never opens this has still been told, beside the row
+ * itself, that no match recorded is a statement about what SecVault observed.
+ */
+const CLAIM_SUMMARY = 'Why a recorded match is not proof a connection succeeded';
+
+// ⛔ MODULE TOP LEVEL, NEVER NESTED — CLAUDE.md's first React Critical Rule.
+function SourcesClaim({ claim }) {
+  if (typeof claim !== 'string' || claim.trim() === '') return null;
+  return (
+    <Disclosure summary={CLAIM_SUMMARY}>
+      <p style={{ margin: 0 }}>{claim}</p>
+    </Disclosure>
+  );
+}
+
+/**
  * The sources panel.
  *
  * @param {object|null} summary  `summariseSources()`'s result — the WHOLE result,
@@ -434,7 +461,7 @@ export default function IndicatorSources({ summary, claim }) {
         </p>
       )}
 
-      {claim && <p style={NOTE_STYLE}>{claim}</p>}
+      <SourcesClaim claim={claim} />
     </div>
   );
 }

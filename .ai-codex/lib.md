@@ -2288,6 +2288,28 @@ them would double-count by construction. `UNATTRIBUTED_LABEL` is *"Firewall not 
 a hit with a NULL `device_id` is a real grain member and is never dropped and never given an invented
 device name.
 
+## lib/indicatorTabs.js   (indicator watchlist, added 2026-12-02, v2.244.0)
+
+PURE, CommonJS, modelled on `lib/analysisTabs.js`. `INDICATOR_TABS` (frozen, in order:
+overview/watchlist/matches), `INDICATOR_TAB_KEYS`, `DEFAULT_INDICATOR_TAB` (**derived as
+`INDICATOR_TABS[0].key`, never a second literal**), `resolveIndicatorTab(value)` ->
+`{key, requested, recognised}`, `indicatorTab(key)` (never null), `indicatorTabHref(key, sp)`,
+`indicatorTabStrip(raw, sp)`, `describeUnrecognisedTab(resolved)`.
+
+⛔ **`recognised` IS A THIRD ANSWER, NOT A BOOLEAN CONVENIENCE.** An ABSENT `tab` is
+`recognised: true` (no view was asked for, so nothing was refused); an UNRECOGNISED one is
+`recognised: false` and the page NAMES it. Collapsing the two would make a bookmark to a retired
+view silently show something else — the silent fall-through `lib/analysisTabs.js` records.
+
+⛔ **`indicatorTabHref` MERGES AND CHANGES ONLY `tab`.** Rebuilding the query from the parameters
+one control knows about is what silently reset a reader's rows-per-page on `/exposure`;
+`useFilterNav` merges for that reason and so does this. A mutation dropping `{reset: []}` fails 3
+tests.
+
+⛔ **`tab` IS ALREADY IN `lib/urlFilters.js`'s `NON_FILTER_PARAMS`** and must NOT be given a filter
+def: it narrows no result set, so it may neither render as a removable chip nor be dropped by "Clear
+filters".
+
 ## lib/engines/indicatorWindow.js   (indicator watchlist, added 2026-12-02, v2.242.0)
 
 Which page of the watchlist `/indicators` renders, and what it says when the page that was asked for

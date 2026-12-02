@@ -10,6 +10,7 @@ import StatCard from '../../../components/ui/StatCard';
 import NotMeasured from '../../../components/ui/NotMeasured';
 import EmptyState from '../../../components/ui/EmptyState';
 import Table from '../../../components/ui/Table';
+import TabBar from '../../../components/ui/TabBar';
 import TimeAgo from '../../../components/ui/TimeAgo';
 import { WRAP_CELL } from '../../../components/ui/tableStyles';
 import IndicatorTable from '../../../components/indicators/IndicatorTable';
@@ -58,6 +59,7 @@ import {
   getMatchesByField,
 } from '../../../lib/engines/indicatorWatchlistData';
 import { resolveIndicatorWindow, describeStalePage } from '../../../lib/engines/indicatorWindow';
+import { indicatorTabStrip, describeUnrecognisedTab } from '../../../lib/indicatorTabs';
 
 export const dynamic = 'force-dynamic';
 
@@ -125,6 +127,37 @@ export const dynamic = 'force-dynamic';
 // table beneath them can narrow them — and the table says so in words when it
 // is filtered to nothing. A filter that silently moved the headline would be a
 // filter becoming an all-clear, which is the rule /work already states.
+//
+// ── ⛔ THREE TABS, AND WHAT IS DELIBERATELY NOT TAB-LOCAL ───────────────────
+//
+// ⛔ MEASURED BEFORE: 6,167px — 6.9 screens at 900px — of ten stacked sections
+// and 21 paragraphs, 75% of the text prose, on the real markup against the real
+// globals.css at a 1200px container with production-shaped fixtures. The page is
+// called "Indicators" and the list of indicators began on SCREEN FOUR; the
+// sources panel, which exists to make 1,266 rows readable, sat 2,349px down. The
+// sections were each defensible; there were simply ten of them answering three
+// different questions. `lib/indicatorTabs.js` holds the split as DATA.
+//
+// ⛔ THE HEADER, THE ERROR BANNER, THE FOUR TILES AND THE ARMED SENTENCE RENDER
+// ABOVE THE STRIP ON EVERY TAB, AND ALL ELEVEN READS RUN ON EVERY TAB. That is
+// the one new hazard tabs create and the whole reason this is written down. A
+// banner rendered only on the tab owning the broken widget is a failure
+// invisible from the other two — this codebase's signature bug wearing a tab.
+// And reading per-tab would make it structurally impossible to report: a read
+// that never ran cannot fail, so "the watchlist could not be read" would stop
+// being said to anybody looking at Overview, and the page would look its most
+// reassuring exactly when it was least trustworthy.
+//
+// ⛔ SO THERE IS NO READ SAVING HERE AND THAT IS NOT AN OVERSIGHT. The eleven
+// reads are the cost this page already paid on a single render before the tabs
+// existed, so splitting the LAYOUT costs nothing; `lib/vpnTabs.js` defers its
+// reads because ~7s of cold VPN log queries were being paid by everyone, and
+// nothing here is in that class. If a read ever becomes expensive enough to want
+// deferring, defer the WIDGET and never the ERROR.
+//
+// ⛔ EVERY FIGURE ABOVE THE STRIP IS STILL COMPUTED OVER THE UNFILTERED SET, on
+// every tab, and the watchlist tab still says so in words when a filter is
+// narrowing the table beneath them.
 
 const SECTION_HEADING = {
   margin: 0,
@@ -316,6 +349,26 @@ export default async function IndicatorsPage({ searchParams } = {}) {
     page: searchParams?.page,
     limit: searchParams?.limit,
   });
+
+  // ⛔ `searchParams?.tab` IS READ HERE, EXPLICITLY AND BY NAME, FOR THE REASON
+  // THE COMMENT ABOVE GIVES ABOUT EVERY OTHER PARAMETER. `tests/urlFilters.test.js`
+  // walks exactly the `searchParams?.x` reads it can see in this file and
+  // requires each to be one of IndicatorFilters' own filter defs or a declared
+  // non-filter; handing the whole object to `indicatorTabStrip` would leave that
+  // walk unable to see this one. ⛔ `tab` IS ALREADY IN `NON_FILTER_PARAMS` and
+  // must NOT be given a filter def: it narrows no result set, so a removable
+  // "tab: overview ×" chip would be meaningless and "Clear filters" must not
+  // drop it and navigate the reader somewhere else.
+  //
+  // ⛔ THE WHOLE `searchParams` OBJECT IS PASSED AS THE SECOND ARGUMENT, AND
+  // THAT IS THE MERGE RATHER THAN A SHORTCUT. Each tab's href is the current
+  // query with `tab` changed and nothing else touched, so a reader's search
+  // term, type filter, page number and rows-per-page all survive a tab click —
+  // the rule `lib/urlFilters.js` exists to stop every page getting wrong
+  // separately.
+  const strip = indicatorTabStrip(searchParams?.tab, searchParams);
+  const tab = strip.active;
+  const unknownTabNote = describeUnrecognisedTab(strip);
 
   // ⛔ THE TREND WINDOW IS THE ENGINE'S DEFAULT AND IS NOT A URL PARAMETER. A
   // window control is worth having and is deliberately not in this release:
@@ -576,251 +629,311 @@ export default async function IndicatorsPage({ searchParams } = {}) {
             + 'above as covering an unknown part of the list.'}
       </p>
 
-      {/* ⛔ THE COVERAGE CAVEAT, ON SCREEN AND IN WORDS. The proposal's own
-          heading for it is "the caveat that must ship ON SCREEN, not in a
-          comment". The two axes are stated separately and never averaged. */}
-      <IndicatorCoverageNote coverage={coverage} claim={WATCHLIST_CLAIM} />
+      {/* ⛔ THE SENTENCE FOR A `?tab=` VALUE THIS PRODUCT DOES NOT HAVE, and it
+          sits ABOVE the strip because it is about the REQUEST rather than about
+          the data — the same split `staleNote` keeps from the table's three
+          empty states. ⛔ IT IS NAMED, NEVER SILENT: `lib/analysisTabs.js`
+          records what the alternative cost on /devices/[id]/analysis, where a
+          tab list maintained in two places meant "forgetting the second fell
+          through to `summary` silently", and a reader whose bookmark quietly
+          shows something else concludes the product moved their data. */}
+      {unknownTabNote && (
+        <p style={{ ...FOOTNOTE, color: 'var(--tint-warn-fg)' }}>{unknownTabNote}</p>
+      )}
 
-      {/* ── ⛔ WHEN ──────────────────────────────────────────────────────────
-          The chart is placed HERE, above the collapse and the list, because the
-          reported complaint was "Now i cant really see anything" about a screen
-          that opened with four numbers and 1,266 rows. A chart below the table
-          is one more thing to scroll past.
-          ⛔ IT IS DRAWN OVER A FIXED 30 DAYS AND SAYS SO IN ITS OWN CAPTION. */}
-      <section style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)' }}>
-        <h2 style={SECTION_HEADING}>Matches per day</h2>
-        {boundary.kind === 'never' ? (
-          // ⛔ ITS OWN SENTENCE, NOT A CHART, AND NOT AN ALL-CLEAR. The ramp was
-          // read and nothing was on the watchlist on any day of the window, so
-          // no day of it is a measurement — drawing the chart would make every
-          // cell `unreadable`, which claims SecVault FAILED to read thirty days
-          // when the truth is that there was nothing to match against.
-          <EmptyState
-            title="Nothing was on the watchlist on any day of this window"
-            message={
-              `No indicator existed on any of the last ${trendDays} days, so no match could `
-              + 'have been recorded however much traffic there was. This is not a quiet '
-              + 'window: SecVault was not looking. Add an indicator and the history starts '
-              + 'from that day onward — there is no retrospective sweep.'
-            }
-          />
-        ) : (
-          <IndicatorMatchTrend series={series} />
-        )}
-      </section>
+      {/* ⛔ A REAL <Link> PER TAB, SERVER-DRIVEN, NEVER `useState`. That is what
+          makes a tab bookmarkable, shareable, openable in a new tab and — on a
+          console that polls itself every 60 seconds — survivable across an
+          AutoRefresh. See components/ui/TabBar.js, which says so in its own
+          header. */}
+      <TabBar tabs={strip.tabs} activeHref={strip.activeHref} ariaLabel="Indicator views" />
 
-      {/* ── ⛔ WHERE, AND ON WHICH AXIS ───────────────────────────────────────
-          ⛔ THE BY-FIELD BREAKDOWN IS THE MOST VALUABLE VIEW ON THIS PAGE AND
-          THE REASON IS HONESTY RATHER THAN CURIOSITY. Only 7 of 17 firewalls
-          send hostname-bearing logs and Palo Alto records no URL row for a
-          plain-allowed request, so a watchlist full of domains over this fleet
-          produces a silence that looks like an answer. This says which axis
-          produced evidence at all. Measured on production 2026-12-02: src_ip
-          14 matches, url_hostname 1, dst_ip a hard ZERO. */}
-      <section style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)' }}>
-        <h2 style={SECTION_HEADING}>Where these matches were recorded</h2>
-        <IndicatorMatchBreakdown byField={byField} byFirewall={byFirewall} />
-      </section>
+      {/* ── ⛔ OVERVIEW: HAS ANYTHING MATCHED, WHEN, AND WHERE? ──────────────
+          The default, because it is the question an operator arrives with. A
+          bookmark to plain /indicators must not land on a 1,266-row list of what
+          we are looking FOR before saying whether anything was found. */}
+      {tab === 'overview' && (
+        <>
+          {/* ── ⛔ WHEN ──────────────────────────────────────────────────────────
+              The chart is placed HERE, above the collapse and the list, because the
+              reported complaint was "Now i cant really see anything" about a screen
+              that opened with four numbers and 1,266 rows. A chart below the table
+              is one more thing to scroll past.
+              ⛔ IT IS DRAWN OVER A FIXED 30 DAYS AND SAYS SO IN ITS OWN CAPTION. */}
+          <section style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)' }}>
+            <h2 style={SECTION_HEADING}>Matches per day</h2>
+            {boundary.kind === 'never' ? (
+              // ⛔ ITS OWN SENTENCE, NOT A CHART, AND NOT AN ALL-CLEAR. The ramp was
+              // read and nothing was on the watchlist on any day of the window, so
+              // no day of it is a measurement — drawing the chart would make every
+              // cell `unreadable`, which claims SecVault FAILED to read thirty days
+              // when the truth is that there was nothing to match against.
+              <EmptyState
+                title="Nothing was on the watchlist on any day of this window"
+                message={
+                  `No indicator existed on any of the last ${trendDays} days, so no match could `
+                  + 'have been recorded however much traffic there was. This is not a quiet '
+                  + 'window: SecVault was not looking. Add an indicator and the history starts '
+                  + 'from that day onward — there is no retrospective sweep.'
+                }
+              />
+            ) : (
+              <IndicatorMatchTrend series={series} />
+            )}
+          </section>
 
-      {/* ── ⛔ THE DRILL-DOWN ────────────────────────────────────────────────
-          ⛔ THIS IS THE ONLY ROUTE INTO /indicators/[id]. `IndicatorTable`'s
-          rows do not link, so without this section the detail page would be a
-          capability nobody can reach — the exact sentence this file's own
-          header uses about the matcher before v2.241.0. The value cell of the
-          table is where the link eventually belongs; that component is not
-          touched in this release and the follow-up is recorded.
-          ⛔ IT IS THE `matched` FILTER, NOT A SLICE: these ARE the indicators
-          that have found something, bounded and with the bound disclosed. */}
-      <section style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)' }}>
-        <h2 style={SECTION_HEADING}>Indicators that have matched</h2>
-        {matchedRows === null ? (
-          // ⛔ A FAILED READ IS NOT AN EMPTY LIST. "Nothing has matched" is the
-          // reassuring reading and the one an operator acts on by doing nothing.
-          <EmptyState
-            title="The indicators that have matched could not be listed"
-            message={
-              (matchedRead && matchedRead.error ? `${matchedRead.error}. ` : '')
-              + 'This is a fault to investigate rather than a statement that nothing has '
-              + 'matched. The figures above come from separate reads and may still be sound.'
-            }
-          />
-        ) : matchedRows.length === 0 ? (
-          <EmptyState
-            title="No indicator on the watchlist has recorded a match"
-            message={ABSENCE_CLAIM}
-          />
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s2)' }}>
-            <Table>
-              <colgroup>
-                <col style={{ width: '40%' }} />
-                <col style={{ width: '14%' }} />
-                <col style={{ width: '13%' }} />
-                <col style={{ width: '13%' }} />
-                <col style={{ width: '20%' }} />
-              </colgroup>
-              <thead>
-                <tr>
-                  <th>Indicator</th>
-                  <th>Type</th>
-                  <th>Matches</th>
-                  <th>Firewalls</th>
-                  <th>Last match</th>
-                </tr>
-              </thead>
-              <tbody>
-                {matchedRows.map((r) => (
-                  <tr key={r.id}>
-                    <td style={WRAP_CELL}>
-                      {/* ⛔ AN ANCHOR, NOT A DIV WITH AN onClick. A link brings
-                          keyboard activation, a focus ring, the announced role,
-                          the href in the status bar and open-in-new-tab with
-                          nothing to maintain — the call CLAUDE.md records
-                          NotificationBell getting wrong on all 30 dashboard
-                          pages. */}
-                      <Link
-                        href={`/indicators/${encodeURIComponent(r.id)}`}
-                        style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)' }}
-                      >
-                        {r.value || r.id}
-                      </Link>
-                      {r.label ? (
-                        <span
-                          style={{
-                            display: 'block',
-                            fontSize: 'var(--text-xs)',
-                            color: 'var(--text-muted)',
-                          }}
-                        >
-                          {r.label}
-                        </span>
-                      ) : null}
-                    </td>
-                    <td style={WRAP_CELL}>
-                      {r.type || <NotMeasured reason="This indicator carries no type." />}
-                    </td>
-                    <td style={DRILLDOWN_NUM}>
-                      {/* ⛔ TRI-STATE. An unreadable count is an em-dash with a
-                          reason; a real 0 cannot appear in this list at all,
-                          because the `matched` filter already requires one. */}
-                      {r.hitCount === null || r.hitCount === undefined
-                        ? <NotMeasured reason={COUNT_UNREADABLE_REASON} />
-                        : r.hitCount}
-                    </td>
-                    <td style={DRILLDOWN_NUM}>
-                      {r.distinctFirewalls === null || r.distinctFirewalls === undefined
-                        ? (
-                          <NotMeasured
-                            reason={
-                              'How many firewalls saw this indicator could not be read. It is '
-                              + 'not zero.'
-                            }
-                          />
-                        )
-                        : r.distinctFirewalls}
-                      {r.unattributedRows === null || r.unattributedRows === undefined
-                        || r.unattributedRows === 0
-                        ? null
-                        : (
-                          <span
-                            style={{
-                              display: 'block',
-                              fontSize: 'var(--text-xs)',
-                              color: 'var(--unmeasured)',
-                            }}
-                            title={
-                              'Recorded against a firewall that is not in the inventory, so it '
-                              + 'cannot be counted as a firewall. The sender is listed under '
-                              + 'Firewalls → Discovered.'
-                            }
+          {/* ── ⛔ WHERE, AND ON WHICH AXIS ───────────────────────────────────────
+              ⛔ THE BY-FIELD BREAKDOWN IS THE MOST VALUABLE VIEW ON THIS PAGE AND
+              THE REASON IS HONESTY RATHER THAN CURIOSITY. Only 7 of 17 firewalls
+              send hostname-bearing logs and Palo Alto records no URL row for a
+              plain-allowed request, so a watchlist full of domains over this fleet
+              produces a silence that looks like an answer. This says which axis
+              produced evidence at all. Measured on production 2026-12-02: src_ip
+              14 matches, url_hostname 1, dst_ip a hard ZERO. */}
+          <section style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)' }}>
+            <h2 style={SECTION_HEADING}>Where these matches were recorded</h2>
+            <IndicatorMatchBreakdown byField={byField} byFirewall={byFirewall} />
+          </section>
+
+          {/* ── ⛔ THE DRILL-DOWN ────────────────────────────────────────────────
+              ⛔ THIS IS THE ONLY ROUTE INTO /indicators/[id]. `IndicatorTable`'s
+              rows do not link, so without this section the detail page would be a
+              capability nobody can reach — the exact sentence this file's own
+              header uses about the matcher before v2.241.0. The value cell of the
+              table is where the link eventually belongs; that component is not
+              touched in this release and the follow-up is recorded.
+              ⛔ IT IS THE `matched` FILTER, NOT A SLICE: these ARE the indicators
+              that have found something, bounded and with the bound disclosed. */}
+          <section style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)' }}>
+            <h2 style={SECTION_HEADING}>Indicators that have matched</h2>
+            {matchedRows === null ? (
+              // ⛔ A FAILED READ IS NOT AN EMPTY LIST. "Nothing has matched" is the
+              // reassuring reading and the one an operator acts on by doing nothing.
+              <EmptyState
+                title="The indicators that have matched could not be listed"
+                message={
+                  (matchedRead && matchedRead.error ? `${matchedRead.error}. ` : '')
+                  + 'This is a fault to investigate rather than a statement that nothing has '
+                  + 'matched. The figures above come from separate reads and may still be sound.'
+                }
+              />
+            ) : matchedRows.length === 0 ? (
+              <EmptyState
+                title="No indicator on the watchlist has recorded a match"
+                message={ABSENCE_CLAIM}
+              />
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s2)' }}>
+                <Table>
+                  <colgroup>
+                    <col style={{ width: '40%' }} />
+                    <col style={{ width: '14%' }} />
+                    <col style={{ width: '13%' }} />
+                    <col style={{ width: '13%' }} />
+                    <col style={{ width: '20%' }} />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th>Indicator</th>
+                      <th>Type</th>
+                      <th>Matches</th>
+                      <th>Firewalls</th>
+                      <th>Last match</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {matchedRows.map((r) => (
+                      <tr key={r.id}>
+                        <td style={WRAP_CELL}>
+                          {/* ⛔ AN ANCHOR, NOT A DIV WITH AN onClick. A link brings
+                              keyboard activation, a focus ring, the announced role,
+                              the href in the status bar and open-in-new-tab with
+                              nothing to maintain — the call CLAUDE.md records
+                              NotificationBell getting wrong on all 30 dashboard
+                              pages. */}
+                          <Link
+                            href={`/indicators/${encodeURIComponent(r.id)}`}
+                            style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)' }}
                           >
-                            + {r.unattributedRows} not in the inventory
-                          </span>
-                        )}
-                    </td>
-                    <td><TimeAgo value={r.lastSeenAt} empty="No match" /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
-            {/* ⛔ THE BOUND IS DISCLOSED. A truncated list looks COMPLETE,
-                which is the more insidious failure: the operator works to the
-                bottom and believes they are finished. */}
-            {matchedRead.truncated === true ? (
-              <p style={{ ...FOOTNOTE, color: 'var(--tint-warn-fg)' }}>
-                ⚠ More indicators have matched than are listed here. The first
-                {' '}{MATCHED_DRILLDOWN_LIMIT} are shown; the figure above this section counts
-                every one of them. Use the watchlist below, filtered to “Has matched”, for the
-                full list.
+                            {r.value || r.id}
+                          </Link>
+                          {r.label ? (
+                            <span
+                              style={{
+                                display: 'block',
+                                fontSize: 'var(--text-xs)',
+                                color: 'var(--text-muted)',
+                              }}
+                            >
+                              {r.label}
+                            </span>
+                          ) : null}
+                        </td>
+                        <td style={WRAP_CELL}>
+                          {r.type || <NotMeasured reason="This indicator carries no type." />}
+                        </td>
+                        <td style={DRILLDOWN_NUM}>
+                          {/* ⛔ TRI-STATE. An unreadable count is an em-dash with a
+                              reason; a real 0 cannot appear in this list at all,
+                              because the `matched` filter already requires one. */}
+                          {r.hitCount === null || r.hitCount === undefined
+                            ? <NotMeasured reason={COUNT_UNREADABLE_REASON} />
+                            : r.hitCount}
+                        </td>
+                        <td style={DRILLDOWN_NUM}>
+                          {r.distinctFirewalls === null || r.distinctFirewalls === undefined
+                            ? (
+                              <NotMeasured
+                                reason={
+                                  'How many firewalls saw this indicator could not be read. It is '
+                                  + 'not zero.'
+                                }
+                              />
+                            )
+                            : r.distinctFirewalls}
+                          {r.unattributedRows === null || r.unattributedRows === undefined
+                            || r.unattributedRows === 0
+                            ? null
+                            : (
+                              <span
+                                style={{
+                                  display: 'block',
+                                  fontSize: 'var(--text-xs)',
+                                  color: 'var(--unmeasured)',
+                                }}
+                                title={
+                                  'Recorded against a firewall that is not in the inventory, so it '
+                                  + 'cannot be counted as a firewall. The sender is listed under '
+                                  + 'Firewalls → Discovered.'
+                                }
+                              >
+                                + {r.unattributedRows} not in the inventory
+                              </span>
+                            )}
+                        </td>
+                        <td><TimeAgo value={r.lastSeenAt} empty="No match" /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
+                {/* ⛔ THE BOUND IS DISCLOSED. A truncated list looks COMPLETE,
+                    which is the more insidious failure: the operator works to the
+                    bottom and believes they are finished. */}
+                {matchedRead.truncated === true ? (
+                  <p style={{ ...FOOTNOTE, color: 'var(--tint-warn-fg)' }}>
+                    ⚠ More indicators have matched than are listed here. The first
+                    {' '}{MATCHED_DRILLDOWN_LIMIT} are shown; the figure above this section counts
+                    every one of them. Use the watchlist below, filtered to “Has matched”, for the
+                    full list.
+                  </p>
+                ) : null}
+              </div>
+            )}
+          </section>
+
+          {/* ⛔ THE COVERAGE CAVEAT IS LAST ON THIS TAB AND IS NOT WRAPPED IN A
+              PAGE-LEVEL DISCLOSURE, WHICH IS A REFUSAL RATHER THAN AN OMISSION.
+              components/ui/Disclosure.js states the test in its own header: a
+              sentence a reader who never opens the block would draw a WRONG
+              CONCLUSION from is load-bearing and must stay outside it. The two
+              coverage figures are exactly that — they bound every figure above
+              this strip — and CLAUDE.md's own rule is that "a coverage caveat
+              behind a hover is one most readers never meet". So the compression
+              the brief asks for happens INSIDE the panel, where one short
+              sentence stays visible and the longer justification goes behind a
+              <details>; wrapping the whole panel here would hide the visible
+              half too.
+              ⛔ IT SITS BELOW THE FIGURES IT QUALIFIES, the same call the
+              Overview's trust run makes against PageHeader's `meta`: the
+              answer-first position is already taken by the armed sentence above
+              the strip, and this is the DETAIL behind it.
+              ⛔ ON SCREEN AND IN WORDS, as the proposal's own heading for it
+              demands — "the caveat that must ship ON SCREEN, not in a comment".
+              The two axes are stated separately and never averaged. */}
+          <IndicatorCoverageNote coverage={coverage} claim={WATCHLIST_CLAIM} />
+        </>
+      )}
+
+      {/* ── ⛔ WATCHLIST: WHAT ARE WE LOOKING FOR? ───────────────────────────
+          The 1,266 rows and the controls over them. ⛔ EVERY FIGURE ABOVE THE
+          STRIP IS STILL COMPUTED OVER THE UNFILTERED SET, and the note below
+          still says so on screen whenever a filter is narrowing this table —
+          the tabs changed where the table sits, not what the headline counts. */}
+      {tab === 'watchlist' && (
+        <>
+          {/* ⛔ THE SOURCES PANEL SITS ABOVE THE TABLE AND THAT IS THE WHOLE POINT.
+              1,267 indicators in THREE sources is what an operator actually decides
+              about — nobody manages 1,265 Tor exit nodes individually — so this is
+              the collapse, at the grain curation happens at. It is a different VIEW
+              of the same rows and never a filter over them: each row LINKS into the
+              full list narrowed to that source, and nothing is hidden. */}
+          <section style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)' }}>
+            <h2 style={SECTION_HEADING}>Where these indicators came from</h2>
+            <IndicatorSources summary={sources} claim={WATCHLIST_CLAIM} />
+          </section>
+
+          <section style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)' }}>
+            <h2 style={SECTION_HEADING}>The watchlist</h2>
+
+            {/* ⛔ THE SOURCE OPTIONS COME FROM THE READ, so the control cannot offer
+                a source no indicator carries — and `summary.sources` is handed over,
+                never the raw read, because a failed grouping must leave the select
+                empty rather than claiming there are no sources. */}
+            <IndicatorFilters
+              types={INDICATOR_TYPE_META}
+              states={INDICATOR_STATES}
+              matchedFilters={MATCHED_FILTERS}
+              sources={sources.unreadable ? null : sources.sources}
+              noSource={NO_SOURCE}
+              unrecognised={query.unrecognised}
+            />
+
+            {staleNote && (
+              <p style={{ ...FOOTNOTE, color: 'var(--tint-warn-fg)' }}>{staleNote}</p>
+            )}
+
+            {/* ⛔ SAID ON SCREEN WHEN A FILTER IS NARROWING THE TABLE BENEATH
+                FIGURES THAT ARE NOT NARROWED. Every figure above this section is
+                computed over the UNFILTERED watchlist; without this line a reader
+                comparing "1,267 indicators" with a four-row table concludes one of
+                them is wrong. */}
+            {query.filtered && (
+              <p style={{ ...FOOTNOTE, color: 'var(--text-muted)' }}>
+                {query.appliedCount} filter(s) are narrowing this table. Every figure
+                above it is computed over the whole watchlist and is not affected by
+                anything here.
               </p>
-            ) : null}
-          </div>
-        )}
-      </section>
+            )}
 
-      {/* ⛔ THE SOURCES PANEL SITS ABOVE THE TABLE AND THAT IS THE WHOLE POINT.
-          1,267 indicators in THREE sources is what an operator actually decides
-          about — nobody manages 1,265 Tor exit nodes individually — so this is
-          the collapse, at the grain curation happens at. It is a different VIEW
-          of the same rows and never a filter over them: each row LINKS into the
-          full list narrowed to that source, and nothing is hidden. */}
-      <section style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)' }}>
-        <h2 style={SECTION_HEADING}>Where these indicators came from</h2>
-        <IndicatorSources summary={sources} claim={WATCHLIST_CLAIM} />
-      </section>
+            <IndicatorTable
+              indicators={indicators}
+              types={INDICATOR_TYPE_META}
+              severities={SEVERITIES}
+              canWrite={canWrite}
+              total={window.total}
+              page={window.page}
+              pageSize={window.pageSize}
+              pageSizes={INDICATOR_PAGE_SIZES}
+              searchParams={searchParams}
+              filtered={query.filtered}
+              truncated={window.truncated}
+            />
+          </section>
+        </>
+      )}
 
-      <section style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)' }}>
-        <h2 style={SECTION_HEADING}>The watchlist</h2>
-
-        {/* ⛔ THE SOURCE OPTIONS COME FROM THE READ, so the control cannot offer
-            a source no indicator carries — and `summary.sources` is handed over,
-            never the raw read, because a failed grouping must leave the select
-            empty rather than claiming there are no sources. */}
-        <IndicatorFilters
-          types={INDICATOR_TYPE_META}
-          states={INDICATOR_STATES}
-          matchedFilters={MATCHED_FILTERS}
-          sources={sources.unreadable ? null : sources.sources}
-          noSource={NO_SOURCE}
-          unrecognised={query.unrecognised}
-        />
-
-        {staleNote && (
-          <p style={{ ...FOOTNOTE, color: 'var(--tint-warn-fg)' }}>{staleNote}</p>
-        )}
-
-        {/* ⛔ SAID ON SCREEN WHEN A FILTER IS NARROWING THE TABLE BENEATH
-            FIGURES THAT ARE NOT NARROWED. Every figure above this section is
-            computed over the UNFILTERED watchlist; without this line a reader
-            comparing "1,267 indicators" with a four-row table concludes one of
-            them is wrong. */}
-        {query.filtered && (
-          <p style={{ ...FOOTNOTE, color: 'var(--text-muted)' }}>
-            {query.appliedCount} filter(s) are narrowing this table. Every figure
-            above it is computed over the whole watchlist and is not affected by
-            anything here.
-          </p>
-        )}
-
-        <IndicatorTable
-          indicators={indicators}
-          types={INDICATOR_TYPE_META}
-          severities={SEVERITIES}
-          canWrite={canWrite}
-          total={window.total}
-          page={window.page}
-          pageSize={window.pageSize}
-          pageSizes={INDICATOR_PAGE_SIZES}
-          searchParams={searchParams}
-          filtered={query.filtered}
-          truncated={window.truncated}
-        />
-      </section>
-
-      <section style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)' }}>
-        <h2 style={SECTION_HEADING}>Recorded matches</h2>
-        <IndicatorHitList hits={hits} summary={summary} absenceClaim={ABSENCE_CLAIM} />
-      </section>
+      {/* ── ⛔ MATCHES: WHAT EXACTLY WAS OBSERVED? ───────────────────────────
+          The evidence itself, row by row: the observed value, the source
+          address and the user the firewall reported. ⛔ ITS ABSENCE PANEL AND
+          ITS "could not be read" PANEL ARE DIFFERENT PANELS and neither is
+          reachable from the other two tabs, which is why the banner above the
+          strip reports this read's failure on all three. */}
+      {tab === 'matches' && (
+        <section style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)' }}>
+          <h2 style={SECTION_HEADING}>Recorded matches</h2>
+          <IndicatorHitList hits={hits} summary={summary} absenceClaim={ABSENCE_CLAIM} />
+        </section>
+      )}
     </div>
   );
 }

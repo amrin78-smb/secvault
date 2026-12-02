@@ -398,7 +398,15 @@ function serialised(fn) {
   return run;
 }
 
-async function renderPage(session, scenario) {
+// ⛔ `searchParams` IS A THIRD ARGUMENT AND EVERY EXISTING CALL OMITS IT.
+// /indicators became three tabs in v2.244.0 (lib/indicatorTabs.js): the watchlist
+// table and its sources panel are on `?tab=watchlist`, the recorded-match
+// evidence is on `?tab=matches`, and Overview is the default. The PageHeader, the
+// error banner, the four tiles and the armed sentence are NOT tab-local and are
+// still asserted with no tab named — which is most of this file. Only the tests
+// whose subject is a section that MOVED name one, so that a `doesNotMatch` over
+// a panel the render never reached cannot pass vacuously.
+async function renderPage(session, scenario, searchParams) {
   ok(Page);
   return serialised(async () => {
     SESSION = session;
@@ -416,7 +424,7 @@ async function renderPage(session, scenario) {
       ...(scenario || {}),
     };
     DATA_CALLS.length = 0;
-    const el = await Page();
+    const el = await Page(searchParams === undefined ? undefined : { searchParams });
     const markup = render(el);
     // ⛔ Read the call log INSIDE the lock, so an assertion about what the page
     // read cannot see another render's calls.
@@ -486,12 +494,31 @@ describe('⛔ /indicators refuses without view_log_search, on the page itself', 
   }
 
   for (const [label, session] of [['an admin', ADMIN], ['a super admin', SUPER]]) {
-    it(`${label} is let in and the page renders both sections`, async () => {
+    it(`${label} is let in and every tab renders its own section`, async () => {
+      // ⛔ ASKED PER TAB RATHER THAN RELAXED. The claim used to be "both
+      // sections render" on one screen; with three tabs the same claim is that
+      // each tab's own section renders ON IT — which is strictly more than the
+      // old assertion checked, and it is also what keeps the REFUSAL assertions
+      // below meaningful (they assert those headings are ABSENT, and an absence
+      // proves nothing unless something somewhere renders them).
+      for (const [tab, heading] of [
+        [undefined, /Matches per day/],
+        ['overview', /Matches per day/],
+        ['watchlist', /The watchlist/],
+        ['matches', /Recorded matches/],
+      ]) {
+        const t = textOf((await renderPage(session, {},
+          tab === undefined ? undefined : { tab })).markup);
+        assert.doesNotMatch(t, /Not available to your role/,
+          `${label} was refused on ${String(tab)}`);
+        assert.match(t, heading,
+          `${label}: tab ${String(tab)} did not render its own section`);
+        assert.match(t, /aria-label="Indicator views"|Overview/,
+          `${label}: tab ${String(tab)} rendered no tab strip`);
+      }
       const { markup, calls } = await renderPage(session, {});
       const t = textOf(markup);
       assert.doesNotMatch(t, /Not available to your role/, `${label} was refused`);
-      assert.match(t, /The watchlist/);
-      assert.match(t, /Recorded matches/);
       // ⛔ A MINIMUM, NOT AN EXACT COUNT, AND THE STRONG ASSERTION IS THE
       // OTHER ONE. The refusal branch above asserts `calls` is EMPTY, which
       // covers any read name including ones added later — that is the guard
@@ -802,8 +829,15 @@ describe('⛔ an absence of recorded matches never reads as an all-clear', () =>
       + 'must be stated — suppressing it would report one read\'s failure as a fact '
       + 'about another');
     // And the panel whose read DID fail must still say so rather than borrowing
-    // the measured sentence beside it.
-    assert.match(t, /could not be read/,
+    // the measured sentence beside it. ⛔ ASKED ON THE MATCHES TAB, because that
+    // is where the panel is since v2.244.0 — on any other tab this assertion
+    // would be satisfied by the error BANNER, which is a different statement in
+    // a different place and was already making this line weaker than it reads.
+    const onMatchesTab = textOf((await renderPage(ADMIN, {
+      hits: { ok: false, rows: null, error: 'the hit table could not be read' },
+      matched: { ok: true, rows: [], error: null, total: 0, truncated: false },
+    }, { tab: 'matches' })).markup);
+    assert.match(onMatchesTab, /could not be read/,
       'the recent-matches panel must keep its own unreadable wording');
   });
 });
@@ -993,22 +1027,26 @@ describe('⛔ truncation is disclosed, and unmeasured completeness is not claime
     };
     const complete = textOf((await renderPage(ADMIN, {
       hits: { ok: true, rows: [HIT], error: null, truncated: false, limit: 200 },
-    })).markup);
+    }, { tab: 'matches' })).markup);
     assert.doesNotMatch(complete, /Completeness not measured/,
       'the page discarded a MEASURED completeness verdict and reported it as unmeasured');
 
     const cut = textOf((await renderPage(ADMIN, {
       hits: { ok: true, rows: [HIT], error: null, truncated: true, limit: 1 },
-    })).markup);
+    }, { tab: 'matches' })).markup);
     assert.match(cut, /cut short/,
       'the page discarded a measured TRUNCATION, so a list that is cut short '
       + 'looked complete — the failure this disclosure exists to prevent');
   });
 
   it('⛔ and a FAILED read still gets no summary rather than a measured one', async () => {
+    // ⛔ ON THE TAB THAT OWNS THE PANEL. `could not be read` is this panel's own
+    // wording for an unread hit list; the banner above the strip reports the
+    // same failure on every tab in the read's own words, so asserting this one
+    // anywhere else would be asserting about the banner instead.
     const t = textOf((await renderPage(ADMIN, {
       hits: { ok: false, rows: [], error: 'unreadable', truncated: false },
-    })).markup);
+    }, { tab: 'matches' })).markup);
     assert.match(t, /could not be read/);
     assert.doesNotMatch(t, /cut short/);
   });

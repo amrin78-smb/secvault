@@ -257,13 +257,13 @@ export function watchlistSentence(series) {
   const min = series.armedMin;
   const max = series.armedMax;
   const unknown = series.armedUnknownDays;
-  const tail = 'This describes the watchlist as it stands today, placed back on the calendar by '
-    + 'the date each surviving entry was added — not what was on it then. An entry deleted '
-    + 'since leaves no trace, and whether an entry was switched on or had lapsed on a past day '
-    + 'is recorded nowhere, so these are not figures for what was being matched on those days.';
 
   if (min === null && max === null) {
     if (unknown === null) return null;
+    // ⛔ THIS BRANCH IS A FAILED READ AND STAYS WHOLE AND VISIBLE. Everything
+    // below may be trimmed for length; a sentence saying SecVault could not
+    // place the figure may not, because a reader who never opens a toggle must
+    // not be able to take the chart as fully measured.
     return 'How many indicators are on today\'s watchlist could not be placed against these '
       + `days${unknown > 0 ? ` (${plural(unknown, 'day', 'days')} unknown)` : ''}, so the `
       + 'series carries no coverage figure. A rise in matches here could be a rise in what is '
@@ -276,7 +276,29 @@ export function watchlistSentence(series) {
   const gap = unknown !== null && unknown > 0
     ? ` ${plural(unknown, 'measured day', 'measured days')} could not be placed against the list at all.`
     : '';
-  return `${range}.${gap} ${tail}`;
+  return `${range}. That is the list as it stands today, not what was on it then.${gap}`;
+}
+
+/**
+ * ⛔ WHY THAT FIGURE IS NEITHER AN UPPER NOR A LOWER BOUND — THE MECHANISM, AND
+ * THE ONLY PART OF THE WATCHLIST-SIZE STATEMENT THAT MOVES BEHIND A TOGGLE.
+ *
+ * `watchlistSentence` above keeps the REFUSAL on screen ("that is the list as
+ * it stands today, not what was on it then"), so a reader who never opens
+ * anything cannot take 1,266 as a measurement of 1 December. What is collapsed
+ * is the two directions the error runs in, which explains WHY rather than
+ * changing how the figure must be read — `components/ui/Disclosure.js`'s own
+ * test for what may be collapsed.
+ *
+ * ⛔ NULL WHENEVER THERE IS NO FIGURE TO QUALIFY. On the unreadable-ramp branch
+ * `watchlistSentence` is itself the disclosure and renders in full; a mechanism
+ * paragraph beside it would describe a figure that is not on screen.
+ */
+export function watchlistLimits(series) {
+  if (series.armedMin === null && series.armedMax === null) return null;
+  return 'An entry deleted since leaves no trace in this history, and whether an entry was '
+    + 'switched on or had lapsed on a past day is recorded nowhere — so this figure is '
+    + 'neither an upper nor a lower bound on what was being matched on those days.';
 }
 
 /**
@@ -318,6 +340,7 @@ export function trendCaption(series) {
       ? null
       : `Most in one day: ${plural(series.peakDay.matches, 'match', 'matches')} on ${series.peakDay.day}.`,
     watchlist: watchlistSentence(series),
+    watchlistLimits: watchlistLimits(series),
     boundary: null,
     truncation: null,
     partial: null,
@@ -430,13 +453,23 @@ const HATCH_FILL = {
 //
 // ⛔ THE SUMMARY STATES THE CONCLUSION, so a reader who never opens it has
 // already been told the thing the paragraph argues.
+//
+// ⛔ AND IT NOW CARRIES A SECOND PARAGRAPH: the two directions the
+// watchlist-size figure errs in. That belongs HERE rather than in a third
+// toggle of its own, because the engine's claim already ends on exactly that
+// subject ("the watchlist grew over time, so a rise in matches can be a rise in
+// what was being watched"), so the two are one argument and one summary covers
+// both. The FIGURE and its refusal stay on screen — see `watchlistLimits`.
 const CLAIM_SUMMARY = 'Why a gap in this series is not a quiet day';
 
-function SeriesClaim({ claim }) {
-  if (typeof claim !== 'string' || claim.trim() === '') return null;
+function SeriesClaim({ claim, limits }) {
+  const text = typeof claim === 'string' && claim.trim() !== '' ? claim : null;
+  const tail = typeof limits === 'string' && limits.trim() !== '' ? limits : null;
+  if (text === null && tail === null) return null;
   return (
     <Disclosure summary={CLAIM_SUMMARY}>
-      <p style={{ margin: 0 }}>{claim}</p>
+      {text === null ? null : <p style={{ margin: 0 }}>{text}</p>}
+      {tail === null ? null : <p style={{ margin: 0 }}>{tail}</p>}
     </Disclosure>
   );
 }
@@ -742,11 +775,19 @@ export default function IndicatorMatchTrend({ series }) {
         // IT IS STILL NOT AN ALL-CLEAR. The chart is drawn (the ticks are the
         // evidence that the matcher ran) and the sentence says exactly what was
         // and was not established.
+        // ⛔ AND IT NO LONGER CARRIES ITS OWN COPY OF THE COVERAGE CAVEAT.
+        // "only some firewalls forward hostname-bearing logs" was one of three
+        // wordings of one measured fact on this page; `IndicatorCoverageNote`
+        // is its single home, where the two figures are stated separately and
+        // never averaged. What stays here is the clause that stops this
+        // sentence reading as an all-clear — that it is NOT a statement about
+        // what reached the fleet — which is a refusal, not a measurement, and
+        // so does not depend on the figures living elsewhere.
         <p style={{ ...CLAIM_STYLE, color: 'var(--text-secondary)', fontSize: 'var(--text-sm)' }}>
           No match has been recorded in this window. The matcher ran on every measured day
-          shown, so this is a measured absence of recorded matches on those days — it is not a
-          statement about what reached the fleet, because only some firewalls forward
-          hostname-bearing logs.
+          shown, so this is a measured absence of recorded matches on those days — not a
+          statement about what reached the fleet, which the watchlist&rsquo;s own coverage
+          figures bound.
         </p>
       ) : null}
 
@@ -858,7 +899,11 @@ export default function IndicatorMatchTrend({ series }) {
         </div>
       </details>
 
-      <SeriesClaim claim={series.claim} />
+      {/* ⛔ `limits` IS PASSED ONLY HERE, because this is the only branch that
+          renders the watchlist-size FIGURE. In the three refusal branches above
+          there is no figure on screen, so a paragraph explaining which way that
+          figure errs would describe a number nobody can see. */}
+      <SeriesClaim claim={series.claim} limits={caption.watchlistLimits} />
     </div>
   );
 }

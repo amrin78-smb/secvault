@@ -376,7 +376,7 @@ outside `getLifecycleData()`'s `Promise.all`, so a server mid-deploy without `os
 loses the section rather than the page — and the failure is RENDERED, never swallowed into an empty
 table.
 
-## `app/(dashboard)/indicators/page.js` -> `/indicators` (indicator watchlist Phase 3, v2.241.0; paginated, filtered and collapsed by source in v2.242.0; charted and given a drill-down in v2.243.0)
+## `app/(dashboard)/indicators/page.js` -> `/indicators` (indicator watchlist Phase 3, v2.241.0; paginated, filtered and collapsed by source in v2.242.0; charted and given a drill-down in v2.243.0; split into three `?tab=` views in v2.244.0)
 
 Server component, `force-dynamic`. Nav: **Investigate → Indicators**, `requires: 'view_log_search'`.
 ⛔ The `<PageHeader title="Indicators">` is byte-equal to the nav label — `tests/pageTitles.test.js`
@@ -396,6 +396,73 @@ recorded**), the armed-state sentence, `IndicatorCoverageNote`, then **`Indicato
 *"Where these indicators came from"*, then *"The watchlist"* — `IndicatorFilters`, the stale-page
 note, the filtered note, `IndicatorTable` (with `IndicatorForm` behind it) — then *"Recorded
 matches"* with `IndicatorHitList`.
+
+⛔ **AND v2.244.0 SPLIT THE WHOLE THING INTO THREE `?tab=` VIEWS, BECAUSE v2.243.0 LEFT IT
+UNREADABLE.** Reported by the user within hours of the deploy: *"Honestly i think the indicator page
+is poorly presented. Too much text. Too much scrolling down."* Measured in Chromium against the real
+markup and the real `globals.css` at a 1200px container, with production-shaped fixtures (1,266
+indicators / 5 matched / 15 matches):
+
+| | px | screens @900 | visible paragraphs |
+|---|---:|---:|---:|
+| **before** — one stack | 6,167 | **6.9** | 21 |
+| **Overview** (default) | 2,017 | **2.24** | 12 (+6 collapsed) |
+| Watchlist | 3,666 | 4.07 | 5 |
+| Matches | 925 | 1.03 | 2 (+1 collapsed) |
+
+⛔ **THE TEXT WAS THE SYMPTOM; THE ORDERING WAS THE DISEASE.** 75% of all the page's text was
+explanatory prose, but the sharper finding was positional: **the page is called "Indicators" and the
+list of indicators did not start until y=2,832 — the fourth screen** — behind five analytical
+blocks; and **the sources panel, built in v2.242.0 to make 1,266 rows readable, sat at position 8**,
+below the charts, 2,349px down. A collapse nobody reaches is not a collapse.
+
+⛔ **THE SPLIT, AND WHAT STAYS ABOVE IT.** `PageHeader`, the **error banner**, the four tiles and
+the armed-state sentence render above the strip on EVERY tab. **Overview** (default): the trend, the
+two breakdown axes, the drill-down, and the coverage panel. **Watchlist**: the sources panel,
+filters, the stale-page note, the filtered note, the table and the form. **Matches**: the hit list.
+
+⛔ **THE BANNER AND THE READS ARE NOT TAB-LOCAL, AND THAT IS THE ONE NEW HAZARD TABS CREATE.** All
+eleven reads run on every tab — which is exactly what the page already did, so it is not a new cost
+— and every read's failure is reported above the strip whichever tab is active. A banner that
+rendered only on the tab owning the broken widget would be a failure invisible from the other two:
+this codebase's signature bug wearing a tab. `tests/indicatorTabs.test.js` loops the nine
+banner-able reads × three tabs and names the tabs a sentence was missing from; **verified
+independently by rendering all three tabs with each read broken in turn.** The mutation that moves
+the banner inside the overview fragment fails 10 tests.
+
+⛔ **AN UNRECOGNISED `?tab=` RESOLVES TO THE DEFAULT AND IS NAMED ON SCREEN**, never silently —
+`lib/analysisTabs.js` records what silent fall-through cost there. `indicatorTabHref` **MERGES** into
+the existing query and changes only `tab`, so a tab click cannot drop a reader's filters or page
+number (the `/exposure` rows-per-page defect). `tab` was ALREADY in `NON_FILTER_PARAMS` and gets no
+filter def: it narrows no result set, so a removable "tab: overview ×" chip would be meaningless.
+
+⛔ **THE TWO BREAKDOWN AXES NOW SIT ABREAST, AND THE REFUSAL HAD TO BECOME VISIBLE TO ALLOW IT.**
+Measured: **both axes total 15 — the same 15 hit rows**, because every row carries both a
+`device_id` and a `matched_field`, so adding them gives 30 (twice the truth) and lining up `src_ip`
+at 93% against `TSR_EKM` at 47% compares two different questions. Side by side invites exactly that,
+so `PARTITION_NOTE` states the CAUSE above the pair and renders only when both axes are present;
+each column keeps its own title and its own total; there is **no shared frame, no shared max, no
+stretch** (`align-items: flex-start`, so the ragged bottom edge is correct — the v2.222.0 call) and
+the gutter is `--s6`, deliberately wider than the rhythm inside a column, because a narrow gutter is
+what reads as one chart in two halves. A guard bans `30 matches`, "across both" and "combined total"
+from the render and the hover text. **Worth 335px; refused if it could not be made safe.**
+
+⛔ **NO BREAKPOINT AT ALL FOR THAT PAIR** — a flex basis of 380px, so there is no number to fork
+with `lib/navLayout.js`'s 1024/1280 and nothing measuring the viewport differently from the nav
+script's `innerWidth`. **380 is derived**: the field axis (the worse case) is 402px tall from
+380→500px and *grows* as it narrows (420 at 370, 480 at 300), so two columns below that knee cost
+more height than standing them abreast saves. Abreast to an 800px container, stacking at 790.
+
+⛔ **`scripts/smoke.js` HAS ONE ENTRY PER TAB, AND WITHOUT THEM THE SWEEP WOULD HAVE PASSED OVER A
+DEAD TAB.** Measured on the real render: `'being matched at ingest'` is **ABSENT from the default
+tab**, because `IndicatorSources` moved to `?tab=watchlist`. A sweep that only requests `/indicators`
+proves one of three views renders and says nothing about the other two. ⛔ Every marker comes from
+server-computed props and **none is a page `<h2>`** — "Matches per day", "Where these matches were
+recorded" and "Recorded matches" are page-written and would each pass over a widget rendering
+nothing. ⛔ **The watchlist tab has NO second required marker for the table, and that gap is stated
+rather than papered over**: `IndicatorTable` offers no stable server-computed string (its pager label
+is the bare word "indicators", its range moves with the Tor feed, its headers survive an empty
+tbody, its Add control is `canWrite`-gated), and a marker that cries wolf gets waived.
 
 ⛔ **v2.243.0 INSERTS THREE SECTIONS BETWEEN THE TABLE AND *"Recorded matches"***, in this order:
 *"Matches per day"* (`IndicatorMatchTrend`), *"Where these matches were recorded"*

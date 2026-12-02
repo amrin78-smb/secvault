@@ -39,6 +39,7 @@
 // describe the table.
 
 import Table from '../ui/Table';
+import Disclosure from '../ui/Disclosure';
 import Badge from '../ui/Badge';
 import TimeAgo from '../ui/TimeAgo';
 import EmptyState from '../ui/EmptyState';
@@ -162,10 +163,9 @@ export default function IndicatorHitList({ hits, summary, absenceClaim }) {
           plain sight and a reader has no way to tell which is which — and the
           one that reads as the fleet's answer would be the sample. */}
       <p style={FOOTNOTE_STYLE}>
-        The {rows.length} most recent recorded matches, newest first. Every figure
-        in this panel — the match counts in the table and the footnotes beneath
-        it — describes these {rows.length} rows and nothing more. The totals at the
-        top of the page are counted over every recorded match.
+        The {rows.length} most recent recorded matches, newest first. Every figure here
+        describes these {rows.length} rows and nothing more; the totals at the top of the
+        page are counted over every recorded match.
       </p>
       {truncated === true && (
         <p style={{ ...FOOTNOTE_STYLE, color: 'var(--tint-warn-fg)' }}>
@@ -298,7 +298,18 @@ export default function IndicatorHitList({ hits, summary, absenceClaim }) {
           statement that every recorded match belongs to a known firewall.
         </p>
       )}
-      <p style={FOOTNOTE_STYLE}>{HIT_COUNT_CAVEAT}</p>
+      {/* ⛔ BEHIND A TOGGLE, AND THE SUMMARY IS THE CONCLUSION ITSELF. The
+          paragraph explains WHY a count can over-count (a spool replay after a
+          restart); the thing a reader must not miss is that the number is a
+          FLOOR rather than an exact total, and that is what the summary says —
+          so a reader who never opens it has already been told how to read the
+          column. It also remains on every count cell's own `title`.
+          ⛔ NOT A `title` ALONE, EVER: a hover is unreachable by touch and
+          invisible to a keyboard, which is why this is a <details> a reader can
+          actually open rather than a tooltip. */}
+      <Disclosure summary="Why a match count is a floor, not an exact total">
+        <p style={{ margin: 0 }}>{HIT_COUNT_CAVEAT}</p>
+      </Disclosure>
     </div>
   );
 }
