@@ -34,7 +34,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawnSync, execFileSync } = require('node:child_process');
 
 const { stripComments } = require('./stripComments');
 
@@ -58,7 +58,25 @@ const {
   resolveIndicatorQuery,
   summariseSources,
   describeSourceGroup,
+  MATCH_SERIES_MAX_DAYS,
+  MATCH_SERIES_DEFAULT_DAYS,
+  DAY_STATES,
+  MATCH_SERIES_CLAIM,
+  MATCH_AXIS_CLAIM,
+  MATCH_AXES,
+  MATCHED_FIELD_META,
+  buildMatchSeries,
+  summariseMatchAxis,
 } = require('../lib/engines/indicatorWatchlist');
+
+// ⛔ THE RETENTION WINDOW IS DRIVEN, NOT RESTATED. `MATCH_SERIES_MAX_DAYS`
+// exists because indicatorHitRetention keeps the newest row per (indicator,
+// firewall) pair at ANY age, so a day beyond the window under-reports while
+// looking measured. Asserting the two against each other is what stops the cap
+// being edited wider than the window it protects.
+const {
+  DEFAULT_INDICATOR_HIT_RETENTION_DAYS,
+} = require('../lib/engines/indicatorHitRetention');
 
 // ⛔ THE SHARED PAGER AND THE SHARED QUERY ARITHMETIC ARE DRIVEN, NOT SCRAPED.
 // Asserting that the engine's source mentions `resolvePage` is satisfied by the
@@ -2137,5 +2155,779 @@ describe('the engine is pure — and the source scan behind it', () => {
     // by its own backtracking.
     assert.equal(/\bblended\b\s*[:=](?!\s*null\b)/.test(src), false, 'blended is only ever null');
     assert.equal(/\baverage\s*\(/.test(src), false);
+  });
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+// ⛔ THE SERIES: ZERO IS NOT NOT-WATCHED.
+//
+// Everything below exists for ONE defect, and it is the one this repo names
+// most often rendered as a picture: a day before an indicator existed plotted
+// as a bar of height ZERO. That is not a quiet day, it is SecVault not
+// looking, and the two must be separately representable, separately counted
+// and impossible to make indistinguishable by any input. So the cases lead
+// with the three refusals (`matches` is null on a not-watched day; a day after
+// the boundary with no row is a MEASURED zero; a failed read is not a run of
+// zeroes) and only then check the arithmetic.
+//
+// ⛔ THE PRODUCTION SHAPE IS THE PRIMARY FIXTURE. Measured 2026-12-02: 15
+// matches over 9 hit rows, on TWO DAYS (2026-12-01 and -02), watchlist armed
+// 2026-12-01 15:28 +07, first hit 17:39 +07. Every chart this feature ships
+// is built over that, so the engine is driven with it rather than with a
+// comfortable synthetic month.
+describe('buildMatchSeries — the boundary, and the three day states', () => {
+  // The whole production shape, as a function so each case gets a fresh copy.
+  const prod = (over) => ({
+    rows: [
+      { day: new Date(2026, 11, 1), matches: '8', hitRows: '5' },
+      { day: new Date(2026, 11, 2), matches: '7', hitRows: '4' },
+    ],
+    watchedSince: new Date(2026, 11, 1, 15, 28, 0),
+    armedCounts: [
+      { day: new Date(2026, 11, 1), armed: '1265' },
+      { day: new Date(2026, 11, 2), armed: '1266' },
+    ],
+    days: 5,
+    now: new Date(2026, 11, 2, 13, 0, 0),
+    ...(over || {}),
+  });
+
+  it('⛔ a NOT-WATCHED day carries NO VALUE — `matches` is null and never 0', () => {
+    const s = buildMatchSeries(prod());
+    const before = s.cells.filter((c) => c.state === 'not_watched');
+    assert.equal(before.length, 3, 'three days precede the 2026-12-01 boundary');
+    for (const c of before) {
+      // ⛔ STRICT null. A mutation setting these to 0 is the whole defect, and
+      // a falsy assertion would pass over it.
+      assert.strictEqual(c.matches, null, `${c.day} must carry no match count at all`);
+      assert.strictEqual(c.hitRows, null, `${c.day} must carry no row count at all`);
+    }
+    // And nothing anywhere in the result turns them into a number.
+    const asText = JSON.stringify(s.cells.filter((c) => c.state === 'not_watched'));
+    assert.equal(/"matches":\s*0/.test(asText), false, 'no not-watched day holds a zero');
+  });
+
+  it('⛔ a day AFTER the boundary with no row is a MEASURED ZERO, not not-watched', () => {
+    // The boundary is 2026-12-01; the window reaches 2026-12-05 with rows only
+    // on the first two days. The last three are days the indicator existed and
+    // the matcher ran and nothing matched — which is a measurement.
+    const s = buildMatchSeries(prod({ days: 5, now: new Date(2026, 11, 5, 13, 0, 0) }));
+    const quiet = s.cells.filter((c) => c.day > '2026-12-02');
+    assert.equal(quiet.length, 3);
+    for (const c of quiet) {
+      assert.equal(c.state, 'watched', `${c.day} was watched, so its zero is measured`);
+      assert.strictEqual(c.matches, 0, `${c.day} is a measured zero, not an absence`);
+    }
+    assert.equal(s.measuredZeroDays, 3);
+  });
+
+  it('⛔ the two kinds of nothing are SEPARATELY COUNTED, and nothing sums them', () => {
+    // Ten days; boundary four days in; six watched days of which four are
+    // measured zeroes. 4 + 4 = 8, which must appear NOWHERE: a single "quiet
+    // days" figure covering both is the artefact this engine exists to refuse.
+    const s = buildMatchSeries({
+      rows: [
+        { day: '2026-12-01', matches: 100, hitRows: 7 },
+        { day: '2026-12-02', matches: 23, hitRows: 2 },
+      ],
+      watchedSince: '2026-11-27',
+      armedCounts: [],
+      days: 10,
+      now: new Date(2026, 11, 2, 9, 0, 0),
+    });
+    assert.equal(s.windowDays, 10);
+    assert.equal(s.notWatchedDays, 4, 'four days before watching began');
+    assert.equal(s.watchedDays, 6);
+    assert.equal(s.measuredZeroDays, 4, 'four watched days with a real zero');
+    assert.equal(s.unreadableDays, 0);
+    assert.equal(s.totalMatches, 123);
+    // ⛔ THE FORBIDDEN SUM. 8 is `measuredZeroDays + notWatchedDays` and is not
+    // any other figure in this result, so its appearance anywhere means the two
+    // have been merged.
+    for (const [key, value] of Object.entries(s)) {
+      assert.notEqual(value, 8, `${key} looks like measuredZeroDays + notWatchedDays`);
+    }
+    // The window length is allowed to be the sum of the three STATES — it is a
+    // window length, not a count of quiet days — and is asserted so a reader
+    // can see which sum is permitted and why.
+    assert.equal(s.watchedDays + s.notWatchedDays + s.unreadableDays, s.windowDays);
+  });
+
+  it('⛔ `rows: null` makes EVERY day unreadable — never an empty measured series', () => {
+    for (const bad of [null, undefined, 'nope', 42, { ok: false, rows: [] }, { nope: 1 }]) {
+      const s = buildMatchSeries(prod({ rows: bad }));
+      assert.equal(s.cells.length, 5);
+      for (const c of s.cells) {
+        assert.equal(c.state, 'unreadable', `${JSON.stringify(bad)} must not measure anything`);
+        assert.strictEqual(c.matches, null);
+      }
+      assert.equal(s.unreadableDays, 5);
+      assert.equal(s.watchedDays, 0);
+      assert.equal(s.measuredZeroDays, 0);
+      assert.strictEqual(s.totalMatches, null, 'no total over a read that failed');
+      assert.strictEqual(s.peakDay, null);
+      assert.strictEqual(s.unreadableRows, null);
+    }
+    // ⛔ AND A SUCCESSFUL EMPTY READ IS THE OPPOSITE ANSWER — the one input that
+    // proves `ok: false` is honoured rather than the array being trusted.
+    const good = buildMatchSeries(prod({ rows: { ok: true, rows: [] } }));
+    assert.equal(good.unreadableDays, 0);
+    assert.equal(good.measuredZeroDays, 2, 'the two watched days are measured zeroes');
+    assert.equal(good.totalMatches, 0);
+  });
+
+  it('⛔ an UNREADABLE boundary does not become "always watched"', () => {
+    // With no `watchedSince` a day with hits is still watched (a hit proves
+    // somebody was looking); a day without is UNREADABLE, because nothing makes
+    // an empty day a measured zero. Reading them as zeroes is the whole defect
+    // one step removed.
+    for (const bad of [null, undefined, '', 'not a date', {}, NaN]) {
+      const s = buildMatchSeries(prod({ watchedSince: bad }));
+      assert.strictEqual(s.boundary, null);
+      const states = s.cells.map((c) => c.state);
+      assert.deepEqual(states, ['unreadable', 'unreadable', 'unreadable', 'watched', 'watched']);
+      assert.equal(s.notWatchedDays, 0, 'nothing may be asserted not-watched with no boundary');
+      assert.strictEqual(s.totalMatches, null, 'a partial sum is not a total');
+    }
+  });
+
+  it('⛔ a boundary AFTER the clock is a clock disagreement, not a measurement', () => {
+    // `created_at` in the future would otherwise mark every day in the window
+    // not-watched — including days that demonstrably hold hits.
+    const s = buildMatchSeries(prod({ watchedSince: new Date(2027, 0, 1) }));
+    assert.equal(s.boundarySkewed, true);
+    assert.strictEqual(s.boundary, null);
+    assert.equal(s.notWatchedDays, 0);
+    assert.ok(s.cells.some((c) => c.state === 'watched'), 'the days with hits are still watched');
+  });
+
+  it('⛔ ONE unreadable day refuses the total and the peak — no partial sum', () => {
+    const s = buildMatchSeries(prod({
+      rows: [
+        { day: new Date(2026, 11, 1), matches: '8', hitRows: '5' },
+        { day: new Date(2026, 11, 2), matches: 'not a number', hitRows: '4' },
+      ],
+    }));
+    const last = s.cells[s.cells.length - 1];
+    assert.equal(last.state, 'unreadable');
+    assert.strictEqual(last.matches, null);
+    assert.equal(s.unreadableDays, 1);
+    assert.equal(s.watchedDays, 1);
+    assert.strictEqual(s.totalMatches, null, 'a total computed over the days that parsed');
+    assert.strictEqual(s.peakDay, null, 'the real peak may be the day nobody could read');
+    assert.equal(s.partial, true);
+  });
+
+  it('an unreadable `hitRows` nulls THAT figure and leaves the day measured', () => {
+    // Two units, kept apart: `matches` is the plotted value and the only one
+    // that can unmeasure a day.
+    const s = buildMatchSeries(prod({
+      rows: [{ day: new Date(2026, 11, 2), matches: '7', hitRows: 'x' }],
+    }));
+    const last = s.cells[s.cells.length - 1];
+    assert.equal(last.state, 'watched');
+    assert.equal(last.matches, 7);
+    assert.strictEqual(last.hitRows, null);
+    assert.equal(s.totalMatches, 7);
+  });
+
+  it('⛔ a row that cannot be placed on the calendar is COUNTED, never dropped', () => {
+    const s = buildMatchSeries(prod({
+      rows: [
+        { day: new Date(2026, 11, 2), matches: '7', hitRows: '4' },
+        { day: 'whenever', matches: '99', hitRows: '9' },
+      ],
+    }));
+    assert.equal(s.unreadableRows, 1);
+    assert.strictEqual(s.totalMatches, null, '99 matches exist and were not counted');
+    assert.equal(s.partial, true);
+  });
+
+  it('a row outside the window is disclosed rather than silently discarded', () => {
+    const s = buildMatchSeries(prod({
+      rows: [
+        { day: new Date(2026, 11, 2), matches: '7', hitRows: '4' },
+        { day: '2026-06-01', matches: '400', hitRows: '40' },
+      ],
+    }));
+    assert.equal(s.outOfWindowRows, 1);
+    assert.equal(s.totalMatches, 7, 'the window total excludes it deliberately');
+    assert.equal(s.partial, false, 'older history is not a fault');
+  });
+
+  it('⛔ the window is capped at MATCH_SERIES_MAX_DAYS and SAYS SO', () => {
+    const s = buildMatchSeries(prod({ days: 400, watchedSince: '2020-01-01' }));
+    assert.equal(s.truncatedToRetention, true);
+    assert.equal(s.windowDays, MATCH_SERIES_MAX_DAYS);
+    assert.equal(s.requestedDays, 400);
+    assert.equal(s.cells.length, MATCH_SERIES_MAX_DAYS);
+    // At or below the cap nothing is truncated.
+    const inside = buildMatchSeries(prod({ days: MATCH_SERIES_MAX_DAYS }));
+    assert.equal(inside.truncatedToRetention, false);
+    assert.equal(inside.cells.length, MATCH_SERIES_MAX_DAYS);
+  });
+
+  it('⛔ the cap EQUALS the retention window, driven from the retention engine', () => {
+    // ⛔ NOT A LITERAL 365 ON BOTH SIDES. The cap exists because
+    // indicatorHitRetention keeps the newest row per (indicator, firewall) pair
+    // at ANY age, so one day beyond the window a day shows survivor rows only
+    // and under-reports while looking measured. A cap WIDER than retention is
+    // worse than no cap, so the relation is what is pinned — the engines cannot
+    // be edited apart without failing this.
+    assert.equal(MATCH_SERIES_MAX_DAYS, DEFAULT_INDICATOR_HIT_RETENTION_DAYS);
+    assert.ok(MATCH_SERIES_MAX_DAYS <= DEFAULT_INDICATOR_HIT_RETENTION_DAYS,
+      'a series may never reach past the day retention stops being complete');
+  });
+
+  it('⛔ no clock means no series — it is never today', () => {
+    for (const bad of [undefined, null, '', 'soon', {}]) {
+      const s = buildMatchSeries(prod({ now: bad }));
+      assert.deepEqual(s.cells, []);
+      assert.strictEqual(s.watchedDays, null, 'zero watched days claims a window was built');
+      assert.strictEqual(s.notWatchedDays, null);
+      assert.strictEqual(s.unreadableDays, null);
+      assert.ok(/fault in the request/.test(s.unavailableReason));
+      assert.equal(/\d{4}-\d{2}-\d{2}/.test(JSON.stringify(s.cells)), false);
+    }
+  });
+
+  it('an absent `days` takes the stated default; an unreadable one is a fault', () => {
+    const d = buildMatchSeries(prod({ days: undefined }));
+    assert.equal(d.windowDays, MATCH_SERIES_DEFAULT_DAYS);
+    assert.equal(d.unavailableReason, null);
+    // ⛔ PRESENT-BUT-UNREADABLE IS REFUSED, because the data layer is handed the
+    // same `days` to bound its query with: a silent fallback would render a
+    // 30-day chart over 90 days of fetched rows.
+    for (const bad of ['90x', -1, 0, 1.5, {}, NaN]) {
+      const s = buildMatchSeries(prod({ days: bad }));
+      assert.deepEqual(s.cells, [], `days=${JSON.stringify(bad)} must refuse`);
+      assert.ok(/could not be read as a number of days/.test(s.unavailableReason));
+    }
+  });
+
+  it('every cell carries exactly one of DAY_STATES, and all three are reachable', () => {
+    const seen = new Set();
+    const grids = [
+      prod(),
+      prod({ rows: null }),
+      prod({ rows: [{ day: new Date(2026, 11, 2), matches: 'x' }] }),
+      prod({ watchedSince: null }),
+      prod({ days: 1 }),
+    ];
+    for (const g of grids) {
+      for (const c of buildMatchSeries(g).cells) {
+        assert.ok(DAY_STATES.includes(c.state), `${c.state} is not a declared day state`);
+        seen.add(c.state);
+      }
+    }
+    assert.deepEqual([...seen].sort(), [...DAY_STATES].sort(), 'every state is exercised');
+  });
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+describe('buildMatchSeries — the coverage ramp', () => {
+  const base = {
+    rows: [{ day: '2026-12-02', matches: 7, hitRows: 4 }],
+    watchedSince: '2026-11-30',
+    days: 3,
+    now: new Date(2026, 11, 2, 13, 0, 0),
+  };
+
+  it('⛔ every cell carries `armedOnDay` — a rise in coverage must not read as threat', () => {
+    const s = buildMatchSeries({
+      ...base,
+      armedCounts: [
+        { day: '2026-11-30', armed: '1' },
+        { day: '2026-12-01', armed: '1265' },
+        { day: '2026-12-02', armed: '1266' },
+      ],
+    });
+    for (const c of s.cells) {
+      assert.ok('armedOnDay' in c, `${c.day} dropped the coverage figure`);
+    }
+    assert.deepEqual(s.cells.map((c) => c.armedOnDay), [1, 1265, 1266]);
+    // The spread is summarised so a caption can state it without re-walking.
+    assert.equal(s.armedMin, 1);
+    assert.equal(s.armedMax, 1266);
+    assert.equal(s.armedUnknownDays, 0);
+    // ⛔ THE RAMP IS THE WHOLE POINT: 1 -> 1266 while matches went 0 -> 7. A
+    // surface with only the matches figure would read that as activity.
+    assert.notEqual(s.armedMin, s.armedMax, 'this fixture IS a ramp');
+  });
+
+  it('⛔ an unknown armed count is null, NEVER 0 — a fabricated zero is the ramp defect', () => {
+    for (const bad of [null, undefined, { ok: false, rows: [] }, 'nope']) {
+      const s = buildMatchSeries({ ...base, armedCounts: bad });
+      for (const c of s.cells) assert.strictEqual(c.armedOnDay, null, `${c.day} invented a count`);
+      assert.strictEqual(s.armedMin, null);
+      assert.strictEqual(s.armedMax, null);
+    }
+    // A day missing from an otherwise good read is unknown too: nothing here
+    // can tell "the aggregate reported zero" from "the aggregate did not cover
+    // that day".
+    const gap = buildMatchSeries({ ...base, armedCounts: [{ day: '2026-12-02', armed: 1266 }] });
+    assert.deepEqual(gap.cells.map((c) => c.armedOnDay), [null, null, 1266]);
+    // The boundary is 2026-11-30, so all three days are watched and two of
+    // them had no readable count.
+    assert.equal(gap.armedUnknownDays, 2, 'two WATCHED days had no readable count');
+    // And an unreadable value on a row that IS present is null, not dropped.
+    const bad = buildMatchSeries({ ...base, armedCounts: [{ day: '2026-12-02', armed: -4 }] });
+    assert.strictEqual(bad.cells[2].armedOnDay, null);
+  });
+
+  it('`boundaryBeforeWindow` says every day shown was watched', () => {
+    const old = buildMatchSeries({ ...base, watchedSince: '2020-01-01' });
+    assert.equal(old.boundaryBeforeWindow, true);
+    assert.equal(old.notWatchedDays, 0);
+    assert.equal(buildMatchSeries(base).boundaryBeforeWindow, false);
+    // Unknown boundary: neither true nor false — there is nothing to compare.
+    assert.strictEqual(buildMatchSeries({ ...base, watchedSince: null }).boundaryBeforeWindow, null);
+  });
+
+  it('the peak names the first of a tie and is null when nothing matched', () => {
+    const tie = buildMatchSeries({
+      ...base,
+      watchedSince: '2026-11-30',
+      rows: [{ day: '2026-12-01', matches: 5 }, { day: '2026-12-02', matches: 5 }],
+    });
+    assert.deepEqual(tie.peakDay, { day: '2026-12-01', matches: 5 });
+    const quiet = buildMatchSeries({ ...base, rows: [] });
+    assert.strictEqual(quiet.peakDay, null, 'a peak of zero is not a peak');
+    assert.equal(quiet.totalMatches, 0, 'but the measured zero total IS a measurement');
+  });
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+// ⛔ THE DAY KEY, UNDER A REAL TIMEZONE, IN A CHILD PROCESS.
+//
+// `pg` parses a DATE column (no time, no zone) into a JS Date at LOCAL
+// MIDNIGHT. Formatting that with `toISOString()` hands back the PREVIOUS day on
+// any positive UTC offset — CLAUDE.md records it costing every one of 100
+// snapshots on the compliance trend chart, on this product's own UTC+7
+// reference deployment.
+//
+// ⛔ AND A UTC-ONLY TEST CANNOT SEE IT: under a UTC host local midnight IS UTC
+// midnight, so the broken code is correct there. ⛔ A NEGATIVE OFFSET CANNOT
+// SEE IT EITHER — local midnight in UTC-5 is 05:00Z on the SAME day. The zone
+// has to be forced, V8 caches it per process, so each case runs in its own
+// child. This is tests/complianceTrendZone.test.js's shape, applied to the
+// engine that consumes its `isoDay`.
+describe('buildMatchSeries keeps a DATE column\'s own day in every timezone', () => {
+  const ZONES = ['UTC', 'Asia/Bangkok', 'Pacific/Kiritimati', 'America/New_York'];
+
+  function seriesUnder(zone) {
+    // ⛔ `new Date(y, m - 1, d)` IS LOCAL MIDNIGHT — verbatim the shape `pg`
+    // hands a caller for a `date` column, which is what makes this a
+    // reproduction rather than a restatement of the implementation. `now`
+    // carries a TIME on purpose: a midday moment formats identically either
+    // way, so the only thing that can shift here is the DATE-shaped row.
+    const script = `
+      const { buildMatchSeries } = require(${JSON.stringify(ENGINE_PATH)});
+      const s = buildMatchSeries({
+        rows: [
+          { day: new Date(2026, 11, 1), matches: 8, hitRows: 5 },
+          { day: new Date(2026, 11, 2), matches: 7, hitRows: 4 },
+        ],
+        watchedSince: new Date(2026, 11, 1, 15, 28, 0),
+        armedCounts: [{ day: new Date(2026, 11, 2), armed: 1266 }],
+        days: 4,
+        now: new Date(2026, 11, 2, 13, 0, 0),
+      });
+      console.log(JSON.stringify({
+        days: s.cells.map((c) => c.day),
+        states: s.cells.map((c) => c.state),
+        matches: s.cells.map((c) => c.matches),
+        total: s.totalMatches,
+        boundary: s.boundary,
+        armed: s.cells.map((c) => c.armedOnDay),
+      }));
+    `;
+    const out = execFileSync(process.execPath, ['-e', script], {
+      env: { ...process.env, TZ: zone },
+      encoding: 'utf8',
+    });
+    return JSON.parse(out);
+  }
+
+  for (const zone of ZONES) {
+    it(`⛔ TZ=${zone}: the production two-day shape keeps its own days`, () => {
+      const r = seriesUnder(zone);
+      assert.deepEqual(r.days, ['2026-11-29', '2026-11-30', '2026-12-01', '2026-12-02'],
+        `under TZ=${zone} a day read from the database came back as a different day`);
+      assert.deepEqual(r.states, ['not_watched', 'not_watched', 'watched', 'watched']);
+      // ⛔ THE SHARPER HALF: a shifted day key does not only mislabel the axis,
+      // it moves a row ACROSS THE BOUNDARY, where its matches are discarded as
+      // not-watched. The total is what catches that.
+      assert.deepEqual(r.matches, [null, null, 8, 7]);
+      assert.equal(r.total, 15, `under TZ=${zone} a match was lost across the boundary`);
+      assert.equal(r.boundary, '2026-12-01');
+      // The ramp has to land on the right day too.
+      assert.deepEqual(r.armed, [null, null, null, 1266]);
+    });
+  }
+
+  it('⛔ a plain day string is unchanged in every zone, with no Date round trip', () => {
+    for (const zone of ZONES) {
+      const script = `
+        const { buildMatchSeries } = require(${JSON.stringify(ENGINE_PATH)});
+        const s = buildMatchSeries({
+          rows: [{ day: '2026-12-01', matches: 8 }],
+          watchedSince: '2026-12-01', days: 2, now: '2026-12-02T06:00:00Z',
+        });
+        console.log(JSON.stringify(s.cells.map((c) => [c.day, c.state, c.matches])));
+      `;
+      const out = execFileSync(process.execPath, ['-e', script], {
+        env: { ...process.env, TZ: zone }, encoding: 'utf8',
+      });
+      assert.deepEqual(JSON.parse(out), [['2026-12-01', 'watched', 8], ['2026-12-02', 'watched', 0]],
+        `under TZ=${zone}`);
+    }
+  });
+
+  it('the calendar walk crosses a month, a year and a leap day without a gap', () => {
+    // The walk is integer arithmetic over day numbers rather than millisecond
+    // subtraction, which is what makes it immune to a DST transition. These
+    // boundaries are what would expose an off-by-one in it.
+    const spans = [
+      [new Date(2026, 2, 2, 12), 4, ['2026-02-27', '2026-02-28', '2026-03-01', '2026-03-02']],
+      [new Date(2027, 0, 2, 12), 4, ['2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02']],
+      [new Date(2028, 2, 1, 12), 3, ['2028-02-28', '2028-02-29', '2028-03-01']],
+    ];
+    for (const [now, days, expected] of spans) {
+      const s = buildMatchSeries({ rows: [], watchedSince: expected[0], days, now });
+      assert.deepEqual(s.cells.map((c) => c.day), expected);
+      assert.equal(s.cells.length, days, 'no day is skipped or duplicated');
+    }
+  });
+
+  it('⛔ a DST transition does not skip or duplicate a day', () => {
+    // ⛔ THE MEASURED SHAPE THE INTEGER WALK EXISTS FOR: at America/New_York,
+    // 2026-03-09T00:30 local minus 24h is 2026-03-07T23:30 local, so a
+    // millisecond walk emits 03-07 twice and loses 03-08 entirely. Spring
+    // forward and fall back are both here, driven in their own zone.
+    for (const [zone, now] of [['America/New_York', '2026, 2, 9, 0, 30'],
+      ['America/New_York', '2026, 10, 2, 0, 30'],
+      ['Australia/Lord_Howe', '2026, 9, 5, 0, 30']]) {
+      const script = `
+        const { buildMatchSeries } = require(${JSON.stringify(ENGINE_PATH)});
+        const s = buildMatchSeries({ rows: [], watchedSince: '2000-01-01', days: 5,
+          now: new Date(${now}) });
+        console.log(JSON.stringify(s.cells.map((c) => c.day)));
+      `;
+      const out = execFileSync(process.execPath, ['-e', script], {
+        env: { ...process.env, TZ: zone }, encoding: 'utf8',
+      });
+      const days = JSON.parse(out);
+      assert.equal(new Set(days).size, 5, `TZ=${zone}: a day was duplicated`);
+      assert.deepEqual([...days].sort(), days, `TZ=${zone}: the walk is not in order`);
+    }
+  });
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+describe('summariseMatchAxis', () => {
+  // Production, 2026-12-02: src_ip 14 matches / 8 rows, url_hostname 1/1,
+  // dst_ip a hard ZERO — and that zero is the most informative figure on the
+  // surface, because it says which axis produced evidence.
+  const fieldRows = [
+    { matchedField: 'src_ip', matches: '14', hitRows: '8' },
+    { matchedField: 'url_hostname', matches: '1', hitRows: '1' },
+  ];
+  const fwRows = [
+    { deviceId: 'fw-1', deviceName: 'TFM-MH', matches: '9', hitRows: '5' },
+    { deviceId: 'fw-2', deviceName: 'TFM-RN', matches: '6', hitRows: '4' },
+  ];
+
+  it('⛔ the FIELD axis zero-fills from MATCHED_FIELDS — the hard zero is the point', () => {
+    const a = summariseMatchAxis(fieldRows, { axis: 'field' });
+    assert.equal(a.unreadable, false);
+    assert.equal(a.total, 15, 'the production total');
+    const keys = a.items.map((i) => i.key);
+    // Every field the MATCHER can write is present, derived from its own
+    // vocabulary rather than from the rows.
+    assert.deepEqual([...keys].sort(), Object.values(MATCHED_FIELDS).slice().sort());
+    const dst = a.items.find((i) => i.key === 'dst_ip');
+    assert.strictEqual(dst.matches, 0, 'dst_ip is a MEASURED zero, not a missing row');
+    assert.strictEqual(dst.share, 0, 'and its share is a measured zero too');
+    // Labels are words, never the raw column name.
+    assert.equal(dst.label, 'Destination address');
+    for (const i of a.items) assert.equal(/_/.test(i.label), false, `${i.key} rendered raw`);
+  });
+
+  it('every MATCHED_FIELDS member has operator-facing words, derived by iteration', () => {
+    assert.deepEqual(
+      MATCHED_FIELD_META.map((m) => m.field).slice().sort(),
+      Object.values(MATCHED_FIELDS).slice().sort(),
+    );
+    for (const m of MATCHED_FIELD_META) assert.ok(m.label.length > 3, `${m.field} has no label`);
+  });
+
+  it('⛔ an UNRECOGNISED field is kept and NAMED, never dropped', () => {
+    // The matcher is the authority on what it writes; a field this module has
+    // no words for is a disagreement between two halves of one feature, and
+    // dropping it would hide real evidence.
+    const a = summariseMatchAxis([...fieldRows, { matchedField: 'dns_query', matches: 3 }],
+      { axis: 'field' });
+    assert.deepEqual(a.unrecognisedKeys, ['dns_query']);
+    assert.ok(a.items.some((i) => i.key === 'dns_query' && i.matches === 3));
+    assert.equal(a.total, 18);
+  });
+
+  it('⛔ `unattributed` is ALWAYS a key, on BOTH axes, and is never dropped', () => {
+    // Today's production figure is 0, which is exactly why a renderer that
+    // quietly omitted it would not be caught until the day it was not 0 — a
+    // NULL `device_id` is an unmanaged firewall whose traffic matched.
+    for (const axisName of MATCH_AXES) {
+      const rows = axisName === 'field' ? fieldRows : fwRows;
+      const a = summariseMatchAxis(rows, { axis: axisName });
+      assert.ok('unattributed' in a, `${axisName} dropped the unattributed figure`);
+      assert.ok('unattributedRows' in a);
+    }
+    // No unattributed row on the firewall axis is a MEASURED zero...
+    assert.strictEqual(summariseMatchAxis(fwRows, { axis: 'firewall' }).unattributed, 0);
+    // ...and the field axis cannot answer the question at all, which is null
+    // rather than zero: a different fact, and why the key does not disappear.
+    assert.strictEqual(summariseMatchAxis(fieldRows, { axis: 'field' }).unattributed, null);
+  });
+
+  it('⛔ a NULL `device_id` is a real grain member, carried in `items` AND summarised', () => {
+    const a = summariseMatchAxis([...fwRows, { deviceId: null, matches: '4', hitRows: '2' }],
+      { axis: 'firewall' });
+    const orphan = a.items.find((i) => i.key === null);
+    assert.ok(orphan, 'the unattributed row must appear in items for a consumer that walks them');
+    assert.equal(orphan.matches, 4);
+    assert.equal(orphan.unattributed, true);
+    assert.ok(/not in the inventory/i.test(orphan.label), 'and it is NAMED, not blank');
+    assert.equal(a.unattributed, 4, 'and summarised for a consumer that reads the summary');
+    assert.equal(a.unattributedRows, 2);
+    assert.equal(a.total, 19);
+    // Every other item declares it is NOT the unattributed one, so a renderer
+    // cannot mark the wrong row.
+    for (const i of a.items.filter((x) => x.key !== null)) assert.equal(i.unattributed, false);
+  });
+
+  it('⛔ an UNREADABLE device reference is not the unattributed row', () => {
+    // Collapsing those two was a live failed-read-as-a-fact bug in
+    // `summariseHits` — a confident "one unmanaged sender" computed from a row
+    // with no readable property. A row with no `device_id` key at all tells us
+    // nothing about attribution.
+    const a = summariseMatchAxis([...fwRows, { matches: '4' }], { axis: 'firewall' });
+    assert.equal(a.unreadableItems, 1);
+    assert.equal(a.partial, true);
+    assert.strictEqual(a.total, null, 'four matches exist and could not be filed anywhere');
+    assert.strictEqual(a.unattributed, 0, 'and they were NOT counted as unattributed');
+  });
+
+  it('⛔ `share` is null when the total is unreadable, NEVER 0', () => {
+    const a = summariseMatchAxis([
+      { deviceId: 'fw-1', deviceName: 'A', matches: 'junk', hitRows: '5' },
+      { deviceId: 'fw-2', deviceName: 'B', matches: '6', hitRows: '4' },
+    ], { axis: 'firewall' });
+    assert.strictEqual(a.total, null);
+    for (const i of a.items) {
+      assert.strictEqual(i.share, null, `${i.label} claims a share of a total nobody could read`);
+    }
+    // And the unreadable member keeps its row with a null count rather than
+    // vanishing from the breakdown.
+    assert.equal(a.items.length, 2);
+    assert.strictEqual(a.items.find((i) => i.label === 'A').matches, null);
+    assert.equal(a.partial, true);
+  });
+
+  it('⛔ a share is null over a ZERO total — nothing for it to be a share of', () => {
+    const a = summariseMatchAxis([], { axis: 'field' });
+    assert.equal(a.total, 0);
+    for (const i of a.items) assert.strictEqual(i.share, null, `${i.key} divided by zero`);
+  });
+
+  it('⛔ a failed read is `unreadable`, never an empty breakdown', () => {
+    for (const bad of [null, undefined, 'nope', 7, { ok: false, rows: [] }, { nope: 1 }]) {
+      const a = summariseMatchAxis(bad, { axis: 'firewall' });
+      assert.equal(a.unreadable, true, `${JSON.stringify(bad)} read as a measurement`);
+      assert.deepEqual(a.items, []);
+      assert.strictEqual(a.total, null);
+      assert.strictEqual(a.unattributed, null);
+      assert.ok(/fault to investigate/.test(a.unavailableReason));
+    }
+    // A SUCCESSFUL empty read is the opposite answer.
+    const good = summariseMatchAxis({ ok: true, rows: [] }, { axis: 'firewall' });
+    assert.equal(good.unreadable, false);
+    assert.equal(good.total, 0);
+  });
+
+  it('⛔ an unrecognised or missing axis degrades to "cannot tell", not to an empty list', () => {
+    for (const bad of [undefined, null, {}, { axis: null }, { axis: 'device' }, { axis: 7 }]) {
+      const a = summariseMatchAxis(fwRows, bad);
+      assert.equal(a.unreadable, true, `${JSON.stringify(bad)} guessed a grain`);
+      assert.deepEqual(a.items, []);
+      assert.strictEqual(a.total, null);
+      assert.ok(/configuration fault/.test(a.unavailableReason));
+      // It must NOT have read `deviceId` off rows grouped by field, or the
+      // reverse.
+      assert.equal(/fw-1|TFM/.test(JSON.stringify(a)), false);
+    }
+  });
+
+  it('a firewall with no name is labelled by its id rather than left blank', () => {
+    const a = summariseMatchAxis([{ deviceId: 'fw-9', matches: 2 }], { axis: 'firewall' });
+    assert.equal(a.items[0].label, 'fw-9');
+  });
+
+  it('accepts the data layer\'s snake_case spellings as well as camelCase', () => {
+    const a = summariseMatchAxis([{ device_id: 'fw-1', device_name: 'X', matches: '5', hit_rows: '3' }],
+      { axis: 'firewall' });
+    assert.equal(a.items[0].label, 'X');
+    assert.equal(a.items[0].matches, 5);
+    assert.equal(a.items[0].hitRows, 3);
+  });
+
+  it('duplicate keys are summed rather than letting row order decide', () => {
+    const a = summariseMatchAxis([
+      { matchedField: 'src_ip', matches: 10, hitRows: 2 },
+      { matchedField: 'src_ip', matches: 4, hitRows: 1 },
+    ], { axis: 'field' });
+    assert.equal(a.items.find((i) => i.key === 'src_ip').matches, 14);
+    assert.equal(a.items.find((i) => i.key === 'src_ip').hitRows, 3);
+  });
+
+  it('ordering is deterministic and an unreadable member sorts last, never away', () => {
+    const rows = [
+      { deviceId: 'a', deviceName: 'Aaa', matches: 1 },
+      { deviceId: 'b', deviceName: 'Bbb', matches: 9 },
+      { deviceId: 'c', deviceName: 'Ccc', matches: 'junk' },
+      { deviceId: 'd', deviceName: 'Ddd', matches: 9 },
+    ];
+    const a = summariseMatchAxis(rows, { axis: 'firewall' });
+    assert.deepEqual(a.items.map((i) => i.label), ['Bbb', 'Ddd', 'Aaa', 'Ccc']);
+    // Reversing the input must not change the order.
+    const b = summariseMatchAxis([...rows].reverse(), { axis: 'firewall' });
+    assert.deepEqual(a.items.map((i) => i.label), b.items.map((i) => i.label));
+  });
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+describe('what the series and the breakdowns may claim', () => {
+  // ⛔ ONE BANNED VOCABULARY, ASSERTED OVER EVERY SENTENCE THIS WAVE ADDS. It
+  // is the same list ABSENCE_CLAIM is held to, because these are the same
+  // claim rendered as a picture — and a chart's caption is read by more people
+  // than any paragraph on the page.
+  const SENTENCES = () => {
+    const out = [MATCH_SERIES_CLAIM, MATCH_AXIS_CLAIM];
+    const grid = [
+      { rows: [], watchedSince: '2026-12-01', days: 3, now: new Date(2026, 11, 2) },
+      { rows: null, watchedSince: '2026-12-01', days: 3, now: new Date(2026, 11, 2) },
+      { rows: [], days: 3 },
+      { rows: [], days: 'x', now: new Date(2026, 11, 2) },
+      { rows: [], watchedSince: null, days: 400, now: new Date(2026, 11, 2) },
+    ];
+    for (const g of grid) {
+      const s = buildMatchSeries(g);
+      out.push(s.claim);
+      if (s.unavailableReason !== null) out.push(s.unavailableReason);
+    }
+    for (const axisName of [...MATCH_AXES, 'nonsense']) {
+      for (const rows of [[], null, [{ matchedField: 'src_ip', matches: 0 }]]) {
+        const a = summariseMatchAxis(rows, { axis: axisName });
+        out.push(a.claim);
+        if (a.unavailableReason !== null) out.push(a.unavailableReason);
+        for (const i of a.items) out.push(i.label);
+      }
+    }
+    return out;
+  };
+
+  for (const word of ABSENCE_BANNED) {
+    it(`⛔ no sentence or label contains "${word}"`, () => {
+      for (const s of SENTENCES()) {
+        assert.equal(String(s).toLowerCase().includes(word), false,
+          `may not read as an all-clear: "${word}" in ${JSON.stringify(s).slice(0, 120)}`);
+      }
+    });
+  }
+
+  it('⛔ MATCH_SERIES_CLAIM refuses the "gap means quiet" reading in its first clause', () => {
+    const t = MATCH_SERIES_CLAIM.toLowerCase();
+    assert.ok(/^a gap in this series is not a quiet day/.test(t), 'it leads with the gap');
+    assert.ok(t.includes('not watched'), 'names the state');
+    assert.ok(/counted separately/.test(t), 'says the two are not added together');
+    assert.ok(/rise in/.test(t), 'names the coverage ramp');
+    assert.ok(MATCH_SERIES_CLAIM.length > 200, 'a one-liner cannot carry this caveat');
+  });
+
+  it('⛔ MATCH_AXIS_CLAIM names the two coverage gaps and the unattributed row', () => {
+    const t = MATCH_AXIS_CLAIM.toLowerCase();
+    assert.ok(t.includes('observed'), 'names what SecVault saw');
+    assert.ok(t.includes('hostname'), 'names the hostname coverage gap');
+    assert.ok(/palo alto/.test(t), 'names the vendor that writes no plain-allow URL row');
+    assert.ok(/never averaged/.test(t), 'the two coverage figures are never blended');
+    assert.ok(/not in the inventory/.test(t), 'names the unattributed row');
+    assert.ok(/\bfinding\b/.test(t), 'and says what it is');
+  });
+
+  it('⛔ no sentence claims a connection succeeded', () => {
+    for (const s of SENTENCES()) {
+      assert.equal(/\bcontacted\b/i.test(String(s)), false, `"contacted" in ${String(s)}`);
+      assert.equal(/\bcompromised\b/i.test(String(s)), false);
+    }
+  });
+
+  it('⛔ no blended coverage figure appears in either result', () => {
+    const s = buildMatchSeries({ rows: [], watchedSince: '2026-12-01', days: 2,
+      now: new Date(2026, 11, 2) });
+    const a = summariseMatchAxis([], { axis: 'field' });
+    for (const r of [s, a]) {
+      assert.equal(Object.prototype.hasOwnProperty.call(r, 'blended'), false);
+      assert.equal(/blended/i.test(JSON.stringify(r)), false);
+    }
+  });
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+describe('the series and the breakdowns are pure too', () => {
+  // The family property, asserted of the new members: these are the two
+  // functions most likely to reach for a clock, because one of them is ABOUT
+  // time.
+  it('⛔ identical input gives byte-identical output', () => {
+    const args = { rows: [{ day: '2026-12-01', matches: 8 }], watchedSince: '2026-12-01',
+      armedCounts: [{ day: '2026-12-01', armed: 3 }], days: 3, now: '2026-12-02T06:00:00Z' };
+    assert.deepEqual(buildMatchSeries(args), buildMatchSeries(args));
+    const rows = [{ deviceId: 'a', deviceName: 'A', matches: 2 }];
+    assert.deepEqual(summariseMatchAxis(rows, { axis: 'firewall' }),
+      summariseMatchAxis(rows, { axis: 'firewall' }));
+  });
+
+  it('⛔ with `now` omitted no date appears from nowhere', () => {
+    const s = buildMatchSeries({ rows: [{ day: '2026-12-01', matches: 8 }], days: 3 });
+    assert.equal(/\d{4}-\d{2}-\d{2}/.test(JSON.stringify(s.cells)), false);
+    const a = summariseMatchAxis([{ deviceId: 'a', matches: 1 }], { axis: 'firewall' });
+    assert.equal(/\d{4}-\d{2}-\d{2}/.test(JSON.stringify(a)), false);
+  });
+
+  it('⛔ nothing mutates what it was handed — frozen inputs still work', () => {
+    const row = Object.freeze({ day: '2026-12-01', matches: 8, hitRows: 2 });
+    const args = Object.freeze({
+      rows: Object.freeze([row]),
+      armedCounts: Object.freeze([Object.freeze({ day: '2026-12-01', armed: 3 })]),
+      watchedSince: '2026-12-01', days: 2, now: '2026-12-02T06:00:00Z',
+    });
+    assert.equal(buildMatchSeries(args).totalMatches, 8);
+    assert.deepEqual(Object.keys(row), ['day', 'matches', 'hitRows']);
+    const fwRow = Object.freeze({ deviceId: 'a', deviceName: 'A', matches: 2 });
+    assert.equal(summariseMatchAxis(Object.freeze([fwRow]), Object.freeze({ axis: 'firewall' }))
+      .total, 2);
+  });
+
+  it('⛔ a hostile row survives — no getter can make either function throw', () => {
+    const hostile = new Proxy({}, { get() { throw new Error('nope'); },
+      has() { throw new Error('nope'); } });
+    assert.doesNotThrow(() => buildMatchSeries({ rows: [hostile], watchedSince: '2026-12-01',
+      days: 2, now: '2026-12-02T06:00:00Z' }));
+    const s = buildMatchSeries({ rows: [hostile], watchedSince: '2026-12-01', days: 2,
+      now: '2026-12-02T06:00:00Z' });
+    assert.equal(s.unreadableRows, 1);
+    assert.strictEqual(s.totalMatches, null);
+    assert.doesNotThrow(() => summariseMatchAxis([hostile], { axis: 'firewall' }));
+    assert.equal(summariseMatchAxis([hostile], { axis: 'firewall' }).unreadableItems, 1);
+    assert.doesNotThrow(() => summariseMatchAxis([hostile], { axis: 'field' }));
   });
 });

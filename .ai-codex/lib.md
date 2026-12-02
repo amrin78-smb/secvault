@@ -2158,7 +2158,7 @@ CLAMPS a too-small setting UPWARD — a safety floor, not a tuning knob, same ca
 makes. `formatIndicatorHitRetentionSummary(summary)` reports what was KEPT and by which protection
 beside what was deleted, so engine.log distinguishes retention from data loss.
 
-## lib/engines/indicatorWatchlist.js   (indicator watchlist Phase 3, added 2026-12-01, v2.241.0; query resolution + the source collapse in v2.242.0)
+## lib/engines/indicatorWatchlist.js   (indicator watchlist Phase 3, added 2026-12-01, v2.241.0; query resolution + the source collapse in v2.242.0; the match series and the two axes in v2.243.0)
 
 PURE — no pool, no `Date.now()` it is not handed. The judgement layer for `/indicators`, split from
 the plumbing for the reason `segmentation.js` and `applicationView.js` are: the judgement is the
@@ -2257,6 +2257,37 @@ deal, and the two are separated by `in`. ⛔ The sentence never claims an all-cl
 0 matches, under the `ABSENCE_CLAIM` vocabulary ban. ⛔ `tone` is `ok`/`warn`/`unknown`: a source with
 0 armed is `warn` (on the list, matching nothing) and an unreadable count is `unknown`, NEVER `ok`.
 
+⛔ **v2.243.0 ADDS THE SERIES AND THE AXES, STILL PURE**: `MATCH_SERIES_MAX_DAYS` (365),
+`MATCH_SERIES_DEFAULT_DAYS` (30), `DAY_STATES`, `MATCH_SERIES_CLAIM`, `MATCH_AXIS_CLAIM`,
+`MATCH_AXES`, `MATCHED_FIELD_META`, `UNATTRIBUTED_LABEL`, `buildMatchSeries({rows, watchedSince,
+armedCounts, days, now})` and `summariseMatchAxis(rows, {axis})`.
+
+⛔ **THREE DAY-STATES AND NEVER TWO, WHICH IS THE WHOLE POINT OF THE ENGINE.** A day is `watched`
+(a count, INCLUDING a real 0), `not_watched` (no value at all — the indicator did not exist yet, or
+the window reaches past `watchedSince`) or `unreadable`. ⛔ **A zero plotted for a day before the
+indicator existed is the defect this engine exists to prevent**: it reads as "nothing happened" when
+it means "we were not looking", and on the one surface whose entire output is whether something is
+being watched that is a confident wrong answer.
+
+⛔ **IT TAKES THE WHOLE READ RESULT, NEVER `.rows`.** Handed `{rows: read.rows}` after a failed
+read over a window that WAS watched, it would emit a run of `watched: 0` cells — fabricated measured
+zeros — where the whole object yields `unreadable`. Pinned by its own suite and by a mutation.
+
+⛔ **THE COVERAGE RAMP ERRS IN BOTH DIRECTIONS AND SAYS SO.** `armedCounts` is reconstructed from
+`created_at`, so `armedOnDay` OVER-counts armedness (there is no history on `is_enabled` or
+`expires_at`, so an indicator disabled last week counts as armed all month) and UNDER-counts the
+historical list (a deleted indicator leaves no trace). It is therefore **neither an upper nor a
+lower bound**, which is stated in the caption rather than hidden behind a figure that looks exact.
+
+⛔ **ms-SUBTRACTION LOSES A DAY ACROSS DST**, so the day walk is integer civil-date arithmetic:
+`2026-03-09T00:30` local minus 24h is `2026-03-07T23:30` in `America/New_York`.
+
+⛔ **`summariseMatchAxis` COMPUTES SHARES WITHIN ONE AXIS AND THE TWO AXES ARE NEVER COMBINED.**
+One hit row is counted on BOTH axes (it has a firewall and a `matched_field`), so a total across
+them would double-count by construction. `UNATTRIBUTED_LABEL` is *"Firewall not in the inventory"* —
+a hit with a NULL `device_id` is a real grain member and is never dropped and never given an invented
+device name.
+
 ## lib/engines/indicatorWindow.js   (indicator watchlist, added 2026-12-02, v2.242.0)
 
 Which page of the watchlist `/indicators` renders, and what it says when the page that was asked for
@@ -2310,7 +2341,7 @@ REFUSED — `{false && staleNote && …}` still contains the identifier — so
 `tests/indicatorsPageWindow.test.js` renders the page WITH a query string, against a stub that
 HONOURS the window it is handed. It is the only test in the repo that does either.
 
-## lib/engines/indicatorWatchlistData.js   (indicator watchlist Phase 3, added 2026-12-01, v2.241.0; filters, exact totals and two new reads in v2.242.0)
+## lib/engines/indicatorWatchlistData.js   (indicator watchlist Phase 3, added 2026-12-01, v2.241.0; filters, exact totals and two new reads in v2.242.0; six visualisation reads in v2.243.0)
 
 The reads and writes, **`pool` always FIRST** — ⛔ this line said "always LAST" and was simply wrong
 about every signature in the file; it is `listIndicators(pool, opts)` and has been since it was
@@ -2328,11 +2359,42 @@ Also exported for the tests and for the drift guard: `NO_SOURCE`, `STATE_PREDICA
 `PREFIX_CEILING`, `HOSTNAME_PREFIX_TYPE`, `REQUIRED_NORMALISED`, `missingNormalised`,
 `DEFAULT_HIT_LIMIT`, `MAX_HIT_LIMIT`, `INDICATOR_LIMIT`, `HIT_INDICATOR_FK`, `INDICATOR_UNIQUE`,
 `isHitEvidenceRestriction`, `isDuplicateIndicator`, and a re-export of `INDICATOR_SELECT_SQL`.
-⛔ **ALL SIX READS ARE REGISTERED IN `scripts/dbCheck.js`, AND THAT LIST IS HAND-MAINTAINED** —
+⛔ **v2.243.0 ADDS SIX READS**: `getMatchSeries(pool, opts)` and `getArmedCounts(pool, opts)` ->
+`{ok, rows, error, days, truncatedToRetention}`; `getMatchesByFirewall(pool, opts)` and
+`getMatchesByField(pool, opts)` -> `{ok, rows, error}`; `getIndicatorById(pool, id, opts)` ->
+`{ok, row, error}`; `getObservedValues(pool, opts)` -> `{ok, rows, error, truncated}`. Each takes an
+optional `indicatorId`, which is what makes `/indicators` and `/indicators/[id]` the SAME arithmetic
+at two scopes rather than two implementations of one question. Plus `MATCH_SERIES_MAX_DAYS`,
+`DEFAULT_MATCH_SERIES_DAYS`, `DEFAULT_OBSERVED_LIMIT`, `MAX_OBSERVED_LIMIT`, and the three pure
+helpers `resolveSeriesWindow`, `dayGrid` and `buildArmedSeries`.
+
+⛔ **`getObservedValues` REFUSES WITHOUT AN `indicatorId`** — `ok: false` before it composes any
+SQL, because dropping the filter would answer a fleet-wide question under a heading naming one
+indicator. `getIndicatorById` instead RUNS and returns at `if (!row)`, which is why
+`scripts/dbCheck.js` discovers a real id for both rather than inventing a uuid.
+
+⛔ **ALL ELEVEN READS ARE REGISTERED IN `scripts/dbCheck.js`, AND THAT LIST IS HAND-MAINTAINED** —
 `listIndicatorSources` and `getHitTotals` shipped beside four already-registered reads and were
-swept by nothing until they were added. Every one of them SWALLOWS a failed read into `{ok:false}`
+swept by nothing until they were added. **This line said SIX while eleven existed**, which is the
+same drift one release on. Every one of them SWALLOWS a failed read into `{ok:false}`
 or an all-null figure object, which is the shape `harvestSwallowedErrors` exists for: without an
 entry a broken query here renders as an em-dash on the page and passes every gate in the repo.
+⛔ **The two per-indicator entries report `blocked` rather than half-running when no indicator can
+be discovered**, with the reason printed — the lesson `gatherControlDetail` taught this file by being
+registered with a deliberately impossible slug and reporting a pass over two statements that never
+ran.
+
+⛔ **THE DAY GRID IS A PURE EXPORTED FUNCTION, NOT `generate_series`.** `generate_series` needs an
+`interval '1 day'` literal, which trips the no-quoted-literal gate these statements are held to; and
+a grid built in SQL cannot be unit-tested against the DST and civil-date cases that decide whether a
+day is `watched` or `not_watched`. `dayGrid` + `buildArmedSeries` are therefore JS, and
+`buildArmedSeries` **carries `armed: null` forward once any day's `added` is unreadable** rather than
+resuming a running total that would understate the watchlist from that day on.
+
+⛔ **A pg `DATE` ARRIVES AS LOCAL MIDNIGHT AND THESE READS HONOUR THAT** — CLAUDE.md records the
+day-early bug `isoDay` shipped on this UTC+7 box and forbids a third reader of a `DATE` column.
+`buildMatchSeries` re-derives the civil day with integer arithmetic rather than `toISOString()`, and
+the engine's own suite pins it under `Asia/Bangkok` and `Pacific/Kiritimati`.
 
 ⛔ **`listIndicators`' `total` IS EXACT AND COMES FROM `count(*) OVER ()` ON THE SAME STATEMENT AS
 THE ROWS** — one query, so the count and the rows can never disagree; a second `COUNT` could be

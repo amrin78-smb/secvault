@@ -376,7 +376,7 @@ outside `getLifecycleData()`'s `Promise.all`, so a server mid-deploy without `os
 loses the section rather than the page — and the failure is RENDERED, never swallowed into an empty
 table.
 
-## `app/(dashboard)/indicators/page.js` -> `/indicators` (indicator watchlist Phase 3, v2.241.0; paginated, filtered and collapsed by source in v2.242.0)
+## `app/(dashboard)/indicators/page.js` -> `/indicators` (indicator watchlist Phase 3, v2.241.0; paginated, filtered and collapsed by source in v2.242.0; charted and given a drill-down in v2.243.0)
 
 Server component, `force-dynamic`. Nav: **Investigate → Indicators**, `requires: 'view_log_search'`.
 ⛔ The `<PageHeader title="Indicators">` is byte-equal to the nav label — `tests/pageTitles.test.js`
@@ -396,6 +396,42 @@ recorded**), the armed-state sentence, `IndicatorCoverageNote`, then **`Indicato
 *"Where these indicators came from"*, then *"The watchlist"* — `IndicatorFilters`, the stale-page
 note, the filtered note, `IndicatorTable` (with `IndicatorForm` behind it) — then *"Recorded
 matches"* with `IndicatorHitList`.
+
+⛔ **v2.243.0 INSERTS THREE SECTIONS BETWEEN THE TABLE AND *"Recorded matches"***, in this order:
+*"Matches per day"* (`IndicatorMatchTrend`), *"Where these matches were recorded"*
+(`IndicatorMatchBreakdown`, the two axes side by side) and *"Indicators that have matched"* — the
+drill-down. ⛔ **THE DRILL-DOWN IS THE ONLY ROUTE INTO `/indicators/[id]`.** `IndicatorTable`'s
+rows do not link (that component is untouched in this release), so without this section the detail
+page would be a capability nobody can reach — the exact sentence this entry's own "Why it exists"
+paragraph uses about the matcher before v2.241.0. ⛔ It is the **`matched` filter, not a slice of
+the list**: on production that is 5 rows of 1,266, bounded at `MATCHED_DRILLDOWN_LIMIT` (25) with
+the bound disclosed. The value cell of the main table is where the link eventually belongs; the
+follow-up is recorded rather than half-built.
+
+⛔ **THE TREND WINDOW IS THE ENGINE'S DEFAULT (30 DAYS) AND IS DELIBERATELY NOT A URL PARAMETER.**
+Every parameter this page reads has to be a declared filter or a declared non-filter
+(`tests/urlFilters.test.js` walks exactly those), and a `days` that narrows nothing in the table
+beneath it is neither. The caption states the window it drew, so a fixed 30 days cannot be mistaken
+for all of history.
+
+⛔ **ALL FOUR VISUALISATION READS ARE BANNERED LIKE EVERY OTHER READ.** Each widget also renders
+its own local gap, which is the honest statement about that figure — but a chart whose only symptom
+is a hueless hatched strip is a failure an operator scrolls past, so `getMatchSeries`,
+`getArmedCounts`, `getMatchesByFirewall` and `getMatchesByField` each push their `error` into the
+page's banner too.
+
+⛔ **ONE READ FAILING MUST NOT SUPPRESS ANOTHER READ'S MEASUREMENT, AND THAT IS NOW PINNED FROM
+BOTH SIDES.** Since v2.243.0 TWO places can state a measured absence of matches, fed by two separate
+statements: `listRecentHits` behind *"Recorded matches"*, and `listIndicators({matched:'matched'})`
+behind the drill-down. The drill-down's absence is gated on its OWN `ok`, so a failed hit-list read
+is bannered while the drill-down still states what it measured — dashing it instead would claim
+SecVault could not read something it read perfectly, which is the defect v2.242.0 fixed for the four
+tiles. `tests/indicatorSurface.test.js` carries both cases (all-failed → no absence sentence
+anywhere; mixed → the banner AND the drill-down's own measurement), and both mutations are verified
+red. ⛔ Its stub therefore has to **tell the two `listIndicators` calls apart, and it discriminates
+on `offset` rather than on `matched`**: `resolveIndicatorWindow` always passes an offset and the
+drill-down never does, so keying on the filter value would misroute the TABLE's read the moment a
+test exercises `?matched=matched`.
 ⛔ **THE SOURCES PANEL IS ABOVE THE TABLE AND THAT IS THE WHOLE POINT.** 1,266 indicators render as
 TWO rows at the grain curation actually happens at; below the table it would be one more thing to
 scroll past, which is the complaint it answers.
@@ -471,3 +507,66 @@ in ONE window — which is why `coverageNote().blended` is a hard `null` with a 
 not a TODO: it renders hits per firewall and does not narrow by scope. Scope-awareness here is a
 design question rather than one `WHERE` clause, because a hit with a NULL `device_id` may have come
 from a firewall outside the account's scope.
+
+---
+
+## `app/(dashboard)/indicators/[id]/page.js` -> `/indicators/[id]` (indicator detail + drill-down, v2.243.0)
+
+Server component, `force-dynamic`. **Not in the nav** and reached only from *"Indicators that have
+matched"* on `/indicators`. Read `view_log_search`, write `manage_devices`.
+
+**Why it exists.** v2.241.0 gave the watchlist a surface and v2.242.0 made that surface honest at
+fleet scale; neither let anybody look at a SINGLE indicator. On production the list is 1,266 rows of
+which **five have ever matched**, so the only screen that existed was 1,261 rows of noise around the
+five that mattered, with no way into any of them. ⛔ **Visualisation and a drill-down were never in
+ANY phase of the proposal** — Phase 4 is the retro sweep, Phase 5 the free feeds, and Phase 3's own
+"deliberately did NOT do" list names a work-queue source, an outbound alert type and the sweep, and
+says nothing about either. Recorded as `.ai-codex/roadmap.md` **row 83** rather than dressed up as a
+deferral.
+
+⛔ **RBAC IS FIRST AND NOTHING IS READ ABOVE IT** — not `params`, not the database. This page
+renders MORE unredacted log data than the list does: every distinct value the indicator matched and
+every firewall that saw it, on top of the hit rows' `src_user`/`src_ip`/`dst_ip`. The refusal copy is
+the list page's **word for word**, because an operator refused on one and not the other would read
+the difference as a bug.
+
+⛔ **THREE ANSWERS AN ID CAN GIVE, AND THEY ARE THREE DIFFERENT FACTS.** `getIndicatorById` returns
+`{ok: true, row}` for one on the watchlist, `{ok: true, row: null}` for a well-formed id that is not,
+and `{ok: false, error}` when it could not look — **which includes a MALFORMED id**, because
+`$2::uuid` raises 22P02 and that lands in the catch, and the data layer deliberately refuses to
+pre-judge uuid shape in JS rather than manufacture a verdict it did not measure. So:
+* `row: null` → an `EmptyState` saying the indicator is **not on the watchlist**. The precedent is
+  `/compliance/controls/[slug]`: a curated list legitimately loses entries while links to them
+  survive, and a 404 or a throw would make a removed indicator indistinguishable from a broken
+  product. **Not a 404 and not a crash.**
+* `ok: false` → a read-failure panel. Telling an operator an indicator had been **removed** because a
+  query timed out is this codebase's signature bug with a URL attached.
+
+⛔ **SIX SEPARATE READS, NONE DERIVED FROM ANOTHER**: `getIndicatorById`, `getMatchSeries`,
+`getArmedCounts`, `getMatchesByFirewall`, `getMatchesByField`, `getObservedValues`, plus the hit
+list. Each answers a different question at a different grain, reports its own failure, and renders
+that failure as its own gap rather than as a page-wide error — a page that collapsed them would show
+one broken query as five em-dashes and pass every gate in this repository.
+
+⛔ **EVERY READ GOES INTO THE ENGINE AS THE WHOLE RESULT OBJECT, NEVER `.rows`.** `{ok: false,
+rows: []}` is what a failed read looks like here, so `buildMatchSeries({rows: read.rows, …})` over a
+window that WAS watched yields a run of `watched: 0` cells — fabricated measured zeros drawn as
+columns standing on the axis — where the whole object yields `unreadable`.
+
+⛔ **THE SAME AGGREGATES THE FLEET PAGE USES, TAKING AN `indicatorId`.** That is what keeps the two
+surfaces arithmetically identical rather than two implementations of one question; `getObservedValues`
+is the one read that **refuses outright without an id** (it returns `ok: false` before composing any
+SQL, because dropping the filter would answer a fleet-wide question under a heading naming one
+indicator).
+
+⛔ **`blocked` IN `lib/deviceScopeCoverage.js`**, with its parent and both API routes — the
+default-deny ANSWER, not a TODO. A hit whose `device_id` is NULL is a real grain member (an unmanaged
+sender), so a scoped account may not be shown unattributed hits either: the sender may be a firewall
+outside its scope. ⛔ A dynamic segment still has to compile to a URL pattern, and
+`lib/deviceScopePaths.js` asserts `UNMAPPABLE_BLOCKED` is empty at module load, so this entry is
+covered by that assertion like every other `[id]`.
+
+⛔ **`scripts/smoke.js` DISCOVERS THE ID, NEVER PINS ONE.** The watchlist here is a 1,265-entry Tor
+exit feed whose rows turn over with the feed, so a hardcoded uuid would rot within days and the sweep
+would then report the detail page as broken because its fixture went away. It prefers an indicator
+that **has matched**, because that is the populated render path.

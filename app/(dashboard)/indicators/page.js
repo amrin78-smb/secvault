@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '../../api/auth/[...nextauth]/route';
 import { pool } from '../../../lib/db';
@@ -7,15 +8,22 @@ import PageHeader from '../../../components/ui/PageHeader';
 import KpiRow from '../../../components/ui/KpiRow';
 import StatCard from '../../../components/ui/StatCard';
 import NotMeasured from '../../../components/ui/NotMeasured';
+import EmptyState from '../../../components/ui/EmptyState';
+import Table from '../../../components/ui/Table';
+import TimeAgo from '../../../components/ui/TimeAgo';
+import { WRAP_CELL } from '../../../components/ui/tableStyles';
 import IndicatorTable from '../../../components/indicators/IndicatorTable';
 import IndicatorHitList from '../../../components/indicators/IndicatorHitList';
 import IndicatorCoverageNote from '../../../components/indicators/IndicatorCoverageNote';
 import IndicatorSources from '../../../components/indicators/IndicatorSources';
 import IndicatorFilters from '../../../components/indicators/IndicatorFilters';
+import IndicatorMatchTrend from '../../../components/indicators/IndicatorMatchTrend';
+import IndicatorMatchBreakdown from '../../../components/indicators/IndicatorMatchBreakdown';
 import {
   normaliseIndicatorRow,
   indicatorExpiry,
   armedStateColor,
+  COUNT_UNREADABLE_REASON,
   HITS_UNREADABLE_REASON,
 } from '../../../components/indicators/indicatorRows';
 import {
@@ -27,12 +35,15 @@ import {
   MATCHED_FILTERS,
   NO_SOURCE,
   INDICATOR_PAGE_SIZES,
+  MATCH_SERIES_DEFAULT_DAYS,
   describeArmedState,
   summariseHits,
   summariseSources,
   resolveIndicatorQuery,
   coverageNote,
   deleteRefusal,
+  buildMatchSeries,
+  summariseMatchAxis,
 } from '../../../lib/engines/indicatorWatchlist';
 import {
   listIndicators,
@@ -41,6 +52,10 @@ import {
   getIndicatorCounts,
   getHitTotals,
   getHitCoverage,
+  getMatchSeries,
+  getArmedCounts,
+  getMatchesByFirewall,
+  getMatchesByField,
 } from '../../../lib/engines/indicatorWatchlistData';
 import { resolveIndicatorWindow, describeStalePage } from '../../../lib/engines/indicatorWindow';
 
@@ -182,6 +197,70 @@ function hitFigure(totals, key) {
   return v === null || v === undefined ? null : v;
 }
 
+/* ── the fleet boundary, and the two ways it can be absent ────────────────── */
+
+/**
+ * The first day of the window on which ANY indicator was on the watchlist.
+ *
+ * ⛔ THERE IS NO `min(created_at)` READ, SO THE BOUNDARY IS READ OFF THE ARMED
+ * RAMP — which is not a second opinion but the same measurement at a coarser
+ * grain. `getArmedCounts` already emits one row per day of the window carrying
+ * how many indicators existed that day, and the first non-zero day IS the day
+ * fleet-wide watching began, to the resolution the chart draws at. Deriving a
+ * second answer from a second query is how two figures on one screen come to
+ * disagree.
+ *
+ * ⛔ THREE OUTCOMES, AND ONLY ONE OF THEM IS A BOUNDARY, because the other two
+ * send a reader somewhere different:
+ *   · `{kind: 'ok', day: Date}`     — watching began here (or earlier, if the
+ *     first day of the window is already non-zero, which `boundaryBeforeWindow`
+ *     then correctly reports as inside the window: the whole window was
+ *     watched).
+ *   · `{kind: 'never'}`             — the ramp WAS read and nothing was on the
+ *     watchlist on any day of it. Not a boundary and not a failure: no day of
+ *     this window is a measurement, and the page says so instead of drawing a
+ *     chart whose every cell would be `unreadable`.
+ *   · `{kind: 'unreadable'}`        — the ramp could not be read, so nothing
+ *     distinguishes a day with no matches from a day nobody was watching. The
+ *     engine's own answer to a null boundary is `unreadable` days, which is
+ *     exactly right here and is why this case passes `null` through rather than
+ *     inventing one.
+ *
+ * ⛔ THE DATE IS BUILT FROM LOCAL PARTS, NEVER PARSED FROM THE KEY. `new
+ * Date('2026-12-01')` is UTC midnight, and `buildMatchSeries` re-derives the
+ * day with `isoDay`, which reads LOCAL parts — so on any negative-offset
+ * deployment the boundary would come back as the PREVIOUS day and a watched day
+ * would render `not_watched`. That is the compliance-trend defect CLAUDE.md
+ * records costing every date on that chart a day, reached from the other side.
+ */
+function fleetBoundary(armedRead) {
+  if (!armedRead || armedRead.ok !== true || !Array.isArray(armedRead.rows)) {
+    return { kind: 'unreadable', day: null };
+  }
+  for (const r of armedRead.rows) {
+    if (!r || typeof r.armed !== 'number' || !(r.armed > 0)) continue;
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(r.day || ''));
+    if (m === null) continue;
+    return { kind: 'ok', day: new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) };
+  }
+  return { kind: 'never', day: null };
+}
+
+/**
+ * The drill-down list's three states, so none of them can be confused with
+ * another.
+ *
+ * ⛔ IT IS NOT A SAMPLE OF A WIDER SET. The read is `listIndicators` with the
+ * `matched` filter applied, so the rows ARE the indicators that have matched —
+ * bounded, with `truncated` MEASURED by the data layer (it selects `limit + 1`)
+ * and disclosed on screen. That is the distinction v2.242.0 had to fix for the
+ * headline tiles, which answered a whole-table question from the newest 200 hit
+ * rows and printed it as a total.
+ */
+const MATCHED_DRILLDOWN_LIMIT = 25;
+
+const DRILLDOWN_NUM = { fontVariantNumeric: 'tabular-nums' };
+
 // ⛔ THE PROPS OBJECT IS DEFAULTED, AND THAT IS NOT DEFENSIVE NOISE. Next always
 // passes one, but a bare `{ searchParams }` destructure THROWS on `undefined` —
 // which is how the page's own surface harness calls it, and a page that cannot
@@ -238,7 +317,19 @@ export default async function IndicatorsPage({ searchParams } = {}) {
     limit: searchParams?.limit,
   });
 
-  const [window, hitRead, counts, hitTotals, coverageRead, sourcesRead] = await Promise.all([
+  // ⛔ THE TREND WINDOW IS THE ENGINE'S DEFAULT AND IS NOT A URL PARAMETER. A
+  // window control is worth having and is deliberately not in this release:
+  // every parameter this page reads has to be a declared filter or a declared
+  // non-filter (tests/urlFilters.test.js walks exactly those), and a `days`
+  // that narrows nothing in the table beneath it is neither. The caption states
+  // the window it drew, so a fixed 30 days cannot be mistaken for all of
+  // history. Tracked as a follow-up rather than half-built.
+  const trendDays = MATCH_SERIES_DEFAULT_DAYS;
+
+  const [
+    window, hitRead, counts, hitTotals, coverageRead, sourcesRead,
+    seriesRead, armedRead, byFirewallRead, byFieldRead, matchedRead,
+  ] = await Promise.all([
     // ⛔ THE WINDOW RESOLVER OWNS THE STALE-PAGE CASE AND IS HANDED THE READ
     // RATHER THAN THE POOL — see lib/engines/indicatorWindow.js. An exact total
     // comes from `count(*) OVER ()`, which rides on a ROW, so a bookmarked
@@ -254,6 +345,25 @@ export default async function IndicatorsPage({ searchParams } = {}) {
     getHitTotals(pool),
     getHitCoverage(pool, {}),
     listIndicatorSources(pool, { now }),
+    // ── the four visualisation reads (v2.243.0) ───────────────────────────
+    // ⛔ UNSCOPED, DELIBERATELY: these are the FLEET answers. The identical
+    // reads take an `indicatorId` on /indicators/[id], which is what keeps the
+    // two surfaces arithmetically identical rather than two implementations of
+    // one question.
+    getMatchSeries(pool, { days: trendDays, now }),
+    getArmedCounts(pool, { days: trendDays, now }),
+    getMatchesByFirewall(pool, {}),
+    getMatchesByField(pool, {}),
+    // ⛔ THE DRILL-DOWN LIST, AND IT IS THE ONLY WAY INTO /indicators/[id].
+    // `IndicatorTable`'s rows do not link — that component is not touched in
+    // this release — so without this section the detail page would be a
+    // capability nobody can reach, which is the exact sentence this page's own
+    // header uses about the matcher before v2.241.0. Tracked as a follow-up:
+    // the row's value cell is where this link eventually belongs.
+    // ⛔ IT IS THE `matched` FILTER, NOT A SLICE OF THE WHOLE LIST. On
+    // production that is 5 rows of 1,266, which is the point: the list page
+    // cannot otherwise show you the five indicators that have found something.
+    listIndicators(pool, { matched: 'matched', limit: MATCHED_DRILLDOWN_LIMIT, now }),
   ]);
 
   const indicatorRead = window.read;
@@ -276,6 +386,28 @@ export default async function IndicatorsPage({ searchParams } = {}) {
   }
   if (hitTotals && hitTotals.error) {
     errors.push(hitTotals.error);
+  }
+  // ⛔ THE FOUR VISUALISATION READS BANNER TOO. Each widget below also renders
+  // its own gap — which is the honest local statement — but a chart whose only
+  // symptom is a hueless hatched strip is a failure an operator can scroll
+  // past, and these four were added to a page whose header already records that
+  // "a read whose failure is invisible renders as an em-dash and passes every
+  // gate in the repo".
+  if (seriesRead && seriesRead.ok === false) {
+    errors.push(seriesRead.error || 'The daily match history could not be read.');
+  }
+  if (armedRead && armedRead.ok === false) {
+    errors.push(armedRead.error || 'How many indicators were on the watchlist could not be read.');
+  }
+  if (byFirewallRead && byFirewallRead.ok === false) {
+    errors.push(byFirewallRead.error || 'The by-firewall breakdown could not be read.');
+  }
+  if (byFieldRead && byFieldRead.ok === false) {
+    errors.push(byFieldRead.error || 'The by-field breakdown could not be read.');
+  }
+  if (matchedRead && matchedRead.ok === false) {
+    errors.push(matchedRead.error
+      || 'The indicators that have matched could not be listed.');
   }
 
   const rawIndicators = window.rows;
@@ -348,6 +480,27 @@ export default async function IndicatorsPage({ searchParams } = {}) {
   // describes the REQUEST. Folding one into the other is how "page 40 is past
   // the end" became "the watchlist is empty".
   const staleNote = window.stale ? describeStalePage(window.stale) : null;
+
+  // ── the fleet trend, the two breakdowns, and the drill-down ─────────────
+  //
+  // ⛔ THE WHOLE READ OBJECT GOES INTO EVERY ENGINE CALL, NEVER `.rows`. Over a
+  // window that WAS watched, `{rows: seriesRead.rows}` after a failed read
+  // yields a run of `watched: 0` cells — fabricated measured zeros, drawn as
+  // columns standing on the axis — where the whole object yields `unreadable`.
+  // Measured by the engine's own suite, and the identical rule already governs
+  // `summariseHits` and `summariseSources` twenty lines above.
+  const boundary = fleetBoundary(armedRead);
+  const series = buildMatchSeries({
+    rows: seriesRead,
+    armedCounts: armedRead,
+    watchedSince: boundary.day,
+    days: trendDays,
+    now,
+  });
+  const byFirewall = summariseMatchAxis(byFirewallRead, { axis: 'firewall' });
+  const byField = summariseMatchAxis(byFieldRead, { axis: 'field' });
+
+  const matchedRows = matchedRead && matchedRead.ok ? matchedRead.rows : null;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
@@ -427,6 +580,183 @@ export default async function IndicatorsPage({ searchParams } = {}) {
           heading for it is "the caveat that must ship ON SCREEN, not in a
           comment". The two axes are stated separately and never averaged. */}
       <IndicatorCoverageNote coverage={coverage} claim={WATCHLIST_CLAIM} />
+
+      {/* ── ⛔ WHEN ──────────────────────────────────────────────────────────
+          The chart is placed HERE, above the collapse and the list, because the
+          reported complaint was "Now i cant really see anything" about a screen
+          that opened with four numbers and 1,266 rows. A chart below the table
+          is one more thing to scroll past.
+          ⛔ IT IS DRAWN OVER A FIXED 30 DAYS AND SAYS SO IN ITS OWN CAPTION. */}
+      <section style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)' }}>
+        <h2 style={SECTION_HEADING}>Matches per day</h2>
+        {boundary.kind === 'never' ? (
+          // ⛔ ITS OWN SENTENCE, NOT A CHART, AND NOT AN ALL-CLEAR. The ramp was
+          // read and nothing was on the watchlist on any day of the window, so
+          // no day of it is a measurement — drawing the chart would make every
+          // cell `unreadable`, which claims SecVault FAILED to read thirty days
+          // when the truth is that there was nothing to match against.
+          <EmptyState
+            title="Nothing was on the watchlist on any day of this window"
+            message={
+              `No indicator existed on any of the last ${trendDays} days, so no match could `
+              + 'have been recorded however much traffic there was. This is not a quiet '
+              + 'window: SecVault was not looking. Add an indicator and the history starts '
+              + 'from that day onward — there is no retrospective sweep.'
+            }
+          />
+        ) : (
+          <IndicatorMatchTrend series={series} />
+        )}
+      </section>
+
+      {/* ── ⛔ WHERE, AND ON WHICH AXIS ───────────────────────────────────────
+          ⛔ THE BY-FIELD BREAKDOWN IS THE MOST VALUABLE VIEW ON THIS PAGE AND
+          THE REASON IS HONESTY RATHER THAN CURIOSITY. Only 7 of 17 firewalls
+          send hostname-bearing logs and Palo Alto records no URL row for a
+          plain-allowed request, so a watchlist full of domains over this fleet
+          produces a silence that looks like an answer. This says which axis
+          produced evidence at all. Measured on production 2026-12-02: src_ip
+          14 matches, url_hostname 1, dst_ip a hard ZERO. */}
+      <section style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)' }}>
+        <h2 style={SECTION_HEADING}>Where these matches were recorded</h2>
+        <IndicatorMatchBreakdown byField={byField} byFirewall={byFirewall} />
+      </section>
+
+      {/* ── ⛔ THE DRILL-DOWN ────────────────────────────────────────────────
+          ⛔ THIS IS THE ONLY ROUTE INTO /indicators/[id]. `IndicatorTable`'s
+          rows do not link, so without this section the detail page would be a
+          capability nobody can reach — the exact sentence this file's own
+          header uses about the matcher before v2.241.0. The value cell of the
+          table is where the link eventually belongs; that component is not
+          touched in this release and the follow-up is recorded.
+          ⛔ IT IS THE `matched` FILTER, NOT A SLICE: these ARE the indicators
+          that have found something, bounded and with the bound disclosed. */}
+      <section style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)' }}>
+        <h2 style={SECTION_HEADING}>Indicators that have matched</h2>
+        {matchedRows === null ? (
+          // ⛔ A FAILED READ IS NOT AN EMPTY LIST. "Nothing has matched" is the
+          // reassuring reading and the one an operator acts on by doing nothing.
+          <EmptyState
+            title="The indicators that have matched could not be listed"
+            message={
+              (matchedRead && matchedRead.error ? `${matchedRead.error}. ` : '')
+              + 'This is a fault to investigate rather than a statement that nothing has '
+              + 'matched. The figures above come from separate reads and may still be sound.'
+            }
+          />
+        ) : matchedRows.length === 0 ? (
+          <EmptyState
+            title="No indicator on the watchlist has recorded a match"
+            message={ABSENCE_CLAIM}
+          />
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s2)' }}>
+            <Table>
+              <colgroup>
+                <col style={{ width: '40%' }} />
+                <col style={{ width: '14%' }} />
+                <col style={{ width: '13%' }} />
+                <col style={{ width: '13%' }} />
+                <col style={{ width: '20%' }} />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>Indicator</th>
+                  <th>Type</th>
+                  <th>Matches</th>
+                  <th>Firewalls</th>
+                  <th>Last match</th>
+                </tr>
+              </thead>
+              <tbody>
+                {matchedRows.map((r) => (
+                  <tr key={r.id}>
+                    <td style={WRAP_CELL}>
+                      {/* ⛔ AN ANCHOR, NOT A DIV WITH AN onClick. A link brings
+                          keyboard activation, a focus ring, the announced role,
+                          the href in the status bar and open-in-new-tab with
+                          nothing to maintain — the call CLAUDE.md records
+                          NotificationBell getting wrong on all 30 dashboard
+                          pages. */}
+                      <Link
+                        href={`/indicators/${encodeURIComponent(r.id)}`}
+                        style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)' }}
+                      >
+                        {r.value || r.id}
+                      </Link>
+                      {r.label ? (
+                        <span
+                          style={{
+                            display: 'block',
+                            fontSize: 'var(--text-xs)',
+                            color: 'var(--text-muted)',
+                          }}
+                        >
+                          {r.label}
+                        </span>
+                      ) : null}
+                    </td>
+                    <td style={WRAP_CELL}>
+                      {r.type || <NotMeasured reason="This indicator carries no type." />}
+                    </td>
+                    <td style={DRILLDOWN_NUM}>
+                      {/* ⛔ TRI-STATE. An unreadable count is an em-dash with a
+                          reason; a real 0 cannot appear in this list at all,
+                          because the `matched` filter already requires one. */}
+                      {r.hitCount === null || r.hitCount === undefined
+                        ? <NotMeasured reason={COUNT_UNREADABLE_REASON} />
+                        : r.hitCount}
+                    </td>
+                    <td style={DRILLDOWN_NUM}>
+                      {r.distinctFirewalls === null || r.distinctFirewalls === undefined
+                        ? (
+                          <NotMeasured
+                            reason={
+                              'How many firewalls saw this indicator could not be read. It is '
+                              + 'not zero.'
+                            }
+                          />
+                        )
+                        : r.distinctFirewalls}
+                      {r.unattributedRows === null || r.unattributedRows === undefined
+                        || r.unattributedRows === 0
+                        ? null
+                        : (
+                          <span
+                            style={{
+                              display: 'block',
+                              fontSize: 'var(--text-xs)',
+                              color: 'var(--unmeasured)',
+                            }}
+                            title={
+                              'Recorded against a firewall that is not in the inventory, so it '
+                              + 'cannot be counted as a firewall. The sender is listed under '
+                              + 'Firewalls → Discovered.'
+                            }
+                          >
+                            + {r.unattributedRows} not in the inventory
+                          </span>
+                        )}
+                    </td>
+                    <td><TimeAgo value={r.lastSeenAt} empty="No match" /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+            {/* ⛔ THE BOUND IS DISCLOSED. A truncated list looks COMPLETE,
+                which is the more insidious failure: the operator works to the
+                bottom and believes they are finished. */}
+            {matchedRead.truncated === true ? (
+              <p style={{ ...FOOTNOTE, color: 'var(--tint-warn-fg)' }}>
+                ⚠ More indicators have matched than are listed here. The first
+                {' '}{MATCHED_DRILLDOWN_LIMIT} are shown; the figure above this section counts
+                every one of them. Use the watchlist below, filtered to “Has matched”, for the
+                full list.
+              </p>
+            ) : null}
+          </div>
+        )}
+      </section>
 
       {/* ⛔ THE SOURCES PANEL SITS ABOVE THE TABLE AND THAT IS THE WHOLE POINT.
           1,267 indicators in THREE sources is what an operator actually decides

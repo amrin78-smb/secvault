@@ -1348,11 +1348,12 @@ pre-migration deploy costs the section rather than the page.
 FUNCTION. This is a server component so nothing is serialised today — which is exactly how v2.120.0
 shipped a blank `/reports`.
 
-## `components/indicators/` (indicator watchlist Phase 3, v2.241.0; two components added in v2.242.0)
+## `components/indicators/` (indicator watchlist Phase 3, v2.241.0; two components added in v2.242.0, three more in v2.243.0)
 
-Seven files behind `/indicators`. `IndicatorTable`, `IndicatorForm` and `IndicatorFilters` are
-`'use client'` (the first two mutate, the third navigates); `IndicatorHitList`,
-`IndicatorCoverageNote` and `IndicatorSources` are server-rendered; `indicatorRows.js` is pure
+Ten files behind `/indicators` and `/indicators/[id]`. `IndicatorTable`, `IndicatorForm`,
+`IndicatorFilters` and `IndicatorDetail` are `'use client'` (the first two and the last mutate, the
+third navigates); `IndicatorHitList`, `IndicatorCoverageNote`, `IndicatorSources`,
+`IndicatorMatchTrend` and `IndicatorMatchBreakdown` are server-rendered; `indicatorRows.js` is pure
 helpers shared by both halves.
 
 | file | export | props |
@@ -1364,6 +1365,9 @@ helpers shared by both halves.
 | `IndicatorHitList.js` | default `IndicatorHitList` + `HIT_COUNT_CAVEAT` | `hits`, `summary`, `absenceClaim` |
 | `IndicatorCoverageNote.js` | default `IndicatorCoverageNote` + `HOSTNAME_CAVEAT` / `IP_CAVEAT` / `SEPARATE_NOTE` | `coverage`, `claim` |
 | `indicatorRows.js` | `normaliseIndicatorRow`, `normaliseHitRow`, `hitAttribution`, `armedStateColor`, `indicatorExpiry`, `UNATTRIBUTED_TEXT`, `UNATTRIBUTED_REASON`, `COUNT_UNREADABLE_REASON` | — (pure) |
+| `IndicatorMatchTrend.js` | default `IndicatorMatchTrend` + `dayStateMeta` / `trendData` / `plotMax` / `barHeight` / `axisLabels` / `watchlistSentence` / `trendCaption` | `series` (v2.243.0) |
+| `IndicatorMatchBreakdown.js` | default `IndicatorMatchBreakdown` + `MatchAxis` / `shareNote` / `barWidth` | `byField`, `byFirewall` (v2.243.0) |
+| `IndicatorDetail.js` | default `IndicatorDetail` | `indicator`, `series`, `byFirewall`, `byField`, `observed`, `hits`, `hitSummary`, `absenceClaim`, `canWrite = false` (v2.243.0) |
 
 ⛔ **`IndicatorSources` IS HANDED `summariseSources`' WHOLE RESULT, NEVER ITS `.sources` ARRAY.**
 The engine honours `ok: false`; a caller passing the rows of a failed read passes `[]`, which
@@ -1433,3 +1437,49 @@ not a severity.
 the whole render, so a row's expiry chip and the armed-state sentence above it cannot disagree about
 whether an indicator has lapsed. An unreadable `expires_at` falls CLOSED to expired and says the
 date is unknown rather than inventing one — `compliance_exceptions`' rule.
+
+⛔ **THE THREE v2.243.0 COMPONENTS DRAW WITH CSS, NOT `recharts`, AND THAT IS A MEASUREMENT RATHER
+THAN A PREFERENCE.** `recharts` is this repo's charting library and is correct for the pages that use
+it — it needs a browser. Measured directly against the vendored copy (**recharts 3.9.2**), a
+600×200 `BarChart` with `XAxis`/`YAxis`/`Bar` and two real data points renders under
+`renderToStaticMarkup` as:
+
+```
+<div width="600" height="200" class="recharts-wrapper" style="position:relative;cursor:default;width:600px;height:200px"></div>
+```
+
+— **127 bytes, no `<svg>` element and not one datum.** It computes its geometry in a layout effect
+from the measured size of the container, so there is nothing to serialise on the server.
+⛔ **The exact byte count is NOT the durable fact** (it moves with `width`/`height` and the props
+given, which is why an earlier measurement of the same emptiness read 139); the SHAPE is: an empty
+wrapper `div`. Two consequences decided these components:
+* **First paint would be blank** on a server-rendered page, and `/indicators` is `force-dynamic`.
+* **Every honesty property would be assertable only as SOURCE TEXT.** The three-day-state contract
+  (`watched` / `not_watched` / `unreadable`), the hatching for a gap and the refusal to plot a
+  fabricated zero are exactly the guarantees this repo has twice watched pass over an inverted guard
+  when the assertion read the file instead of the output. Drawn in CSS they render into the markup
+  the surface harness already reads, so `tests/indicatorCharts.test.js` asserts the OUTCOME.
+
+⛔ **THEY STILL IMPORT `CHART_TITLE_STYLE` FROM `ui/chartGrammar.js`** rather than styling their own
+headings — the grammar is the shared vocabulary and a fourth copy of a chart title is never the
+answer, whatever draws the marks beneath it.
+
+⛔ **`IndicatorMatchTrend` RENDERS THREE DAY-STATES AND NEVER TWO.** A day before the indicator
+existed carries NO VALUE and is drawn as a hatched, hueless ribbon cell — never a bar of zero, which
+would say "nothing happened" when the truth is "SecVault was not looking". `axisLabels(max)` returns
+`['', '0']` when `max <= 0`, so an axis over a watched-but-empty window does not invent a scale.
+A `DayTable` behind a `Disclosure` carries the same numbers for a reader who cannot use the chart.
+
+⛔ **`IndicatorMatchBreakdown` NEVER AVERAGES ITS TWO AXES AND NEVER SUMS THEM.** `matched_field`
+and firewall are two different questions over the same hit rows; one hit is counted on both axes, so
+a combined total would double-count by construction. A **measured zero on an axis is shown as a zero
+with its reason** (`ZERO_ROW_REASON`) rather than omitted — on this estate `dst_ip` is exactly that,
+and an omitted row would read as "we did not look at destinations".
+
+⛔ **`IndicatorDetail` IMPORTS `STATE_META` FROM `IndicatorTable.js`, AND ITS CLEAN HOME IS
+`indicatorRows.js`.** A client component importing a constant from a sibling client component works
+and is the wrong shape: `indicatorRows.js` already exists as the pure helpers both halves share, and
+`armedStateColor` is in it. **Recorded as `.ai-codex/roadmap.md` row 84 and deliberately NOT
+refactored in this release** — moving it touches `IndicatorTable.js`, which this release otherwise
+does not open, and a release that both adds a page and reshapes the table it links from is two
+changes wearing one version number.

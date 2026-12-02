@@ -221,6 +221,19 @@ const STATIC_ROUTES = [
   // by the shell. The old 'No indicator has been added' / 'No match has been
   // recorded' markers are gone from the OR deliberately: they are empty states
   // that would let a populated page pass with the sources panel blank.
+  // ⛔ 'Matches by matched field' IS A SECOND REQUIRED SECTION (v2.243.0), and
+  // it is the breakdown rather than the chart for a measured reason: the title
+  // is rendered by `MatchAxis` in EVERY state it has — including its own
+  // "could not be computed" panel — whereas the trend widget legitimately
+  // renders a sentence instead of a chart when nothing has ever been on the
+  // watchlist, so a chart-internal marker would fail on a fresh install for a
+  // reason that is not a bug. It also comes from SERVER-COMPUTED PROPS
+  // (`summariseMatchAxis` -> the component), which is the v2.120.0
+  // server->client prop shape this harness exists for, and it is NOT
+  // satisfiable by the shell.
+  // ⛔ NOT the page's own `<h2>`. "Matches per day" and "Where these matches
+  // were recorded" are written by the page itself, so either would pass with
+  // both widgets rendering nothing — the blank-body shape, one level in.
   {
     path: '/indicators',
     altMarkers: [
@@ -228,7 +241,7 @@ const STATIC_ROUTES = [
       'No indicator is on the watchlist',
     ],
     markers: ['What this watchlist can see'],
-    alsoMarkers: ['being matched at ingest'],
+    alsoMarkers: ['being matched at ingest', 'Matches by matched field'],
   },
   { path: '/reports', markers: ['Point-in-time PDFs you can hand to an auditor'] },
   { path: '/devices', markers: ['Firewalls sending syslog from an address that is not in the inventory', 'Add firewall'] },
@@ -496,6 +509,50 @@ async function discoverRoutes() {
         // line. The page's own header is `Compliance — <device>`.
         out.push({ path: `/compliance/${dev.id}`, markers: [`Compliance — ${dev.name}`, dev.name] });
         out.push({ path: `/compliance/${dev.id}/standards`, markers: ['All Checks', dev.name] });
+      }
+    }
+  } catch { /* reported below as a missing section, never silently */ }
+
+  // ⛔ /indicators/[id] — THE ID IS DISCOVERED, NEVER PINNED, for the reason
+  // the device block above states: a hardcoded uuid rots the moment that
+  // indicator is deleted, and the sweep would then report the detail page as
+  // broken because its fixture went away. On this estate the watchlist is a
+  // 1,265-entry Tor exit feed whose rows turn over with the feed, so a pinned
+  // id would rot within days.
+  // ⛔ ONE THAT HAS MATCHED IS PREFERRED, because that is the populated render
+  // path: a chart with a measured day, both breakdowns with rows, and a list of
+  // observed values. An indicator with no match renders every one of those as
+  // its own measured-absence panel, which is a real state and a weaker check.
+  try {
+    const res = await req('/api/indicators');
+    if (res.ok) {
+      const data = await res.json();
+      const rows = data && data.indicators && Array.isArray(data.indicators.rows)
+        ? data.indicators.rows
+        : [];
+      const withHits = rows.find((r) => r && r.id && typeof r.hitCount === 'number' && r.hitCount > 0);
+      const any = rows.find((r) => r && r.id);
+      const pick = withHits || any;
+      if (pick) {
+        out.push({
+          path: `/indicators/${encodeURIComponent(pick.id)}`,
+          // ⛔ THE PAGE'S OWN SUBTITLE, never the nav label and never the
+          // indicator's value (which would make the marker depend on which row
+          // was discovered).
+          markers: ['which firewall saw it, and on which'],
+          // ⛔ AN AND, from inside IndicatorDetail — a CLIENT component handed
+          // whole computed objects by a server component, which is exactly the
+          // shape that shipped a blank /reports in v2.120.0 with 2,399 tests
+          // passing and a clean build. This card title renders on every branch
+          // the component has, including an unreadable observed-value read.
+          alsoMarkers: ['Values this indicator matched'],
+          // ⛔ TWO SEPARATE COMPLETE PAGES. A SMOKE_USER without
+          // `view_log_search` lands on NoAccess exactly as it does on /logs and
+          // /indicators; and an indicator deleted between the discovery call
+          // and this request renders the measured-absence page, which is
+          // correct behaviour rather than a broken render.
+          altMarkers: ['is not part of the', 'Not on the watchlist'],
+        });
       }
     }
   } catch { /* reported below as a missing section, never silently */ }

@@ -198,7 +198,29 @@ const PUSHES = [];
 function dataStub() {
   const record = (name) => { DATA_CALLS.push(name); };
   return {
-    listIndicators: async () => { record('listIndicators'); return SCENARIO.indicators; },
+    // ⛔ THE PAGE CALLS THIS TWICE AND THE TWO CALLS ARE DIFFERENT READS, so
+    // the stub has to tell them apart or the drill-down inherits the table's
+    // fixture. The second call carries `matched: 'matched'` and is the
+    // "Indicators that have matched" section (v2.243.0); in production it is a
+    // separate statement with a `MATCHED_PREDICATES` clause that can succeed
+    // while the recent-hits read fails, which is exactly the decoupling the
+    // page is required to keep. A stub answering both from one fixture cannot
+    // express that state, and so cannot test it.
+    listIndicators: async (_pool, opts = {}) => {
+      // ⛔ DISCRIMINATED ON `offset`, NOT ON `matched`. `resolveIndicatorWindow`
+      // ALWAYS passes an offset (it computes one from the page number) and the
+      // drill-down never does. Keying on `matched: 'matched'` would look right
+      // and misroute the TABLE's own read the moment a test exercises
+      // `?matched=matched`, which is a filter the page honours — the fixture
+      // would then answer the table from the drill-down's rows and the test
+      // would be asserting about the wrong read.
+      if (!opts || opts.offset === undefined) {
+        record('listIndicators:matched');
+        return SCENARIO.matched === undefined ? SCENARIO.indicators : SCENARIO.matched;
+      }
+      record('listIndicators');
+      return SCENARIO.indicators;
+    },
     listRecentHits: async () => { record('listRecentHits'); return SCENARIO.hits; },
     getIndicatorCounts: async () => { record('getIndicatorCounts'); return SCENARIO.counts; },
     getHitCoverage: async () => { record('getHitCoverage'); return SCENARIO.coverage; },
@@ -214,6 +236,40 @@ function dataStub() {
       return SCENARIO.sources;
     },
     getHitTotals: async () => { record('getHitTotals'); return SCENARIO.hitTotals; },
+
+    // ⛔ THE FOUR READS v2.243.0 ADDED, AND THEIR DEFAULT IS A MEASURED
+    // EMPTY RATHER THAN A FAILED READ. Every scenario in this file predates the
+    // charts and is about the list, the tiles or the sources panel; defaulting
+    // these to `ok: false` would push four more sentences into the page's error
+    // banner on all of them, so a test about the table would be asserting over
+    // a page reporting four unrelated failures. `{ok: true, rows: []}` is a
+    // REAL state the page must render (the window held no match) and not a
+    // fabrication — what it must never silently become is a failed read wearing
+    // an empty list, which is why the override is per-scenario and the engines
+    // are handed the WHOLE object by the page rather than `.rows`.
+    //
+    // ⛔ `days` IS ECHOED BACK FROM THE REQUEST, NEVER PINNED TO 30. The page
+    // asks for `MATCH_SERIES_DEFAULT_DAYS`; a stub answering with its own
+    // literal would keep passing the day that default moved, while the caption
+    // on screen named a window nobody had drawn.
+    getMatchSeries: async (_pool, opts = {}) => {
+      record('getMatchSeries');
+      return SCENARIO.series
+        || { ok: true, rows: [], error: null, days: opts.days, truncatedToRetention: false };
+    },
+    getArmedCounts: async (_pool, opts = {}) => {
+      record('getArmedCounts');
+      return SCENARIO.armed
+        || { ok: true, rows: [], error: null, days: opts.days, truncatedToRetention: false };
+    },
+    getMatchesByFirewall: async () => {
+      record('getMatchesByFirewall');
+      return SCENARIO.byFirewall || { ok: true, rows: [], error: null };
+    },
+    getMatchesByField: async () => {
+      record('getMatchesByField');
+      return SCENARIO.byField || { ok: true, rows: [], error: null };
+    },
   };
 }
 
@@ -701,14 +757,54 @@ describe('⛔ an absence of recorded matches never reads as an all-clear', () =>
   });
 
   it('⛔ the page keeps the two apart too, and banners the failed read', async () => {
+    // ⛔ BOTH HIT-DERIVED READS FAIL HERE, AND THAT IS THE POINT OF THE
+    // SCENARIO RATHER THAN A CONVENIENCE. Since v2.243.0 the page carries TWO
+    // places that can state a measured absence of matches, fed by two separate
+    // statements: `listRecentHits` behind the "Recent matches" panel, and
+    // `listIndicators({matched:'matched'})` behind "Indicators that have
+    // matched". With neither read usable NOTHING on the page may claim that no
+    // match has been recorded, because nothing measured it.
     const bad = await renderPage(ADMIN, {
       hits: { ok: false, rows: null, error: 'the hit table could not be read' },
+      matched: { ok: false, rows: null, error: 'the matched filter could not be read' },
     });
     const t = textOf(bad.markup);
     assert.match(t, /the hit table could not be read/,
       'a failed read must be bannered, never swallowed');
     assert.equal(t.includes(textOf(ENGINE.ABSENCE_CLAIM)), false,
       'the page rendered the measured-absence sentence over a failed read');
+  });
+
+  // ⛔ THE MIXED CASE, AND IT IS THE ONE THAT NEEDS PINNING MOST — the
+  // assertion above used to cover the whole page, which was right while the hit
+  // list was the ONLY absence site and became too strong in v2.243.0. Narrowing
+  // it without stating what the narrowing permits is how a weakened guard looks
+  // identical to a fixed one.
+  //
+  // ⛔ ONE READ FAILING MUST NOT SUPPRESS ANOTHER READ'S MEASUREMENT. The
+  // drill-down's absence is gated on its OWN `ok` (`matchedRead.ok ? rows :
+  // null`), so with that read succeeding over zero rows "no indicator has
+  // recorded a match" IS measured and may be said — while the recent-hits panel
+  // separately says it could not be read. Dashing the drill-down because a
+  // different statement failed would claim SecVault could not read something it
+  // read perfectly, which is the defect v2.242.0 fixed for the four tiles and
+  // which `tests/indicatorSurface.test.js` already pins one section down.
+  it('⛔ a failed hit read does NOT suppress the drill-down\'s own measurement', async () => {
+    const mixed = await renderPage(ADMIN, {
+      hits: { ok: false, rows: null, error: 'the hit table could not be read' },
+      matched: { ok: true, rows: [], error: null, total: 0, truncated: false },
+    });
+    const t = textOf(mixed.markup);
+    assert.match(t, /the hit table could not be read/,
+      'the failed read must still be bannered');
+    assert.match(t, /No indicator on the watchlist has recorded a match/,
+      'the drill-down read SUCCEEDED over zero rows, so its absence is measured and '
+      + 'must be stated — suppressing it would report one read\'s failure as a fact '
+      + 'about another');
+    // And the panel whose read DID fail must still say so rather than borrowing
+    // the measured sentence beside it.
+    assert.match(t, /could not be read/,
+      'the recent-matches panel must keep its own unreadable wording');
   });
 });
 

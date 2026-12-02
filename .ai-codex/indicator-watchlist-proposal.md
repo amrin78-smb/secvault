@@ -1,6 +1,7 @@
 # Indicator watchlist — match at INGEST, not at hunt time
 
-⛔ **STATUS: PHASES 1, 2 AND 3 ARE BUILT. 1 AND 2 ARE VERIFIED ON PRODUCTION (v2.238.0 and v2.239.1, 2026-11-30); PHASE 3 SHIPPED v2.241.0 AND WAS EXERCISED AGAINST PRODUCTION DATA ON 2026-12-02, WHICH FOUND TWO DEFECTS — a silent 500-of-1,267 truncation and three headline tiles summing a 200-row sample — BOTH FIXED IN v2.242.0, WHICH IS ITSELF **NOT** YET VERIFIED ON PRODUCTION (see the v2.242.0 block under Phase 3). `cidr` IS MEASURED AND DEFERRED — roadmap row 75. PHASES 4-5 ARE PROPOSAL ONLY.**
+⛔ **STATUS: PHASES 1, 2 AND 3 ARE BUILT. 1 AND 2 ARE VERIFIED ON PRODUCTION (v2.238.0 and v2.239.1, 2026-11-30); PHASE 3 SHIPPED v2.241.0 AND WAS EXERCISED AGAINST PRODUCTION DATA ON 2026-12-02, WHICH FOUND TWO DEFECTS — a silent 500-of-1,267 truncation and three headline tiles summing a 200-row sample — BOTH FIXED IN v2.242.0; **VISUALISATION AND A PER-INDICATOR DRILL-DOWN WERE ADDED IN v2.243.0 AND WERE IN NO PHASE OF THIS PROPOSAL AT ALL** (roadmap row 83). NEITHER v2.242.0 NOR v2.243.0 IS YET VERIFIED ON PRODUCTION (see the two blocks under Phase 3). `cidr` IS MEASURED AND DEFERRED — roadmap row 75. PHASES 4-5 ARE PROPOSAL ONLY.**
+⛔ **AND v2.243.0 IS THE CASE THIS FILE DID NOT ANTICIPATE: NOT A PHASE THAT WENT STALE, BUT A SCREEN NO PHASE EVER NAMED.** Every phase here was designed while production held 0 indicators and 0 hits, where a chart has nothing to draw and a detail page nothing to open — so the plan could not see which surfaces become necessary once the table fills. Phase 3's own "deliberately did NOT do" list names a work-queue source, an outbound alert type and the retro sweep, and says nothing about charts or a drill-down. **A phase list is not a complete statement of what the feature will need; check it rather than quoting it.**
 ⛔ **BUILT IS NOT VERIFIED, AND SAYING SO IS THIS FEATURE’S OWN LESSON APPLIED TO ITS SURFACE.** Phase 1 records that a passing test proves the matcher COMPUTES and only a live hit proves it is WIRED. ⛔ **THAT LINE SAID "Phase 3 has never been opened against production, production holds 0 indicators and 0 hits" AND IT WAS STALE WITHIN A DAY.** Measured 2026-12-02: **1,267 indicators in three sources and 405 hit rows**, which is exactly what made v2.242.0's two defects measurable. **The first real use of the surface WAS its acceptance check, and it failed it twice** — so the rule is vindicated rather than refuted, and what has to be re-stated is only the date and the version it applies to. Do not upgrade this line to "verified" for v2.242.0 without a measurement and a date beside it.
 ⛔ **THIS LINE SAID "PHASES 2-5 ARE PROPOSAL ONLY" FOR TWO RELEASES AFTER PHASE 2 SHIPPED, AND SO DID ITS ENTRY IN CLAUDE.md'S INDEX — the seventh time that phrase has gone stale in that list, and the second time in a file that asks for the correction in the same commit as the ship. Corrected 2026-12-01 alongside roadmap row 74.**
 ⛔ **AND THE EIGHTH DID NOT HAPPEN: Phase 3 shipped with this status line, CLAUDE.md’s index entry, roadmap row 71 and the Phase 3 section below all corrected in the SAME commit** (v2.241.0). That is evidence about the RULE and not about anybody’s diligence — the rule is "same commit", because a sentence that needs editing by whoever ships the NEXT phase has nothing enforcing it. **When Phase 4 ships, correct all four again, together.**
@@ -477,6 +478,88 @@ production, and the two defect figures above were taken from the version BEFORE 
 this file's status line to "verified" for v2.242.0 without a measurement and a date.** The first
 thing to check is the one thing no test can prove: that the pager, the sources panel and the stale-page
 sentence render against 1,266 real rows.
+
+#### ⛔ v2.243.0 — the drill-down and the three charts, which were in no phase
+
+⛔ **THE REPORTED COMPLAINT WAS "I cant really see anything", AND THE QUESTION ATTACHED TO IT WAS
+"or is this already planned in one of the phases?"** The answer was **no** — checked against the
+phase list rather than answered from memory. Recorded as roadmap row 83 so the absence is not
+re-read later as a deferral somebody chose.
+
+⛔ **WHAT MADE IT URGENT IS THE SHAPE OF THE REAL DATA, NOT THE AESTHETICS.** Production holds
+**1,266 indicators of which FIVE have ever matched**. v2.242.0 made the list honest at that scale
+(paged, filtered, collapsed by source) and still left the operator with 1,261 rows of noise around
+the five that mattered and **no route into any of them**.
+
+**Shipped:**
+* `buildMatchSeries` + `summariseMatchAxis` in the pure engine; six aggregates in the data layer
+  (`getMatchSeries`, `getArmedCounts`, `getMatchesByFirewall`, `getMatchesByField`,
+  `getIndicatorById`, `getObservedValues`), each taking an optional `indicatorId` so the fleet page
+  and the detail page are the SAME arithmetic at two scopes.
+* `IndicatorMatchTrend`, `IndicatorMatchBreakdown`, `IndicatorDetail`, and the route
+  `/indicators/[id]`.
+
+⛔ **ZERO IS NOT NOT-WATCHED, AND THAT IS THE WHOLE ENGINE.** Three day-states and never two:
+`watched` (a count, INCLUDING a real 0) / `not_watched` (no value at all) / `unreadable`. A matches-
+per-day chart plotting 0 for days before an indicator existed reads as *nothing happened* when it
+means *we were not looking* — on the one surface whose entire output is whether something is being
+watched. The boundary is `watchedSince`, and a day before it carries **no value**, drawn as a
+hatched hueless ribbon cell.
+
+⛔ **THE COVERAGE RAMP ERRS IN BOTH DIRECTIONS AND IS LABELLED AS DOING SO.** `armedOnDay` is
+reconstructed from `created_at` because there is no history on `is_enabled` or `expires_at`, so it
+OVER-counts armedness; and a deleted indicator leaves no trace, so it UNDER-counts the historical
+list. It is **neither an upper nor a lower bound** — stated in the caption rather than presented as
+a figure that looks exact. It is on the chart at all because without it a rise in matches caused by
+a longer watchlist reads as a rise in activity.
+
+⛔ **THE TWO BREAKDOWN AXES ARE NEVER SUMMED AND NEVER AVERAGED.** One hit row has both a firewall
+and a `matched_field`, so it is counted on BOTH axes and a combined total would double-count by
+construction. ⛔ **A MEASURED ZERO ON AN AXIS IS SHOWN WITH ITS REASON, NEVER OMITTED** — on this
+estate `dst_ip` is exactly 0 (14 on `src_ip`, 1 on `url_hostname`), and dropping the row would read
+as *we did not look at destinations*. That axis is the one worth reading precisely because of this
+file's own coverage caveat: only 7 of 17 firewalls send hostname-bearing logs at all.
+
+⛔ **THE CHARTS ARE CSS, NOT `recharts`, AND THAT IS A MEASUREMENT.** Against the vendored
+**recharts 3.9.2**, a 600×200 `BarChart` with `XAxis`/`YAxis`/`Bar` and two real data points renders
+under `renderToStaticMarkup` as a **127-byte empty `recharts-wrapper` div — no `<svg>`, not one
+datum**; it computes its geometry in a layout effect from the measured container. So on a
+`force-dynamic` page first paint would be blank, and — the deciding reason — **every honesty
+property would be assertable only as source text**, which is the shape this repo has twice watched
+pass over an inverted guard. (The exact byte count moves with the props; an earlier measurement of
+the same emptiness read 139. The SHAPE is the durable fact.)
+
+⛔ **THREE ANSWERS FOR AN ID, NOT TWO.** `{ok:true,row}` / `{ok:true,row:null}` → an EmptyState
+saying the indicator is **not on the watchlist** (the `/compliance/controls/[slug]` precedent; not a
+404, not a crash) / `{ok:false}` → a read-failure panel. **A malformed id lands in the third**,
+because `$2::uuid` raises 22P02 and the data layer deliberately refuses to pre-judge uuid shape in
+JS. Telling an operator an indicator had been removed because a query failed is this codebase's
+signature bug with a URL attached.
+
+⛔ **ONE READ FAILING MUST NOT SUPPRESS ANOTHER READ'S MEASUREMENT.** The list page now has TWO
+places that can state a measured absence of matches, fed by two separate statements, and the
+drill-down's is gated on its OWN `ok` — so a failed hit-list read is bannered while the drill-down
+still says what it measured. Dashing it instead would claim SecVault could not read something it
+read perfectly: the defect v2.242.0 fixed for the four tiles, one release on.
+⛔ **This surfaced as a REAL TEST FAILURE rather than being reasoned about**: the surface harness's
+page-wide "no absence sentence over a failed read" assertion was correct while the hit list was the
+only absence site and became too strong here. It is now split into the all-failed case and the mixed
+case, **both mutation-verified red**, because narrowing a guard without stating what the narrowing
+permits is how a weakened guard comes to look like a fixed one.
+
+⛔ **WHAT WAS DELIBERATELY NOT BUILT, so the absences are not read as oversights:** no
+severity/type donut (1,265 of 1,266 indicators are identical low-severity Tor exit IPs — one slice;
+the user explicitly declined it); no `?days=` window control (every parameter the page reads must be
+a declared filter or a declared non-filter per `tests/urlFilters.test.js`); no link from
+`IndicatorTable`'s value cell (that component is untouched here — the drill-down section is the
+route in).
+
+⛔ **WHAT IS NOT VERIFIED ON PRODUCTION.** The same sentence as v2.242.0's, and it now covers both:
+the aggregates were written against measured production data and the page has never been opened
+against it. **Do not upgrade the status line to "verified" for either version without a measurement
+and a date.** The first things no test can prove: that the trend renders a real `watchedSince`
+boundary over 1,266 rows, and that the `dst_ip` zero row renders as a measured zero rather than
+vanishing.
 
 ### Phase 4 — the retro sweep, as a real job
 What was hand-run and abandoned on 2026-11-27 becomes a `background_jobs` type (that table already

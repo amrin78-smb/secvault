@@ -1187,6 +1187,46 @@ const REGISTRY = [
   { mod: 'lib/engines/indicatorWatchlistData.js', fn: 'getHitTotals', args: () => [], spec: { object: ['hitRows', 'totalMatches', 'distinctIndicators', 'distinctFirewalls', 'unattributed'] } },
   { mod: 'lib/engines/indicatorWatchlistData.js', fn: 'getHitCoverage', args: () => [{}], spec: { object: [] } },
 
+  // ── the visualisation aggregates (v2.243.0) ─────────────────────────────
+  //
+  // ⛔ ELEVEN NOW, AND THE LIST IS STILL HAND-MAINTAINED. The note above is the
+  // reason these are here at all: `listIndicatorSources` and `getHitTotals`
+  // shipped with a panel and a row of tiles and were swept by NOTHING for the
+  // hour between. Every one of the five below also swallows a failed read into
+  // `{ok:false, rows:[], error}` so the surface can degrade to NOT MEASURED
+  // rather than throw, which is exactly what makes them invisible without an
+  // entry: a broken query renders as a hueless hatched strip on a chart and
+  // passes every gate in the repo.
+  //
+  // ⛔ THE FIRST FOUR ARE REGISTERED UNSCOPED, which is the shape the fleet
+  // page calls them in and the one with no index behind it — `indicator_hits`
+  // has no index serving an unscoped aggregate, so these are a sequential scan
+  // of a table bounded only by retention. That is fine today (9 rows) and is
+  // the cost roadmap row 75 already owes an index for if `cidr` ever lands;
+  // registering the unscoped form is what puts the slower statement in front of
+  // the real schema rather than the one the index serves.
+  { mod: 'lib/engines/indicatorWatchlistData.js', fn: 'getMatchSeries', args: (c) => [{ days: 30, now: c.now }], spec: { object: ['ok', 'rows', 'days'] } },
+  { mod: 'lib/engines/indicatorWatchlistData.js', fn: 'getArmedCounts', args: (c) => [{ days: 30, now: c.now }], spec: { object: ['ok', 'rows', 'days'] } },
+  { mod: 'lib/engines/indicatorWatchlistData.js', fn: 'getMatchesByFirewall', args: () => [{}], spec: { object: ['ok', 'rows'] } },
+  { mod: 'lib/engines/indicatorWatchlistData.js', fn: 'getMatchesByField', args: () => [{}], spec: { object: ['ok', 'rows'] } },
+
+  // ⛔ THESE TWO NEED A REAL INDICATOR ID, AND `needsIndicator` REPORTS BLOCKED
+  // RATHER THAN HALF-RUNNING — the lesson `gatherControlDetail` taught this file
+  // by being registered with a deliberately impossible slug and returning at
+  // `if (!row)`, so two of its three statements never ran while the entry
+  // reported a pass.
+  // ⛔ `getObservedValues` REFUSES OUTRIGHT without one (it returns `ok:false`
+  // before composing any SQL, because dropping the filter would answer a
+  // fleet-wide question under a heading naming one indicator), so a fabricated
+  // uuid here would verify NOTHING and say it had.
+  // ⛔ `getIndicatorById` WOULD run its statement against a fabricated uuid —
+  // but it would return at `if (!row)` and so never exercise
+  // `shapeIndicatorRow`, which is where the detail page's `isArmed`/`isExpired`
+  // come from. The id is DISCOVERED (see discoverContext), preferring one that
+  // has matched, so the LATERAL roll-up is exercised with rows under it.
+  { mod: 'lib/engines/indicatorWatchlistData.js', fn: 'getIndicatorById', args: (c) => [c.indicatorId, { now: c.now }], needsIndicator: true, spec: { object: ['ok', 'row'] } },
+  { mod: 'lib/engines/indicatorWatchlistData.js', fn: 'getObservedValues', args: (c) => [{ indicatorId: c.indicatorId }], needsIndicator: true, spec: { object: ['ok', 'rows', 'truncated'] } },
+
   // ── OS branch lifecycle (v2.229.0) ──────────────────────────────────────
   //
   // ⛔ REGISTERED SEPARATELY ALTHOUGH gatherWorkQueue ALREADY REACHES THEM.
@@ -1422,6 +1462,27 @@ async function discoverContext(pool, now) {
     if (rows[0]) controlSlug = rows[0].slug;
   } catch { /* reported as a blocked entry, never silently */ }
 
+  // ⛔ A REAL INDICATOR ID, DISCOVERED, AND ONE THAT HAS MATCHED IF THERE IS
+  // ONE. `getObservedValues` refuses a missing id outright and `getIndicatorById`
+  // returns at `if (!row)` for one that matches nothing, so a fabricated uuid
+  // would leave both entries reporting a pass over SQL that either never ran or
+  // never reached its roll-up. Preferring a matched indicator is what puts rows
+  // under the LATERAL aggregate rather than under an empty one.
+  // ⛔ ORDER IS FULLY DETERMINISTIC, so two runs over an unchanged table pick the
+  // same indicator and a slow statement cannot be blamed on a different fixture.
+  let indicatorId = null;
+  try {
+    const { rows } = await pool.query(
+      `SELECT i.id, count(h.id)::int AS hits
+         FROM threat_indicators i
+         LEFT JOIN indicator_hits h ON h.indicator_id = i.id
+        GROUP BY i.id
+        ORDER BY hits DESC, i.id
+        LIMIT 1`
+    );
+    if (rows[0]) indicatorId = rows[0].id;
+  } catch { /* reported below as a blocked indicator group, never silently */ }
+
   const to = now;
   return {
     now,
@@ -1429,6 +1490,7 @@ async function discoverContext(pool, now) {
     deviceName,
     deviceIds,
     controlSlug,
+    indicatorId,
     // A 3-hour window for the hourly rollups: a 20-minute one can contain zero
     // `bucket_hour` buckets, which would leave every row shape unverified.
     window: { from: new Date(to.getTime() - 3 * 3600 * 1000), to, clamped: false },
@@ -1463,6 +1525,22 @@ async function runEntry(entry, makeGuarded, ctx) {
       ms: 0,
       state: 'blocked',
       reason: 'no check could be discovered in audit_checks, so this control query was NOT run',
+      notes: [],
+      statements: 0,
+    };
+  }
+
+  // ⛔ BLOCKED WITH A STATED REASON, NEVER A FABRICATED UUID. `getObservedValues`
+  // refuses a missing id before composing any SQL and `getIndicatorById` returns
+  // at `if (!row)`, so an invented id would report a pass over a statement that
+  // either never ran or never reached its roll-up — the `gatherControlDetail`
+  // defect, in the sweep that exists to catch exactly that.
+  if (entry.needsIndicator && !ctx.indicatorId) {
+    return {
+      name,
+      ms: 0,
+      state: 'blocked',
+      reason: 'no indicator could be discovered in threat_indicators, so this per-indicator query was NOT run',
       notes: [],
       statements: 0,
     };
@@ -1626,6 +1704,12 @@ async function main(argv) {
   console.log(ctx.deviceId
     ? `── reads: per-device queries use "${ctx.deviceName}" (${ctx.deviceId})`
     : '── reads: NO active device discovered — every per-device query will be reported blocked, not passed');
+  // ⛔ PRINTED, because a BLOCKED entry has to be distinguishable from a passed
+  // one at a glance — a sweep that silently skipped two per-indicator reads and
+  // still said "ok" is the guard-that-cannot-fire shape.
+  console.log(ctx.indicatorId
+    ? `── reads: per-indicator queries use ${ctx.indicatorId}`
+    : '── reads: NO indicator discovered — every per-indicator query will be reported blocked, not passed');
 
   const selected = REGISTRY
     .filter((e) => (only ? entryName(e).toLowerCase().includes(only.toLowerCase()) || e.mod.toLowerCase().includes(only.toLowerCase()) : true))

@@ -213,7 +213,16 @@ printed inside it, and nothing was scheduled to go back.
 - `.ai-codex/indicator-watchlist-proposal.md` — ⛔ **PHASES 1, 2 AND 3 ARE BUILT — 1 AND 2 VERIFIED
   ON PRODUCTION (v2.238.0, v2.239.1), 3 DEPLOYED AND EXERCISED AGAINST PRODUCTION DATA (v2.241.0),
   AND THAT EXERCISE FAILED IT IN TWO WAYS, BOTH FIXED IN v2.242.0 (see the block at the end of this
-  entry); `cidr` IS MEASURED AND DEFERRED (roadmap row 75); PHASES 4-5 ARE PROPOSAL ONLY.**
+  entry); **v2.243.0 THEN ADDED CHARTS AND A PER-INDICATOR DRILL-DOWN THAT WERE IN NO PHASE AT ALL**
+  (roadmap row 83); `cidr` IS MEASURED AND DEFERRED (roadmap row 75); PHASES 4-5 ARE PROPOSAL ONLY.**
+  ⛔ **v2.243.0 IS A DIFFERENT FAILURE OF THIS LIST FROM THE SEVEN BELOW, AND WORTH DISTINGUISHING:
+  not a phase whose status went stale, but a SCREEN NO PHASE EVER NAMED.** The user asked for
+  visualisation and drill-down and asked whether it was "already planned in one of the phases" — it
+  was not, and the phase list was CHECKED rather than answered from memory. Every phase was designed
+  while production held 0 indicators and 0 hits, where a chart has nothing to draw and a detail page
+  nothing to open; the feature became unusable at the moment it started working (1,266 indicators, of
+  which FIVE have ever matched). **A phase list is not a complete statement of what a feature will
+  need.**
   ⛔ **THE "PROPOSAL ONLY" PHRASE WENT STALE IN THIS LIST SEVEN TIMES, AND THE SEVENTH WAS THIS
   ENTRY** — it read "PHASES 2-5 PROPOSAL ONLY" for two releases after Phase 2 shipped, in the entry
   whose own last sentence demanded it be corrected in the SAME commit, directly beneath six others
@@ -748,7 +757,7 @@ node reads the certificate once, at startup.
 | Runtime | Node.js v20 **on the server**; the Linux dev box runs **Node 22** via nvm (`. "$NVM_DIR/nvm.sh"; nvm use 22`). ⛔ They are not interchangeable — see Testing. |
 | CSS | Plain CSS custom properties + suite utility classes (`app/globals.css`) — NO framework. See "Design System" below. |
 | Icons | Hand-rolled inline SVG (`components/icons.js`) — no icon library |
-| Charts | `recharts` |
+| Charts | `recharts` — ⛔ **BUT IT RENDERS NOTHING ON THE SERVER.** Measured against the vendored **3.9.2**: a 600×200 `BarChart` with `XAxis`/`YAxis`/`Bar` and two real data points renders under `renderToStaticMarkup` as a **127-byte empty `recharts-wrapper` div — no `<svg>` and not one datum** (it computes geometry in a layout effect from the measured container; the byte count moves with the props, the emptiness does not). Fine for the client pages that use it; on a `force-dynamic` server-rendered page it means a blank first paint AND — the deciding reason — that every honesty property is assertable only as SOURCE TEXT, which this repo has twice watched pass over an inverted guard. `components/indicators/IndicatorMatchTrend.js` and `IndicatorMatchBreakdown.js` therefore draw with CSS while still importing `CHART_TITLE_STYLE` from the one chart grammar — see `.ai-codex/components.md`. |
 | Credentials | `lib/credStore.js` (AES-256-GCM, per-record IV) |
 | Logging | `winston` → `C:\Apps\SecVault\logs\` |
 | Scheduling | `node-cron` in engine-worker.js |
@@ -3241,7 +3250,9 @@ count held while the product grew, which is the number that matters, but note th
 on their own every time a surface is added. ⛔ **v2.241.0: 6 aware / 102 blocked / 26
 no-device-data** (134 surfaces), the three new `/indicators` surfaces being the whole difference —
 again the aware count held, and again that is the only one of the three that is a claim about
-coverage rather than about how much product exists.
+coverage rather than about how much product exists. ⛔ **v2.243.0: 6 aware / 103 blocked / 26
+no-device-data** (135 surfaces), measured 2026-12-02 — the one new surface is
+`/indicators/[id]`, classified `blocked`, and `AWARE_FLOOR` holds at 6.
 ⛔ **THE FLOOR IS NOW THE REAL FIGURE (6), AND FOR THREE RELEASES IT WAS NOT.** `AWARE_FLOOR` in
 `tests/deviceScopeCoverage.test.js` sat at the SHIPPED 4 while the real count was 6, so this very
 paragraph claimed the count may never fall while two surfaces could be demoted without failing a
