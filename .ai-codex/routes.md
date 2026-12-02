@@ -347,11 +347,37 @@ whoever made it, so it takes a second deliberate action. 400 on any shape that w
 silently (scheme vs transport, path, query, credentials, no scheme). Returns `backupPath`,
 `restartRequired` and a `recovery` sentence naming the file and the service to restart.
 
-## /api/indicators   (indicator watchlist Phase 3, v2.241.0)
+## /api/indicators   (indicator watchlist Phase 3, v2.241.0; watchlist filters + window in v2.242.0)
 
 GET /api/indicators [auth: `view_log_search`] [db] — the whole page payload in ONE response:
-`{types, severities, claim, absence, indicators, hits, counts, coverage, armed, hitSummary,
-coverageNote, filters}`. Params `indicatorId`, `deviceId`, `type`, `limit`.
+`{types, severities, claim, absence, indicators, hits, counts, coverage, hitTotals, sources, armed,
+hitSummary, sourceSummary, coverageNote, filters}`. Params `indicatorId`, `deviceId`, `type`,
+`limit`, and since v2.242.0 `q`, `state`, `source`, `matched`, `indicatorLimit`, `offset`.
+⛔ **`hitTotals` AND `hitSummary` ARE SEPARATE FIELDS ON PURPOSE.** `hitTotals` is `getHitTotals` —
+ONE aggregate over the whole `indicator_hits` table, no LIMIT. `hitSummary` describes ONLY the rows
+in `hits` (the newest `limit` of them). Merging them is the substitution that put three sampled
+figures on the page's headline tiles and printed them as totals: measured 2026-12-02 over 405 hit
+rows, where the sampled answer under-reported 6 indicators / 9 firewalls / 5,512 matches.
+⛔ **THE GET EXPRESSES EVERY FILTER THE PAGE DOES, FROM THE ENGINE'S OWN VOCABULARIES.**
+`INDICATOR_STATES` and `MATCHED_FILTERS` are IMPORTED rather than respelt here — a set this route
+declared for itself would eventually refuse a value `/indicators` happily applies, or accept one the
+data layer has no predicate for.
+⛔ **WHERE THE ROUTE AND THE PAGE DELIBERATELY DIVERGE: an unrecognised value.** The PAGE applies it
+(an always-false predicate) and labels the chip, because an operator who typed one must see a
+narrowed table. The ROUTE refuses it 400 with what was received, because a programmatic caller has no
+chip to read and would take a 200 carrying an empty list for "nothing matched". Same rule, opposite
+mechanism.
+⛔ **`limit` IS THE HIT LIMIT AND THE WATCHLIST HAS ITS OWN `indicatorLimit`/`offset`, WHICH IS NOT
+COSMETIC.** One response carries BOTH lists and their ceilings differ (`MAX_HIT_LIMIT` 1000 against
+`INDICATOR_LIMIT` 500), so a single `limit` would have to clamp silently for one of them — against
+this route's own standing rule that a limit which cannot be served is REFUSED. The PAGE spells its
+window `page`/`limit` because it drives the shared `Pagination`; the expressive power is identical.
+⛔ **`offset` HAS NO UPPER BOUND AND THE ROUTE DOES NOT RESOLVE A STALE PAGE.** An offset past the
+end is an answerable question — zero rows and `total: null`, which is honest.
+`lib/engines/indicatorWindow.js` clamps a bookmarked page to the last one for the PAGE, because a
+human cannot be shown an empty table that reads as an empty watchlist; a caller asking for offset
+10,000 gets exactly the window it asked for, because silently serving a different one would leave it
+unable to tell which window it was handed.
 ⛔ **GATED ON `view_log_search`, THE SAME CAPABILITY AS `/api/logs/search` AND FOR THE SAME REASON
 rather than by analogy**: `indicator_hits` carries `src_user`, `src_ip`, `dst_ip` and the observed
 hostname (`lib/schema-grants.sql` says so in terms), so the hit list is a narrow, pre-filtered slice
@@ -365,7 +391,7 @@ one indicator to the whole fleet's hits with nothing on screen saying so. An unr
 refused rather than replaced with the default, because silently serving a different page size means
 the caller cannot tell a short page from a narrow one. An unknown `type` is named, with what was
 received.
-⛔ **THE FOUR READS CARRY THEIR OWN FAILURE** (`{ok, rows, error}` / per-figure nulls) and are
+⛔ **THE SIX READS CARRY THEIR OWN FAILURE** (`{ok, rows, error}` / per-figure nulls) and are
 returned verbatim rather than flattened — a failed read is not an empty watchlist, and this is the
 one surface where an empty answer is also the ordinary healthy state. `armed` is `'unknown'` when a
 count is null, never `'empty'`.

@@ -1348,19 +1348,58 @@ pre-migration deploy costs the section rather than the page.
 FUNCTION. This is a server component so nothing is serialised today — which is exactly how v2.120.0
 shipped a blank `/reports`.
 
-## `components/indicators/` (indicator watchlist Phase 3, v2.241.0)
+## `components/indicators/` (indicator watchlist Phase 3, v2.241.0; two components added in v2.242.0)
 
-Five files behind `/indicators`. `IndicatorTable` and `IndicatorForm` are `'use client'` (they
-mutate); `IndicatorHitList` and `IndicatorCoverageNote` are server-rendered; `indicatorRows.js` is
-pure helpers shared by both halves.
+Seven files behind `/indicators`. `IndicatorTable`, `IndicatorForm` and `IndicatorFilters` are
+`'use client'` (the first two mutate, the third navigates); `IndicatorHitList`,
+`IndicatorCoverageNote` and `IndicatorSources` are server-rendered; `indicatorRows.js` is pure
+helpers shared by both halves.
 
 | file | export | props |
 |---|---|---|
-| `IndicatorTable.js` | default `IndicatorTable` | `indicators`, `types`, `severities`, `canWrite = false` |
+| `IndicatorTable.js` | default `IndicatorTable` | `indicators`, `types`, `severities`, `canWrite = false`, `total`, `page`, `pageSize`, `pageSizes`, `searchParams`, `filtered = false`, `truncated` |
+| `IndicatorSources.js` | default `IndicatorSources` + `sourceLink` | `summary`, `claim` |
+| `IndicatorFilters.js` | default `IndicatorFilters` | `types`, `states`, `matchedFilters`, `sources`, `noSource`, `unrecognised` |
 | `IndicatorForm.js` | default `IndicatorForm` | `types`, `severities`, `onSaved`, `onCancel` |
 | `IndicatorHitList.js` | default `IndicatorHitList` + `HIT_COUNT_CAVEAT` | `hits`, `summary`, `absenceClaim` |
 | `IndicatorCoverageNote.js` | default `IndicatorCoverageNote` + `HOSTNAME_CAVEAT` / `IP_CAVEAT` / `SEPARATE_NOTE` | `coverage`, `claim` |
 | `indicatorRows.js` | `normaliseIndicatorRow`, `normaliseHitRow`, `hitAttribution`, `armedStateColor`, `indicatorExpiry`, `UNATTRIBUTED_TEXT`, `UNATTRIBUTED_REASON`, `COUNT_UNREADABLE_REASON` | — (pure) |
+
+⛔ **`IndicatorSources` IS HANDED `summariseSources`' WHOLE RESULT, NEVER ITS `.sources` ARRAY.**
+The engine honours `ok: false`; a caller passing the rows of a failed read passes `[]`, which
+summarises as a confident "no indicator has a source" and renders an empty table where the panel
+should say the grouping could not be read. An ABSENT summary is a third state again — a fault in
+SecVault's own wiring, not a statement about the list — and it says so rather than borrowing the
+grouping's sentence.
+⛔ **EACH SOURCE CELL IS A REAL `<Link>` INTO THE FILTERED LIST**, which is what makes the panel a
+collapse rather than one more thing to scroll past: 1,266 indicators as TWO rows, each opening the
+full list narrowed to that source. ⛔ A NULL source is **"Added by hand"** — what it MEANS here.
+⛔ An EMPTY-TEXT source is `not_addressable` with the reason VISIBLE on the row, not in a `title`:
+`?source=` is how this product spells "All", so such a link would clear the filter and show all
+1,266 rows while the control read as narrowed to one group. ⛔ Hueless throughout — whether a feed is
+armed is configuration, not severity, and a green chip beside a match count reads as an all-clear.
+
+⛔ **`IndicatorFilters`' DEFS MUST KEEP THE LITERAL `key: '…'` SHAPE.** `tests/urlFilters.test.js`
+extracts them with `/key:\s*'([a-zA-Z_]+)'/g` and requires every `searchParams?.X` the page reads to
+be one of them or a declared non-filter; a computed key would make the page invisible to that guard.
+The five are `q`, `type`, `state`, `source`, `matched` — ⛔ `page` and `limit` are NOT defs, because
+a chip that removes a page number navigates rather than narrows and "Clear filters" must not throw
+away the rows-per-page the operator chose. ⛔ An ACTIVE source value absent from the read is still
+rendered as a selected option, or choosing a filter would silently clear it.
+
+⛔ **`IndicatorTable` RENDERS THE SHARED `Pagination` AT THE TOP, AND THE RANGE EARNS ITS PLACE
+THERE.** "1–25 of 1,266" read BEFORE the rows is what stops twenty-five being taken for the whole
+set; after them it arrives too late. ⛔ It has **THREE** empty states, WORDED apart and not merely
+gated apart: read failed / nothing added / **filtered to zero** — the last says nothing about the
+watchlist and nothing about the fleet, because the figures above the table are unfiltered and the
+empty-watchlist wording there would put the page in contradiction with its own headline.
+⛔ `hasMore={truncated === true}` is ALWAYS a boolean, so an unreadable total still gets working
+Prev/Next instead of a dead end on the render whose count failed.
+
+⛔ **`IndicatorHitList`'s SUMMARY IS ABOUT THE ROWS LISTED BELOW IT AND SAYS SO (v2.242.0).** The
+tiles above it now carry exact whole-table figures from `getHitTotals` while this panel lists the
+newest 200 rows; two figures under one label on one screen is the defect this product spends most of
+its guards on, so the wording names its own scope and its truncation notice stays.
 
 ⛔ **`canWrite = false` IS THE DEFAULT, AND THE DEFAULT IS THE POINT.** A caller that forgets the
 prop renders the read-only table, not an Add button whose POST the route will refuse with a 403 —

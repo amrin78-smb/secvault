@@ -211,8 +211,9 @@ printed inside it, and nothing was scheduled to go back.
   carries each item's state and the SQL to re-measure; `.ai-codex/roadmap.md` is the living plan
 
 - `.ai-codex/indicator-watchlist-proposal.md` — ⛔ **PHASES 1, 2 AND 3 ARE BUILT — 1 AND 2 VERIFIED
-  ON PRODUCTION (v2.238.0, v2.239.1), 3 BUILT AND PENDING DEPLOY (v2.241.0, NOT yet verified on
-  production); `cidr` IS MEASURED AND DEFERRED (roadmap row 75); PHASES 4-5 ARE PROPOSAL ONLY.**
+  ON PRODUCTION (v2.238.0, v2.239.1), 3 DEPLOYED AND EXERCISED AGAINST PRODUCTION DATA (v2.241.0),
+  AND THAT EXERCISE FAILED IT IN TWO WAYS, BOTH FIXED IN v2.242.0 (see the block at the end of this
+  entry); `cidr` IS MEASURED AND DEFERRED (roadmap row 75); PHASES 4-5 ARE PROPOSAL ONLY.**
   ⛔ **THE "PROPOSAL ONLY" PHRASE WENT STALE IN THIS LIST SEVEN TIMES, AND THE SEVENTH WAS THIS
   ENTRY** — it read "PHASES 2-5 PROPOSAL ONLY" for two releases after Phase 2 shipped, in the entry
   whose own last sentence demanded it be corrected in the SAME commit, directly beneath six others
@@ -225,9 +226,12 @@ printed inside it, and nothing was scheduled to go back.
   again.**
   ⛔ **BUILT ≠ VERIFIED, AND THE DISTINCTION IS LOAD-BEARING FOR THIS FEATURE SPECIFICALLY.** Phase
   1's whole lesson is that a passing test proves the matcher COMPUTES and only a live hit proves it
-  is WIRED; the same applies to a surface. Phase 3 has not been opened against production, and
-  production holds **0 indicators and 0 hits**, so the first operator to use it is also the first
-  acceptance check. Do not upgrade this line to "verified" without a measurement and a date.
+  is WIRED; the same applies to a surface. ⛔ **THIS SENTENCE SAID "production holds 0 indicators and
+  0 hits" AND IT WAS STALE WITHIN A DAY**: measured 2026-12-02 production held **1,267 indicators in
+  THREE sources and 405 hit rows**, which is precisely what made v2.242.0's two defects measurable.
+  **The first real use of a surface WAS its acceptance check, and it failed it twice** — which is the
+  argument for the rule rather than against it. Do not upgrade this line to "verified" without a
+  measurement and a date.
   Verified on production 2026-11-30, not merely deployed. **Phase 1** (exact `domain` + `ip`): both
   plants fired, hostname matching reached 1 firewall and IP matching 3 in the same window, and the
   `ON DELETE RESTRICT` evidence guard refused a delete with 23503. **Phase 2** (`domain_suffix` with
@@ -270,6 +274,50 @@ printed inside it, and nothing was scheduled to go back.
   ALWAYS `null` and a test pins it**, and `ABSENCE_CLAIM` may not contain *no threats*, *clean*,
   *all clear*, *secure*, *none found*, *not present* or *safe*. Tracked as `.ai-codex/roadmap.md`
   row 71
+  ⛔ **AND THE FIRST REAL USE OF THAT SURFACE FOUND TWO DEFECTS, BOTH OF THEM A WHOLE-TABLE QUESTION
+  ANSWERED FROM A SLICE AND PRINTED AS THE WHOLE (fixed v2.242.0, roadmap row 71).** The reported
+  complaint was only that the page was "a long never ending list I need to scroll"; the scrolling was
+  the symptom and the honesty was the bug.
+  ⛔ **1. THE TABLE WAS SILENTLY TRUNCATED AT 500 OF 1,267, WITH 767 INVISIBLE.** `listIndicators`
+  has MEASURED `truncated` since it was written — it selects `limit + 1` and reports whether the
+  limit bit — and the page **never read it**. This file's own words for that shape: "a truncated list
+  looks COMPLETE, which is the more insidious failure — the operator works to the bottom and believes
+  they are finished." ⛔ **STILL LIVE**: it is keyed on the list exceeding 500, and the watchlist is
+  **1,266 rows** today. Now paginated at 25 with an EXACT total from `count(*) OVER ()`.
+  ⛔ **2. THREE OF THE FOUR HEADLINE TILES WERE TOTALS COMPUTED FROM A 200-ROW SAMPLE.** "Indicators
+  that matched", "Firewalls with a match" and "Matches recorded" came from `summariseHits` over the
+  newest 200 rows of a **405-row** `indicator_hits` table (measured 2026-12-02), where the true
+  figures were **6 indicators / 9 firewalls / 5,512 matches**. They now read `getHitTotals`, ONE
+  aggregate over the whole table. ⛔ **NOW LATENT, NOT RETIRED**: the verification plant holding 396
+  of those 405 rows was deleted from production later the same day, leaving **9 hit rows** — below the
+  200 limit — so the sample no longer bites and returns the moment matches accumulate past 200 again.
+  A fix whose defect has gone quiet is not a fix that can be removed.
+  ⛔ **THE SUBTLER FORM OF DEFECT 2 IS WHAT A TEST NOW PINS.** The two stale fixtures expressed "not
+  measured" by failing the hit LIST, so the obvious way to make them pass was to dash the tiles
+  whenever that read failed — which would claim SecVault could not read a total it read perfectly: a
+  failed read of one thing recorded as a fact about another, on the screen the fix is on. The two
+  reads are DECOUPLED and `tests/indicatorSurface.test.js` has a named test for it.
+  ⛔ **THE COLLAPSE IS A SOURCES PANEL ABOVE THE TABLE, AT THE GRAIN CURATION HAPPENS AT** — 1,266
+  indicators as **TWO** rows (`Tor Project bulk exit list` 1,265/1,265 armed, and `Added by hand`
+  1/1, which is what a NULL `source` MEANS here). Nobody manages 1,265 exit nodes individually. ⛔ It
+  is a VIEW, never a filter: each row LINKS into the full list narrowed to that source, and **there
+  is no default filter** — a filter hiding the bulk feed would be a filter reading as an all-clear.
+  ⛔ Every summary figure is computed over the UNFILTERED set and the page SAYS SO on screen when a
+  filter is narrowing the table beneath them.
+  ⛔ **AN EXACT `count(*) OVER ()` TOTAL RIDES ON A ROW, SO A PAGE PAST THE END CARRIES NO COUNT —
+  AND WIRED NAIVELY THAT RENDERS AS AN EMPTY WATCHLIST.** `listIndicators(…, {offset: 10000})` is
+  `{rows: [], total: null, truncated: false}`, so a bookmarked `?page=60` would have printed *"No
+  indicator has been added … nothing is being matched at ingest"* over 1,266 armed indicators.
+  `pageWindow` clamps to the last page and NEEDS a total, which is the chicken-and-egg:
+  `lib/engines/indicatorWindow.js` resolves it explicitly — run the requested window, and ONLY if it
+  came back empty from a non-zero offset re-read at offset 0 to learn the real total, clamp, and read
+  the page that exists, naming both pages on screen. At most THREE reads and only for a stale page
+  number; the ordinary render is ONE. ⛔ **The sentence is about the PAGE NUMBER and nothing else** —
+  the table owns the three sentences about the SET — and it may not read as an all-clear or imply
+  anything was deleted. ⛔ **A mutation that computed that sentence and never rendered it passed 193
+  of 193 tests**, which is the `getThreatCoverage`/`EmptyState title` shape again;
+  `tests/indicatorsPageWindow.test.js` is the only test in the repo that renders this page WITH a
+  query string, and it exists because of that survival
 
 ### Maintaining the index — MANDATORY
 

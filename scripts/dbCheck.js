@@ -1161,20 +1161,30 @@ const REGISTRY = [
 
   // ── Indicator watchlist, Phase 3 (v2.241.0) ─────────────────────────
   //
-  // ⛔ ONLY THE FOUR READS ARE REGISTERED. createIndicator/updateIndicator/
+  // ⛔ ONLY THE READS ARE REGISTERED. createIndicator/updateIndicator/
   // deleteIndicator write, so the statement guard would refuse them and the
   // readonly role could not execute them anyway — their SQL is covered by
   // tests/indicatorsRoute.test.js against a stub pool instead, which is weaker
   // and is stated rather than implied.
   //
-  // ⛔ ALL FOUR SWALLOW A FAILED READ into {ok:false,…} or an all-null count
-  // object carrying `error`, which is correct for a surface that must degrade to
-  // NOT MEASURED rather than throw — and it is exactly the shape
+  // ⛔ EVERY ONE OF THEM SWALLOWS A FAILED READ into {ok:false,…} or an all-null
+  // count object carrying `error`, which is correct for a surface that must
+  // degrade to NOT MEASURED rather than throw — and it is exactly the shape
   // harvestSwallowedErrors exists for. Without these entries a broken query here
   // would render as an em-dash on the page and pass every gate in the repo.
+  //
+  // ⛔ SIX SINCE v2.242.0, AND THE LIST IS HAND-MAINTAINED, WHICH IS THE WHOLE
+  // HAZARD. `listIndicatorSources` and `getHitTotals` shipped with the page's
+  // sources panel and its headline tiles and were swept by NOTHING for the hour
+  // between: this file enumerates its functions explicitly, so a read added
+  // beside an already-registered one is invisible here unless somebody adds it.
+  // `getHitTotals` is the only one of the six with no `ok` flag at all — every
+  // figure null plus an `error` string — so its spec names the figures instead.
   { mod: 'lib/engines/indicatorWatchlistData.js', fn: 'listIndicators', args: () => [{}], spec: { object: ['ok', 'rows', 'truncated'] } },
+  { mod: 'lib/engines/indicatorWatchlistData.js', fn: 'listIndicatorSources', args: () => [{}], spec: { object: ['ok', 'rows'] } },
   { mod: 'lib/engines/indicatorWatchlistData.js', fn: 'listRecentHits', args: () => [{}], spec: { object: ['ok', 'rows', 'truncated'] } },
   { mod: 'lib/engines/indicatorWatchlistData.js', fn: 'getIndicatorCounts', args: () => [{}], spec: { object: ['total', 'enabled', 'expired', 'armed'] } },
+  { mod: 'lib/engines/indicatorWatchlistData.js', fn: 'getHitTotals', args: () => [], spec: { object: ['hitRows', 'totalMatches', 'distinctIndicators', 'distinctFirewalls', 'unattributed'] } },
   { mod: 'lib/engines/indicatorWatchlistData.js', fn: 'getHitCoverage', args: () => [{}], spec: { object: [] } },
 
   // ── OS branch lifecycle (v2.229.0) ──────────────────────────────────────

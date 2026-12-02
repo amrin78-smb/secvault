@@ -376,7 +376,7 @@ outside `getLifecycleData()`'s `Promise.all`, so a server mid-deploy without `os
 loses the section rather than the page — and the failure is RENDERED, never swallowed into an empty
 table.
 
-## `app/(dashboard)/indicators/page.js` -> `/indicators` (indicator watchlist Phase 3, v2.241.0)
+## `app/(dashboard)/indicators/page.js` -> `/indicators` (indicator watchlist Phase 3, v2.241.0; paginated, filtered and collapsed by source in v2.242.0)
 
 Server component, `force-dynamic`. Nav: **Investigate → Indicators**, `requires: 'view_log_search'`.
 ⛔ The `<PageHeader title="Indicators">` is byte-equal to the nav label — `tests/pageTitles.test.js`
@@ -384,13 +384,49 @@ checks BOTH directions, so the two can never be edited apart.
 
 **Why it exists.** The watchlist matcher shipped and was production-verified in v2.238.0/v2.239.1,
 and **no operator could use it**: nothing under `app/` or `components/` touched `threat_indicators`
-or `indicator_hits`, so an indicator could only be armed by hand-written SQL, and production holds
-**0 indicators / 0 hits**. This is the read surface *plus* the minimum entry path, because a read
-surface over a list nobody can add to renders the `ABSENCE_CLAIM` for ever.
+or `indicator_hits`, so an indicator could only be armed by hand-written SQL. This is the read
+surface *plus* the minimum entry path, because a read surface over a list nobody can add to renders
+the `ABSENCE_CLAIM` for ever. ⛔ **THIS PARAGRAPH SAID "production holds 0 indicators / 0 hits" AND
+IT WAS STALE WITHIN A DAY** — measured 2026-12-02: **1,267 indicators in three sources, 405 hit
+rows**, which is what made v2.242.0's two defects measurable in the first place.
 
-Layout: `KpiRow cols={4}` — **Armed**, **Indicators that matched**, **Firewalls with a match**,
-**Matches recorded** — then `IndicatorCoverageNote`, then `IndicatorTable` (with `IndicatorForm`
-behind it), then `IndicatorHitList`.
+Layout, **in this order and the order is the argument** (v2.242.0): `PageHeader`, the error banner,
+`KpiRow cols={4}` (**Armed**, **Indicators that matched**, **Firewalls with a match**, **Matches
+recorded**), the armed-state sentence, `IndicatorCoverageNote`, then **`IndicatorSources`** under
+*"Where these indicators came from"*, then *"The watchlist"* — `IndicatorFilters`, the stale-page
+note, the filtered note, `IndicatorTable` (with `IndicatorForm` behind it) — then *"Recorded
+matches"* with `IndicatorHitList`.
+⛔ **THE SOURCES PANEL IS ABOVE THE TABLE AND THAT IS THE WHOLE POINT.** 1,266 indicators render as
+TWO rows at the grain curation actually happens at; below the table it would be one more thing to
+scroll past, which is the complaint it answers.
+
+⛔ **SEVEN READS SINCE v2.242.0** (`resolveIndicatorWindow` wrapping `listIndicators`,
+`listRecentHits`, `getIndicatorCounts`, **`getHitTotals`**, `getHitCoverage`,
+**`listIndicatorSources`**), all under one `Promise.all` and each carrying its own failure into the
+banner. ⛔ Both new reads are in the error list: a read whose failure is invisible renders as an
+em-dash and passes every gate in the repo.
+
+⛔ **THE THREE HIT TILES READ `getHitTotals`, NOT `summariseHits`, AND THAT IS DEFECT 2 OF v2.242.0.**
+They were whole-table questions answered from the newest 200 of 405 hit rows and printed as totals;
+the true figures were 6 indicators / 9 firewalls / 5,512 matches. `summariseHits` now feeds ONLY
+`IndicatorHitList`, which words its summary as being about the rows listed below it.
+⛔ **THE TWO READS ARE DECOUPLED AND A TEST PINS IT**: dashing the exact tiles because the 200-row
+hit LIST failed would claim SecVault could not read a total it read perfectly.
+
+⛔ **PAGINATED AT 25 WITH AN EXACT TOTAL, WHICH IS DEFECT 1.** The table was silently truncated at
+500 of 1,267 — `listIndicators` had always MEASURED `truncated` and the page never read it. Window
+resolution is `lib/engines/indicatorWindow.js`'s, because `count(*) OVER ()` rides on a ROW: a
+bookmarked `?page=60` past the end returns `{rows: [], total: null}` and would have rendered *"No
+indicator has been added"* over 1,266 armed indicators. It clamps to the last page and NAMES both
+pages on screen. ⛔ **`searchParams` IS READ PARAMETER BY PARAMETER** (`?.q`, `?.type`, `?.state`,
+`?.source`, `?.matched`, `?.page`, `?.limit`) rather than forwarded whole, because
+`tests/urlFilters.test.js` walks exactly those reads and a page that resolves them through a helper
+is invisible to it.
+
+⛔ **EVERY SUMMARY FIGURE IS COMPUTED OVER THE UNFILTERED SET** — the four reads behind the tiles,
+the sentence and the sources panel take no filter at all — **and the page says so on screen when a
+filter is narrowing the table beneath them.** There is no default filter: one hiding the 1,265-row
+bulk feed would be a filter reading as an all-clear.
 
 ⛔ **EVERY TILE PASSES `unmeasured` EXPLICITLY, NOT A GREY COLOUR.** `StatCard` arms its dashed
 border from the `unmeasured` prop; v2.228.12 records three callers that rendered a `NotMeasured`
@@ -415,9 +451,13 @@ table rather than a button whose call will 403.
 `describeArmedState()`. Two clocks one component apart is how an indicator renders armed in the
 table and lapsed in the summary above it.
 
-⛔ **THE FOUR READS SHARE A `Promise.all` AND EACH CARRIES ITS OWN FAILURE** rather than failing the
+⛔ **EVERY READ SHARES A `Promise.all` AND EACH CARRIES ITS OWN FAILURE** rather than failing the
 page. `armed` is `'unknown'` — never `'empty'` — when a count is null: "nobody has added an
 indicator" and "we could not read the list" are opposite facts with opposite first steps.
+
+⛔ **THE PROPS OBJECT IS DEFAULTED (`{ searchParams } = {}`)**, because a bare destructure THROWS on
+`undefined` and that is how the surface harness calls it — a page that cannot render without a query
+string cannot be rendered by anything that does not know it needs one.
 
 ⛔ **AN EMPTY HIT LIST IS NOT AN ALL-CLEAR AND THE PAGE SAYS SO IN WORDS.** `ABSENCE_CLAIM` is
 rendered, not implied, and a test rejects *no threats*, *clean*, *all clear*, *secure*, *none found*,

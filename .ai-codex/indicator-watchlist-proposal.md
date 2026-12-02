@@ -1,11 +1,11 @@
 # Indicator watchlist — match at INGEST, not at hunt time
 
-⛔ **STATUS: PHASES 1, 2 AND 3 ARE BUILT. 1 AND 2 ARE VERIFIED ON PRODUCTION (v2.238.0 and v2.239.1, 2026-11-30); PHASE 3 IS BUILT AND PENDING DEPLOY (v2.241.0, 2026-12-01) AND IS **NOT** VERIFIED ON PRODUCTION. `cidr` IS MEASURED AND DEFERRED — roadmap row 75. PHASES 4-5 ARE PROPOSAL ONLY.**
-⛔ **BUILT IS NOT VERIFIED, AND SAYING SO IS THIS FEATURE’S OWN LESSON APPLIED TO ITS SURFACE.** Phase 1 records that a passing test proves the matcher COMPUTES and only a live hit proves it is WIRED. Phase 3 has never been opened against production, production holds **0 indicators and 0 hits**, so the first operator to add an indicator is also the first acceptance check. Do not upgrade this line to "verified" without a measurement and a date beside it.
+⛔ **STATUS: PHASES 1, 2 AND 3 ARE BUILT. 1 AND 2 ARE VERIFIED ON PRODUCTION (v2.238.0 and v2.239.1, 2026-11-30); PHASE 3 SHIPPED v2.241.0 AND WAS EXERCISED AGAINST PRODUCTION DATA ON 2026-12-02, WHICH FOUND TWO DEFECTS — a silent 500-of-1,267 truncation and three headline tiles summing a 200-row sample — BOTH FIXED IN v2.242.0, WHICH IS ITSELF **NOT** YET VERIFIED ON PRODUCTION (see the v2.242.0 block under Phase 3). `cidr` IS MEASURED AND DEFERRED — roadmap row 75. PHASES 4-5 ARE PROPOSAL ONLY.**
+⛔ **BUILT IS NOT VERIFIED, AND SAYING SO IS THIS FEATURE’S OWN LESSON APPLIED TO ITS SURFACE.** Phase 1 records that a passing test proves the matcher COMPUTES and only a live hit proves it is WIRED. ⛔ **THAT LINE SAID "Phase 3 has never been opened against production, production holds 0 indicators and 0 hits" AND IT WAS STALE WITHIN A DAY.** Measured 2026-12-02: **1,267 indicators in three sources and 405 hit rows**, which is exactly what made v2.242.0's two defects measurable. **The first real use of the surface WAS its acceptance check, and it failed it twice** — so the rule is vindicated rather than refuted, and what has to be re-stated is only the date and the version it applies to. Do not upgrade this line to "verified" for v2.242.0 without a measurement and a date beside it.
 ⛔ **THIS LINE SAID "PHASES 2-5 ARE PROPOSAL ONLY" FOR TWO RELEASES AFTER PHASE 2 SHIPPED, AND SO DID ITS ENTRY IN CLAUDE.md'S INDEX — the seventh time that phrase has gone stale in that list, and the second time in a file that asks for the correction in the same commit as the ship. Corrected 2026-12-01 alongside roadmap row 74.**
 ⛔ **AND THE EIGHTH DID NOT HAPPEN: Phase 3 shipped with this status line, CLAUDE.md’s index entry, roadmap row 71 and the Phase 3 section below all corrected in the SAME commit** (v2.241.0). That is evidence about the RULE and not about anybody’s diligence — the rule is "same commit", because a sentence that needs editing by whoever ships the NEXT phase has nothing enforcing it. **When Phase 4 ships, correct all four again, together.**
 ⛔ **RETENTION NOW EXISTS** (`lib/engines/indicatorHitRetention.js`, roadmap row 74): `indicator_hits` was permanent and appeared in no retention job. It is bounded by `INDICATOR_HIT_RETENTION_DAYS` inside the daily 00:30 job, and the newest row per (indicator_id, device_id) pair is never deleted at any age.
-⛔ **PHASE 1 IS BUILT AND VERIFIED ON PRODUCTION (v2.238.0, 2026-11-30).** Deployed at 14:55 +07; both plants fired within one refresh tick (first hit 15:02:44, the tick itself). Measured over ~90 seconds: **`www.bing.com` → `url_hostname`, 84 rows / 1,438 matches / 84 distinct sources / 1 firewall**, and **`23.215.7.18` → `dst_ip`, 25 rows / 137 matches / 25 sources / 3 firewalls**. ⛔ **THE TWO MATCHERS' COVERAGE DIFFERS BY 3x ON THE SAME FLEET IN THE SAME WINDOW**, which is the measured case for never averaging them into one number. Path stripping worked on live PAN `host/path` values (`observed_value` came back bare). 0 unattributed rows. The `ON DELETE RESTRICT` evidence guard was exercised too: deleting a plant while hits existed was refused with **23503**, and the message named only `indicator_hits_indicator_id_fkey`, confirming the app-level named refusal is genuinely owed in Phase 3 — ⛔ **and it is now DELIVERED (v2.241.0): `deleteIndicator` catches that constraint BY NAME and answers 409 with a sentence saying the recorded matches are evidence that cannot be rebuilt once the raw logs expire, offering `is_enabled = false` instead. A DIFFERENT 23503 is not this case and is not dressed up as one.** Plants and all 128 hit rows removed; production holds 0 indicators and 0 hits. **When a phase ships, correct this line AND the entry in CLAUDE.md's index list in the
+⛔ **PHASE 1 IS BUILT AND VERIFIED ON PRODUCTION (v2.238.0, 2026-11-30).** Deployed at 14:55 +07; both plants fired within one refresh tick (first hit 15:02:44, the tick itself). Measured over ~90 seconds: **`www.bing.com` → `url_hostname`, 84 rows / 1,438 matches / 84 distinct sources / 1 firewall**, and **`23.215.7.18` → `dst_ip`, 25 rows / 137 matches / 25 sources / 3 firewalls**. ⛔ **THE TWO MATCHERS' COVERAGE DIFFERS BY 3x ON THE SAME FLEET IN THE SAME WINDOW**, which is the measured case for never averaging them into one number. Path stripping worked on live PAN `host/path` values (`observed_value` came back bare). 0 unattributed rows. The `ON DELETE RESTRICT` evidence guard was exercised too: deleting a plant while hits existed was refused with **23503**, and the message named only `indicator_hits_indicator_id_fkey`, confirming the app-level named refusal is genuinely owed in Phase 3 — ⛔ **and it is now DELIVERED (v2.241.0): `deleteIndicator` catches that constraint BY NAME and answers 409 with a sentence saying the recorded matches are evidence that cannot be rebuilt once the raw logs expire, offering `is_enabled = false` instead. A DIFFERENT 23503 is not this case and is not dressed up as one.** Plants and all 128 hit rows removed. ⛔ **AND THE "production holds 0 indicators and 0 hits" THAT FOLLOWED IS NO LONGER TRUE: measured 2026-12-02 it holds 1,266 indicators in TWO sources (a 1,265-entry Tor exit feed, plus `duckdns.org` added by hand) and 9 hit rows / 15 matches / 5 indicators / 3 firewalls**, after the Phase 3 verification plant and its 396 rows were deleted the same day. A figure in prose about live data is a liability with a fuse on it; this one lit in under 48 hours. **When a phase ships, correct this line AND the entry in CLAUDE.md's index list in the
 SAME commit** — that phrase has gone stale five times in that list, and every one of those entries
 records what it cost.
 
@@ -283,7 +283,7 @@ row is inserted BEFORE a genuine `ip` row and silently EVICTS it — then blames
 skipped count. And `matchEvent` carries a SECOND independent gate, so fixing `isEmpty()` alone
 leaves it returning `[]`: a fix applied to one of two gates is the v2.228.10 trap.
 
-### Phase 3 — the operator surface — ⛔ **BUILT v2.241.0, PENDING DEPLOY, NOT VERIFIED ON PRODUCTION**
+### Phase 3 — the operator surface — ⛔ **BUILT v2.241.0; EXERCISED AGAINST PRODUCTION DATA 2026-12-02 AND IT FAILED TWICE; BOTH FIXED v2.242.0**
 
 What was proposed: a hit list, per-indicator and per-firewall, with the coverage sentence above
 rendered rather than implied.
@@ -387,6 +387,96 @@ retention protection) is unaffected by this phase and is still owed.
 - **No retro sweep.** That is Phase 4, and the sweep is where "49 of 51 days are unmeasured" has to
   be said out loud.
 - **No scope-awareness.** Stated above; `blocked` is the honest intermediate state.
+
+#### ⛔ v2.242.0 — what the first real use of the surface found
+
+The reported complaint was *"The indicator page is a long never ending list i need to scroll. Not
+efficient. Either we collapse or find a better way to show it."* The scrolling was the symptom.
+Behind it were TWO defects of the same shape — **a whole-table question answered from a slice and
+printed as the whole** — which is the shape this product spends most of its guards on, found on the
+feature whose entire output is whether something is being watched.
+
+⛔ **RECORDED WITH THE FIGURES MEASURED AT THE TIME EACH WAS FOUND.** The Phase 3 verification plant
+(`199.232.214.172`, source `SecVault verification`, 396 hit rows) was deleted from production later
+the same day with the user's approval, so today's figures are much smaller. Reading the defects
+against today's numbers would make both look like they were never real.
+
+| | measured 2026-12-02, when found | production after the plant was removed |
+|---|---|---|
+| `threat_indicators` | **1,267** in THREE sources | **1,266** in TWO sources |
+| `indicator_hits` | **405 rows / 5,512 matches / 6 indicators / 9 firewalls** | **9 rows / 15 matches / 5 indicators / 3 firewalls** |
+| `matched_field` split | `dst_ip` dominant (the plant) | `src_ip` 8 rows / 14 matches / 4 indicators · `url_hostname` 1 row / 1 match / 1 indicator · **`dst_ip` ZERO** |
+
+⛔ **THE LAST ROW IS A REAL STATEMENT ABOUT THIS FLEET, NOT BOOKKEEPING.** Every remaining match
+arrives on `src_ip` or `url_hostname`; `dst_ip` was entirely the plant. That is the measured case
+for showing the by-matched-field breakdown rather than one match count, and it is also why `cidr`
+(roadmap row 75) was refused on a `dst_ip` row budget that no longer has any live rows behind it.
+
+**Defect 1 — the table was silently truncated at 500 of 1,267, with 767 invisible.**
+`listIndicators` has MEASURED `truncated` since it was written (it selects `limit + 1` and reports
+whether the limit bit) and the page **never read it**. CLAUDE.md: *"a truncated list looks COMPLETE,
+which is the more insidious failure — the operator works to the bottom and believes they are
+finished."* ⛔ **STILL LIVE TODAY** — it is keyed on the list exceeding 500 and the watchlist is
+1,266 rows. Now paginated at 25 through the SHARED `components/ui/Pagination.js`, with an EXACT
+total from `count(*) OVER ()` on the same statement as the rows, so the count and the rows can never
+disagree.
+
+**Defect 2 — three of the four headline tiles were totals computed from a 200-row sample.**
+"Indicators that matched", "Firewalls with a match" and "Matches recorded" were fed
+`summariseHits(hitRead)` — the newest 200 rows of a 405-row table — and printed as whole-table
+totals. They now read `getHitTotals`, ONE aggregate over the whole table with no LIMIT.
+⛔ **NOW LATENT, NOT RETIRED.** With 9 hit rows the 200 limit no longer bites, and it returns the
+moment matches accumulate past 200 again — which on a 1,265-entry Tor exit feed is a matter of time.
+It only ever UNDER-reported, which on this surface is the direction that reads as an all-clear.
+⛔ **THE SUBTLER FORM IS PINNED BY A TEST.** Two fixtures in `tests/indicatorSurface.test.js`
+expressed "not measured" by failing the hit LIST, because that WAS the tiles' only source; the
+obvious way to make them pass again was to dash the tiles whenever that read failed. That is a
+failed read of one thing recorded as a fact about another — defect 2 wearing the fix's clothes — so
+the two reads are DECOUPLED and a named test (*"AN UNREADABLE HIT LIST DOES NOT DASH THE EXACT
+TOTALS"*) goes red on either recoupling.
+
+**The collapse: a sources panel ABOVE the table.** One row per `source`, which is the grain curation
+actually happens at — nobody manages 1,265 Tor exit nodes individually, they manage "the Tor exit
+list" as a set. 1,266 indicators render as TWO rows. ⛔ **It is a VIEW, never a filter**: each row
+LINKS into the full list narrowed to that source, and there is **no default filter at all**, because
+a filter hiding the bulk feed would be a filter reading as an all-clear. ⛔ A NULL `source` is
+**"Added by hand"**, which is what it MEANS here (the operator typed it into the form) — production
+has exactly one, `duckdns.org`. ⛔ A source recorded as EMPTY TEXT is `not_addressable` and says so
+on the row: `?source=` is how this product spells "All", so a link carrying it would clear the
+filter and show all 1,266 rows while the control read as narrowed to one group.
+
+**Filters, and the rule they must not break.** `q` / `type` / `state` / `source` / `matched`, on the
+shared `FilterBar` + `useFilterNav` (merge-never-rebuild). ⛔ Every summary figure is computed over
+the UNFILTERED set — `getIndicatorCounts`, `getHitTotals`, `getHitCoverage` and
+`listIndicatorSources` take no filter at all — and the page SAYS SO on screen when a filter is
+narrowing the table beneath them. ⛔ An unrecognised value is APPLIED (an always-false predicate)
+and labelled on the page, and REFUSED with a 400 by the API: a human needs a narrowed table and a
+chip they can read, a programmatic caller has no chip and would read a 200 with an empty list as
+"nothing matched". ⛔ `q` escapes `\`, `%` and `_` with `ESCAPE '\'` — an unescaped `%` typed by an
+operator silently WIDENS the filter while appearing to narrow it.
+
+⛔ **AN EXACT `count(*) OVER ()` RIDES ON A ROW, SO A PAGE PAST THE END CARRIES NO COUNT.** Measured:
+`listIndicators(pool, {limit: 25, offset: 10000})` returns `{rows: [], total: null, truncated:
+false}`, so a bookmarked `?page=60` wired naively prints *"No indicator has been added … nothing is
+being matched at ingest"* over 1,266 armed indicators. `pageWindow` clamps a stale page to the last
+one and NEEDS a total — the chicken-and-egg — so `lib/engines/indicatorWindow.js` resolves it
+explicitly: run the requested window; ONLY if it comes back empty from a non-zero offset, re-read at
+offset 0 to learn the real total, clamp, and read the page that exists, naming both pages on screen.
+At most THREE reads and only for a stale page number; the ordinary render is ONE.
+⛔ **The sentence is about the PAGE NUMBER and nothing else** — the table owns the three sentences
+about the SET (unreadable / nothing added / filtered to nothing) — it may not read as an all-clear,
+and it says nothing was deleted, because the ordinary cause is the reader's own bookmark.
+⛔ **A MUTATION THAT COMPUTED THAT SENTENCE AND NEVER RENDERED IT PASSED 193 OF 193 TESTS.** That is
+the `getThreatCoverage()`-awaited-into-an-unread-variable shape, and it is why
+`tests/indicatorsPageWindow.test.js` exists: the only test in the repo that renders this page WITH a
+query string, with a `listIndicators` stub that HONOURS the window it is handed.
+
+⛔ **WHAT STILL IS NOT VERIFIED ON PRODUCTION.** The surface was exercised against production DATA,
+which is what made both defects measurable — but v2.242.0 itself has not been opened against
+production, and the two defect figures above were taken from the version BEFORE it. **Do not upgrade
+this file's status line to "verified" for v2.242.0 without a measurement and a date.** The first
+thing to check is the one thing no test can prove: that the pager, the sources panel and the stale-page
+sentence render against 1,266 real rows.
 
 ### Phase 4 — the retro sweep, as a real job
 What was hand-run and abandoned on 2026-11-27 becomes a `background_jobs` type (that table already

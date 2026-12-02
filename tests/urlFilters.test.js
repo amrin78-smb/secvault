@@ -333,6 +333,16 @@ describe('⛔ every parameter an adopting page reads is a declared filter or a d
     // NOTHING — the guard reports four green pages and says nothing about
     // the one that was just written.
     { page: 'app/(dashboard)/compliance/controls/page.js', defs: 'components/compliance/ControlsFilters.js' },
+    // ⛔ ADDED WITH THE FILTERS THEMSELVES (v2.242.0), for the reason the note
+    // above gives. `/indicators` names each parameter it honours
+    // (`searchParams?.q`, `?.type`, `?.state`, `?.source`, `?.matched`, plus the
+    // declared non-filters `page` and `limit`) rather than forwarding the whole
+    // `searchParams` object into its resolver — which it could have done, and
+    // which would have left this walk finding ZERO reads on the page and
+    // reporting it green. A page covered by nothing is bad; a page that LOOKS
+    // covered and is not is worse, and `reads.length > 0` below is what refuses
+    // the second shape.
+    { page: 'app/(dashboard)/indicators/page.js', defs: 'components/indicators/IndicatorFilters.js' },
   ];
 
   const read = (rel) => stripComments(

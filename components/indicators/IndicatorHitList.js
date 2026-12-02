@@ -24,6 +24,19 @@
 // idempotent under a spool replay, by exactly as much as the replay duplicates
 // rows in `syslog_events` itself — which is already the documented behaviour
 // there. The footnote says so rather than the column implying precision.
+//
+// ⛔ EVERY FIGURE IN THIS PANEL IS ABOUT THE ROWS LISTED, AND SINCE v2.242.0 IT
+// SAYS SO IN WORDS. The headline tiles above it now carry EXACT whole-table
+// figures from `getHitTotals` — one aggregate over all of `indicator_hits`,
+// never a sample — while this panel lists the newest `listRecentHits` page and
+// summarises THOSE. Measured on production 2026-12-02: the tiles used to be fed
+// `summariseHits` over the newest 200 of 404 hit rows and printed as totals,
+// under-reporting 5,511 matches as a sample's worth. With that fixed, the two
+// sets of numbers sit on ONE SCREEN over the same subject — and two figures for
+// one label is the defect this product spends most of its guards on. So the
+// scope line below is not a caption, it is the thing that keeps the panel
+// honest: this list and its footnotes describe the rows shown, the tiles
+// describe the table.
 
 import Table from '../ui/Table';
 import Badge from '../ui/Badge';
@@ -143,6 +156,17 @@ export default function IndicatorHitList({ hits, summary, absenceClaim }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)' }}>
+      {/* ⛔ THE SCOPE OF EVERY NUMBER BELOW, STATED BEFORE ANY OF THEM. The
+          tiles at the top of the page count the WHOLE of `indicator_hits`; this
+          panel counts the rows on screen. Without this line the two disagree in
+          plain sight and a reader has no way to tell which is which — and the
+          one that reads as the fleet's answer would be the sample. */}
+      <p style={FOOTNOTE_STYLE}>
+        The {rows.length} most recent recorded matches, newest first. Every figure
+        in this panel — the match counts in the table and the footnotes beneath
+        it — describes these {rows.length} rows and nothing more. The totals at the
+        top of the page are counted over every recorded match.
+      </p>
       {truncated === true && (
         <p style={{ ...FOOTNOTE_STYLE, color: 'var(--tint-warn-fg)' }}>
           ⚠ This list is cut short at {rows.length} rows. There are more recorded
@@ -248,24 +272,30 @@ export default function IndicatorHitList({ hits, summary, absenceClaim }) {
           this codebase's signature bug aimed at the one count on this panel that
           names a firewall nobody owns. */}
       {unattributed !== undefined && unattributed !== null && unattributed > 0 && (
+        // ⛔ "OF THE ROWS LISTED", NOT "OF THESE MATCHES". `summariseHits` reads
+        // the page this panel renders, so this is a count over a SAMPLE while
+        // the tiles above carry the whole table's `unattributed` figure. The old
+        // wording was ambiguous enough to be read as the fleet's answer, which
+        // is the one reading that would be wrong.
         <p style={FOOTNOTE_STYLE}>
-          {unattributed} of these matches are not attributed to a managed
+          {unattributed} of the rows listed here are not attributed to a managed
           firewall. They are real observations from a sender that is not in the
-          inventory, and they are counted here rather than dropped.
+          inventory, and they are counted rather than dropped. This is a count
+          over the rows shown, not over every recorded match.
         </p>
       )}
       {unattributed === null && (
         <p style={FOOTNOTE_STYLE}>
           <NotMeasured
             reason={
-              'How many of these matches belong to no managed firewall could not '
-              + 'be computed, because at least one row could not be read. It is '
-              + 'not zero.'
+              'How many of the rows listed here belong to no managed firewall '
+              + 'could not be computed, because at least one of them could not be '
+              + 'read. It is not zero.'
             }
             text="Unattributed matches not counted"
           />{' '}
-          — this is a gap in SecVault’s read of these rows, not a statement
-          that every match belongs to a known firewall.
+          — this is a gap in SecVault’s read of the rows listed here, not a
+          statement that every recorded match belongs to a known firewall.
         </p>
       )}
       <p style={FOOTNOTE_STYLE}>{HIT_COUNT_CAVEAT}</p>

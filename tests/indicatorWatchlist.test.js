@@ -43,12 +43,31 @@ const {
   SEVERITIES,
   WATCHLIST_CLAIM,
   ABSENCE_CLAIM,
+  INDICATOR_STATES,
+  MATCHED_FILTERS,
+  NO_SOURCE,
+  BULK_SOURCE_MIN,
+  INDICATOR_PAGE_SIZE,
+  INDICATOR_PAGE_SIZES,
+  INDICATOR_FILTER_KEYS,
   validateIndicatorInput,
   describeArmedState,
   summariseHits,
   coverageNote,
   deleteRefusal,
+  resolveIndicatorQuery,
+  summariseSources,
+  describeSourceGroup,
 } = require('../lib/engines/indicatorWatchlist');
+
+// ⛔ THE SHARED PAGER AND THE SHARED QUERY ARITHMETIC ARE DRIVEN, NOT SCRAPED.
+// Asserting that the engine's source mentions `resolvePage` is satisfied by the
+// import line — the `useFocusTrap`-satisfied-by-an-import failure this repo
+// records twice. What is asserted below is that the engine's answers EQUAL
+// these functions' answers over a grid, which a second local `parseInt` could
+// not survive.
+const { resolvePage, resolvePageSize, MAX_PAGE_SIZE } = require('../lib/pagination');
+const { NON_FILTER_PARAMS, mergeFilterQuery } = require('../lib/urlFilters');
 
 const {
   INDICATOR_TYPES,
@@ -125,6 +144,21 @@ function label(value) {
   }
   return `${typeof value} ${String(value)}`;
 }
+
+/**
+ * The all-clear vocabulary this surface may never print.
+ *
+ * ⛔ ONE LIST, ASSERTED AGAINST EVERY SENTENCE THAT COULD READ AS AN ABSENCE.
+ * It was local to the ABSENCE_CLAIM group until `describeSourceGroup` arrived
+ * with a per-source sentence that answers the same question one grain down
+ * ("has this feed matched anything"). A second copy of the list is the shape of
+ * duplication this repo has watched drift every time: the copy that loses a
+ * word is the one guarding the newer sentence, which is the one nobody has read
+ * yet.
+ */
+const ABSENCE_BANNED = [
+  'no threats', 'clean', 'all clear', 'secure', 'none found', 'not present', 'safe',
+];
 
 // ──────────────────────────────────────────────────────────────────────────
 describe('INDICATOR_TYPE_META is derived from the matcher, never hand-typed', () => {
@@ -317,8 +351,7 @@ describe('SEVERITIES', () => {
 describe('the two claims this surface is allowed to make', () => {
   // ⛔ EACH BANNED WORDING GETS ITS OWN ASSERTION, so a failure names the one
   // that crept in rather than reporting that "a word" did.
-  const BANNED = ['no threats', 'clean', 'all clear', 'secure', 'none found', 'not present', 'safe'];
-  for (const word of BANNED) {
+  for (const word of ABSENCE_BANNED) {
     it(`⛔ ABSENCE_CLAIM does not contain "${word}"`, () => {
       assert.equal(
         ABSENCE_CLAIM.toLowerCase().includes(word),
@@ -1270,6 +1303,673 @@ describe('deleteRefusal', () => {
 });
 
 // ──────────────────────────────────────────────────────────────────────────
+// ──────────────────────────────────────────────────────────────────────────
+describe('the filter vocabulary and the page size', () => {
+  it('INDICATOR_STATES and MATCHED_FILTERS are exactly the values the data layer answers', () => {
+    assert.deepEqual(INDICATOR_STATES, ['armed', 'disabled', 'expired']);
+    assert.deepEqual(MATCHED_FILTERS, ['matched', 'unmatched']);
+    // No duplicates, so an unrecognised value cannot be accidentally recognised
+    // by a second spelling of the same member.
+    assert.equal(new Set(INDICATOR_STATES).size, INDICATOR_STATES.length);
+    assert.equal(new Set(MATCHED_FILTERS).size, MATCHED_FILTERS.length);
+  });
+
+  it('⛔ the state filter is NOT describeArmedState’s state vocabulary', () => {
+    // Those two sets answer different questions at different grains, and
+    // offering `?state=unknown` would put a fact about the READ into a row
+    // predicate. `empty`/`unknown` are not row states.
+    for (const notAState of ['empty', 'unknown', 'none_armed']) {
+      assert.equal(INDICATOR_STATES.includes(notAState), false, notAState);
+    }
+  });
+
+  it('⛔ every offered page size is REACHABLE through the shared resolver', () => {
+    // The real property, and the reason the two numbers are not restated here:
+    // `resolvePageSize` clamps at its own MAX_PAGE_SIZE, so an offered size
+    // above that ceiling would render a link that silently resolves to a
+    // DIFFERENT size — a control whose largest option does not do what it says.
+    for (const size of INDICATOR_PAGE_SIZES) {
+      assert.equal(
+        resolvePageSize(String(size), INDICATOR_PAGE_SIZE), size,
+        `page size ${size} does not survive resolvePageSize (ceiling ${MAX_PAGE_SIZE})`,
+      );
+    }
+  });
+
+  it('the page-size list is ascending, unique, and contains the default', () => {
+    assert.ok(INDICATOR_PAGE_SIZES.includes(INDICATOR_PAGE_SIZE), 'the default must be offerable');
+    assert.equal(new Set(INDICATOR_PAGE_SIZES).size, INDICATOR_PAGE_SIZES.length);
+    for (let i = 1; i < INDICATOR_PAGE_SIZES.length; i += 1) {
+      assert.ok(INDICATOR_PAGE_SIZES[i] > INDICATOR_PAGE_SIZES[i - 1], 'ascending');
+    }
+    for (const n of INDICATOR_PAGE_SIZES) {
+      assert.ok(Number.isSafeInteger(n) && n >= 1, `${n} is a usable page size`);
+    }
+  });
+
+  it('⛔ NO_SOURCE SURVIVES the shared query merger — an empty value would not', () => {
+    // The sentinel exists because `mergeFilterQuery` DELETES an empty value
+    // ("All" in a select is the absence of a filter). Driven rather than
+    // reasoned about: if NO_SOURCE were '' or null, the one group an operator
+    // most wants to isolate would be unreachable from the sources panel.
+    const qs = mergeFilterQuery('', { source: NO_SOURCE });
+    assert.equal(new URLSearchParams(qs).get('source'), NO_SOURCE);
+    assert.notEqual(NO_SOURCE, '');
+    assert.equal(typeof NO_SOURCE, 'string');
+    // And it must not look like a feed name a publisher would choose, or it
+    // would silently swap one group's rows for another's.
+    assert.match(NO_SOURCE, /^__.*__$/);
+  });
+
+  it('⛔ the filter keys are filters, and `page`/`limit` are not', () => {
+    assert.deepEqual(INDICATOR_FILTER_KEYS, ['q', 'type', 'state', 'source', 'matched']);
+    for (const key of INDICATOR_FILTER_KEYS) {
+      assert.equal(
+        NON_FILTER_PARAMS.has(key), false,
+        `${key} is declared a non-filter in lib/urlFilters.js, so it can never render as a chip`,
+      );
+    }
+    // The other half, from the shared registry rather than from a literal here.
+    for (const key of ['page', 'limit']) {
+      assert.ok(NON_FILTER_PARAMS.has(key), `${key} must stay a non-filter`);
+      assert.equal(INDICATOR_FILTER_KEYS.includes(key), false);
+    }
+  });
+
+  it('BULK_SOURCE_MIN is a usable positive integer', () => {
+    // It is a STATED JUDGEMENT (see the engine): on production the three groups
+    // are 1,265 / 1 / 1, so nothing in the data chooses the number and no test
+    // can derive it. What is pinned is that it cannot be 0 or 1 — at 1 every
+    // source would be a "bulk feed", which is the wording the flag exists to
+    // avoid.
+    assert.ok(Number.isSafeInteger(BULK_SOURCE_MIN) && BULK_SOURCE_MIN >= 2);
+  });
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+describe('resolveIndicatorQuery', () => {
+  it('⛔ nothing in the URL is NO FILTER — never a filter whose value is nothing', () => {
+    for (const sp of [null, undefined, {}, hostile(), 'not an object', 42]) {
+      const r = resolveIndicatorQuery(sp);
+      assert.deepEqual(
+        [r.q, r.type, r.state, r.source, r.matched], [null, null, null, null, null], label(sp),
+      );
+      assert.equal(r.appliedCount, 0, label(sp));
+      assert.equal(r.filtered, false, label(sp));
+      assert.deepEqual(r.unrecognised, [], label(sp));
+      assert.equal(r.page, 1);
+      assert.equal(r.pageSize, INDICATOR_PAGE_SIZE);
+    }
+  });
+
+  it('⛔ AN EMPTY VALUE IS ABSENT FOR EVERY KEY — "All" in a select must not match NOTHING', () => {
+    // `?state=` is exactly what a <select> on "All" produces, and
+    // `mergeFilterQuery` deletes an empty value for that reason. Reading it as
+    // an unrecognised filter would apply an always-false predicate and empty
+    // the table while appearing to widen it.
+    for (const key of INDICATOR_FILTER_KEYS) {
+      for (const empty of ['', '   ', '\t', ['']]) {
+        const r = resolveIndicatorQuery({ [key]: empty });
+        assert.equal(r[key], null, `${key}=${label(empty)}`);
+        assert.equal(r.appliedCount, 0, `${key}=${label(empty)} must not count as applied`);
+        assert.equal(r.filtered, false);
+        assert.deepEqual(r.unrecognised, [], 'an absent filter is not an unrecognised one');
+      }
+    }
+  });
+
+  it('a recognised value for each key is kept and counted', () => {
+    const r = resolveIndicatorQuery({
+      q: 'duckdns', type: INDICATOR_TYPE_META[0].type, state: 'armed',
+      source: 'Tor Project bulk exit list', matched: 'matched',
+    });
+    assert.equal(r.q, 'duckdns');
+    assert.equal(r.type, INDICATOR_TYPE_META[0].type);
+    assert.equal(r.state, 'armed');
+    assert.equal(r.source, 'Tor Project bulk exit list');
+    assert.equal(r.matched, 'matched');
+    assert.deepEqual(r.unrecognised, []);
+    assert.equal(r.appliedCount, 5);
+    assert.equal(r.filtered, true);
+  });
+
+  it('every member of each vocabulary is recognised — the whole set, not a sample', () => {
+    for (const state of INDICATOR_STATES) {
+      assert.deepEqual(resolveIndicatorQuery({ state }).unrecognised, [], state);
+    }
+    for (const matched of MATCHED_FILTERS) {
+      assert.deepEqual(resolveIndicatorQuery({ matched }).unrecognised, [], matched);
+    }
+    for (const m of INDICATOR_TYPE_META) {
+      assert.deepEqual(resolveIndicatorQuery({ type: m.type }).unrecognised, [], m.type);
+    }
+  });
+
+  it('⛔ AN UNRECOGNISED VALUE IS KEPT, APPLIED AND REPORTED — never dropped', () => {
+    // A dropped filter returns the WHOLE list looking as though it had been
+    // narrowed. `filtered` must be true as well, because that is what makes the
+    // page render "No indicator matches these filters" rather than the
+    // empty-watchlist sentence.
+    const cases = [
+      ['type', 'cidr'],
+      ['type', 'DOMAIN'],
+      ['state', 'bogus'],
+      ['state', 'ARMED'],
+      ['state', ' armed '],
+      ['matched', 'yes'],
+      ['matched', 'unmatche'],
+    ];
+    for (const [key, value] of cases) {
+      const r = resolveIndicatorQuery({ [key]: value });
+      assert.equal(r[key], value, `${key}=${value} must come back VERBATIM`);
+      assert.deepEqual(r.unrecognised, [key], `${key}=${value} must be reported`);
+      assert.equal(r.appliedCount, 1, `${key}=${value} is still an applied filter`);
+      assert.equal(r.filtered, true);
+    }
+  });
+
+  it('⛔ A WHITESPACE-ONLY SEARCH IS ABSENT FOR EVERY PURPOSE — value AND count', () => {
+    // ⛔ BOTH HALVES, IN ONE ASSERTION, BECAUSE EITHER ALONE WOULD STAY GREEN
+    // OVER THE DEFECT. `q: ''` with `appliedCount: 1` is a chip the FilterBar
+    // renders and a "Clear filters" link it offers over a table nothing has
+    // narrowed — `dHours`, `cols` and the redirect params, a fourth time — and
+    // agent C picks its "no indicator matches these filters" empty state off
+    // `filtered`, so a phantom filter there replaces the empty-watchlist
+    // sentence with one about filters nobody applied.
+    for (const raw of ['  ', '\t', '\n', ' \t ', ['  '], '']) {
+      const r = resolveIndicatorQuery({ q: raw });
+      assert.equal(r.q, null, `q=${label(raw)} must be absent, not an empty search term`);
+      assert.equal(r.appliedCount, 0, `q=${label(raw)} must not be COUNTED as a filter`);
+      assert.equal(r.filtered, false, `q=${label(raw)} must not make the table read as filtered`);
+      assert.deepEqual(r.unrecognised, []);
+    }
+    // And the trimmed form is what is APPLIED, so the chip, the count and the
+    // predicate are one value: a real term still counts, once.
+    const real = resolveIndicatorQuery({ q: '  tor  ' });
+    assert.equal(real.q, 'tor');
+    assert.equal(real.appliedCount, 1);
+    assert.equal(real.filtered, true);
+  });
+
+  it('⛔ an enum value is NOT trimmed, and that is not the same decision as `q`', () => {
+    // `q` is a substring search where surrounding space changes what matches.
+    // An enum is compared exactly, so a stray space is reported rather than
+    // silently repaired — a silent repair is a second opinion about what the
+    // operator meant.
+    assert.equal(resolveIndicatorQuery({ q: '  evil.com  ' }).q, 'evil.com');
+    assert.equal(resolveIndicatorQuery({ state: ' armed' }).state, ' armed');
+    assert.deepEqual(resolveIndicatorQuery({ state: ' armed' }).unrecognised, ['state']);
+  });
+
+  it('several unrecognised values are all reported, in key order', () => {
+    const r = resolveIndicatorQuery({ type: 'nope', state: 'nope', matched: 'nope' });
+    assert.deepEqual(r.unrecognised, ['type', 'state', 'matched']);
+    assert.equal(r.appliedCount, 3);
+  });
+
+  it('⛔ `q` and `source` can NEVER be unrecognised', () => {
+    // The set of sources is whatever a publisher wrote into the column and the
+    // set of search terms is unbounded. A source matching no row is an empty
+    // FILTERED table, which is a different sentence from an unrecognised value.
+    for (const source of ['no such feed', NO_SOURCE, '%', '__none__x', 'NULL']) {
+      const r = resolveIndicatorQuery({ source });
+      assert.equal(r.source, source);
+      assert.deepEqual(r.unrecognised, [], source);
+      assert.equal(r.filtered, true);
+    }
+    assert.deepEqual(resolveIndicatorQuery({ q: '%_\\' }).unrecognised, []);
+  });
+
+  it('⛔ a repeated param takes the FIRST, exactly as resolvePage does', () => {
+    const r = resolveIndicatorQuery({
+      state: ['armed', 'expired'], q: ['tor', 'nope'], type: [], matched: ['matched'],
+    });
+    assert.equal(r.state, 'armed');
+    assert.equal(r.q, 'tor');
+    assert.equal(r.type, null, 'an empty array carries no value');
+    assert.equal(r.matched, 'matched');
+    assert.equal(r.appliedCount, 3);
+  });
+
+  it('⛔ paging comes from lib/pagination.js and is never re-derived', () => {
+    // Driven against the real functions over a grid, so a local `parseInt`
+    // (which would answer NaN, 0 and '2x' differently) could not survive.
+    const raws = [undefined, null, '', '1', '3', '40', '0', '-2', 'abc', '2.7', '1e3',
+      ['7', '9'], '99999', 1, true, {}];
+    for (const raw of raws) {
+      assert.equal(
+        resolveIndicatorQuery({ page: raw }).page, resolvePage(raw),
+        `page=${label(raw)} disagrees with the shared resolver`,
+      );
+      assert.equal(
+        resolveIndicatorQuery({ limit: raw }).pageSize,
+        resolvePageSize(raw, INDICATOR_PAGE_SIZE),
+        `limit=${label(raw)} disagrees with the shared resolver`,
+      );
+    }
+  });
+
+  it('an absent or unusable page/limit lands on page 1 at the default size', () => {
+    for (const raw of [undefined, '', 'abc', '0', '-5']) {
+      assert.equal(resolveIndicatorQuery({ page: raw }).page, 1, label(raw));
+      assert.equal(resolveIndicatorQuery({ limit: raw }).pageSize, INDICATOR_PAGE_SIZE, label(raw));
+    }
+    assert.equal(resolveIndicatorQuery({ limit: '200' }).pageSize, 200);
+    assert.equal(resolveIndicatorQuery({ limit: '99999' }).pageSize, MAX_PAGE_SIZE);
+  });
+
+  it('⛔ `page` and `limit` are not filters and never raise appliedCount', () => {
+    const r = resolveIndicatorQuery({ page: '4', limit: '100' });
+    assert.equal(r.appliedCount, 0);
+    assert.equal(r.filtered, false, 'a page number has not narrowed anything');
+  });
+
+  it('`filtered` is exactly `appliedCount > 0`, over a grid', () => {
+    const grid = [
+      {}, { q: 'a' }, { type: 'x' }, { state: 'armed' }, { source: NO_SOURCE },
+      { matched: 'unmatched' }, { q: 'a', state: 'armed' },
+      { q: '', state: '' }, { page: '2' }, { limit: '50' },
+    ];
+    for (const sp of grid) {
+      const r = resolveIndicatorQuery(sp);
+      assert.equal(r.filtered, r.appliedCount > 0, label(sp));
+    }
+  });
+
+  it('⛔ does not mutate or depend on mutating what it was handed', () => {
+    const sp = Object.freeze({ q: '  tor  ', state: 'armed', page: '3' });
+    const r = resolveIndicatorQuery(sp);
+    assert.equal(r.q, 'tor');
+    assert.deepEqual(Object.keys(sp), ['q', 'state', 'page']);
+    assert.deepEqual(resolveIndicatorQuery(sp), r, 'identical input, identical answer');
+  });
+
+  it('⛔ a value a query string cannot carry is read as absent, and that is stated', () => {
+    // The one place this function widens rather than narrows. `'[object
+    // Object]'` is a filter value nobody typed, and printing it back at an
+    // operator as the filter they chose is worse than ignoring a caller's
+    // mistake. A NUMBER is carried through, because `?limit=` aside, a numeric
+    // filter value is reachable from a hand-written URL.
+    assert.equal(resolveIndicatorQuery({ state: {} }).state, null);
+    assert.equal(resolveIndicatorQuery({ state: () => 'armed' }).state, null);
+    assert.equal(resolveIndicatorQuery({ source: 12 }).source, '12');
+    assert.deepEqual(resolveIndicatorQuery({ state: 3 }).unrecognised, ['state']);
+  });
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+describe('summariseSources', () => {
+  // The production shape, measured 2026-12-02: 1,267 indicators in three groups.
+  const TOR = {
+    source: 'Tor Project bulk exit list', indicators: '1265', armed: '1265', disabled: '0',
+    expired: '0', matchedIndicators: '4', hitRows: '8', totalMatches: '14',
+    distinctFirewalls: '2', lastSeenAt: '2026-11-30T10:00:00.000Z',
+  };
+  const VERIFY = {
+    source: 'SecVault verification', indicators: '1', armed: '0', disabled: '0', expired: '1',
+    matchedIndicators: '1', hitRows: '396', totalMatches: '5497', distinctFirewalls: '9',
+    lastSeenAt: '2026-11-30T09:00:00.000Z',
+  };
+  const BY_HAND = {
+    source: null, indicators: '1', armed: '1', disabled: '0', expired: '0',
+    matchedIndicators: '0', hitRows: '0', totalMatches: '0', distinctFirewalls: '0',
+    lastSeenAt: null,
+  };
+
+  it('⛔ A FAILED READ REFUSES EVERY FIGURE — never a confident zero', () => {
+    for (const bad of [null, undefined, 'rows', 42, { ok: false, rows: [] },
+      { ok: false, rows: [TOR] }, {}, hostile()]) {
+      const s = summariseSources(bad);
+      assert.equal(s.unreadable, true, label(bad));
+      assert.deepEqual(s.sources, [], label(bad));
+      for (const key of ['sourceCount', 'bulkCount', 'handCount', 'indicators', 'armed']) {
+        assert.equal(s[key], null, `${key} on ${label(bad)}`);
+      }
+    }
+  });
+
+  it('⛔ `[]` ON A SUCCESSFUL READ IS A MEASURED ZERO, not a failed one', () => {
+    // "No indicator has a source" is a real answer about curation; the surface
+    // renders its EmptyState on `unreadable`, so conflating the two would hide
+    // a measurement behind a fault.
+    for (const empty of [[], { ok: true, rows: [] }, { rows: [] }]) {
+      const s = summariseSources(empty);
+      assert.equal(s.unreadable, false, label(empty));
+      assert.equal(s.sourceCount, 0);
+      assert.equal(s.indicators, 0);
+      assert.equal(s.armed, 0);
+      assert.equal(s.bulkCount, 0);
+      assert.equal(s.handCount, 0);
+      assert.equal(s.partial, false);
+    }
+  });
+
+  it('sums the production shape exactly, from pg’s BIGINT strings', () => {
+    const s = summariseSources([TOR, VERIFY, BY_HAND]);
+    assert.equal(s.sourceCount, 3);
+    assert.equal(s.indicators, 1267, 'the measured fleet total');
+    assert.equal(s.armed, 1266);
+    assert.equal(s.bulkCount, 1, 'one bulk feed');
+    assert.equal(s.handCount, 2);
+    assert.equal(s.unreadable, false);
+    assert.equal(s.partial, false);
+    // The data layer's whole result is accepted, not only its rows.
+    assert.deepEqual(summariseSources({ ok: true, rows: [TOR, VERIFY, BY_HAND] }), s);
+  });
+
+  it('⛔ ONE UNREADABLE MEMBER MAKES THE TOTAL null, NEVER A SHORT TOTAL', () => {
+    // 1,002 presented as the fleet total is a confident wrong number: the
+    // operator either believes they are watching less than they are, or never
+    // asks where the rest went. The OTHER rows keep their own figures, because
+    // the table must still render.
+    const broken = Object.assign({}, TOR, { indicators: null });
+    const s = summariseSources([broken, VERIFY, BY_HAND]);
+    assert.equal(s.indicators, null, 'the sum is unreadable');
+    assert.notEqual(s.indicators, 2, 'and it is certainly not the short total');
+    assert.equal(s.sources[1].indicators, 1, 'the readable rows survive');
+    assert.equal(s.partial, true, 'the partial case is disclosed');
+    assert.equal(s.unreadable, false, 'but the GROUPING read — the EmptyState must not fire');
+    assert.equal(s.sourceCount, 3, 'three groups exist and were counted');
+  });
+
+  it('the two sums are independent — an unreadable `armed` does not null `indicators`', () => {
+    const s = summariseSources([Object.assign({}, TOR, { armed: 'nope' }), BY_HAND]);
+    assert.equal(s.armed, null);
+    assert.equal(s.indicators, 1266);
+  });
+
+  it('⛔ a sum that cannot stay exact is unreadable, not approximate', () => {
+    const big = String(Number.MAX_SAFE_INTEGER);
+    const s = summariseSources([
+      Object.assign({}, TOR, { indicators: big, armed: big }),
+      Object.assign({}, TOR, { indicators: big, armed: big }),
+    ]);
+    assert.equal(s.indicators, null);
+    assert.equal(s.armed, null);
+  });
+
+  it('⛔ a member that is not a row at all makes `sourceCount` unreadable', () => {
+    for (const junk of [null, undefined, 42, 'Tor', true]) {
+      const s = summariseSources([TOR, junk]);
+      assert.equal(s.sourceCount, null, label(junk));
+      assert.equal(s.bulkCount, null, label(junk));
+      assert.equal(s.handCount, null, label(junk));
+      assert.equal(s.partial, true);
+      assert.equal(s.unreadable, false, 'the read itself succeeded');
+      assert.equal(s.sources[0].indicators, 1265, 'the real group survives');
+    }
+  });
+
+  it('a hostile row is survived and reported, never thrown', () => {
+    const s = summariseSources([TOR, hostile()]);
+    assert.equal(s.indicators, null, 'a row whose fields will not read makes the sum unreadable');
+    assert.equal(s.sourceCount, 2, 'an object IS evidence that a group exists');
+    assert.equal(s.partial, true);
+  });
+
+  it('`bulk` turns at BULK_SOURCE_MIN and claims nothing it did not measure', () => {
+    const at = summariseSources([{ source: 'f', indicators: String(BULK_SOURCE_MIN), armed: '1' }]);
+    assert.equal(at.sources[0].bulk, true, 'at the floor is a bulk feed');
+    const below = summariseSources([
+      { source: 'f', indicators: String(BULK_SOURCE_MIN - 1), armed: '1' },
+    ]);
+    assert.equal(below.sources[0].bulk, false);
+    assert.equal(below.sources[0].bulkUnknown, false);
+  });
+
+  it('⛔ AN UNREADABLE SIZE IS NEITHER A BULK FEED NOR A HAND-CURATED ONE', () => {
+    // `bulk: false` must not be read as "somebody typed these in": a count
+    // nobody could read has no business naming a 1,265-row feed as an
+    // operator's own work. The two counts therefore do NOT have to sum to
+    // `sourceCount`, and this pins that they do not.
+    const s = summariseSources([TOR, { source: 'mystery', indicators: null, armed: null }]);
+    assert.equal(s.sources[1].bulk, false);
+    assert.equal(s.sources[1].bulkUnknown, true);
+    assert.equal(s.bulkCount, 1);
+    assert.equal(s.handCount, 0);
+    assert.equal(s.bulkCount + s.handCount, 1);
+    assert.notEqual(s.bulkCount + s.handCount, s.sourceCount);
+  });
+
+  it('`matched` reads from whichever evidence column was readable', () => {
+    const rows = [
+      [{ matchedIndicators: '4', hitRows: '8', totalMatches: '14' }, true, false],
+      [{ matchedIndicators: '0', hitRows: '0', totalMatches: '0' }, false, false],
+      // matchedIndicators unreadable but hits exist: this source DID match.
+      [{ matchedIndicators: null, hitRows: '8', totalMatches: '14' }, true, false],
+      // hitRows of 0 proves matchedIndicators is 0, so this is not unknown.
+      [{ matchedIndicators: null, hitRows: '0', totalMatches: null }, false, false],
+      // Nothing readable at all: the third answer.
+      [{ matchedIndicators: null, hitRows: null, totalMatches: null }, false, true],
+    ];
+    for (const [cols, matched, unknown] of rows) {
+      const row = Object.assign({ source: 'f', indicators: '2', armed: '2' }, cols);
+      const s = summariseSources([row]);
+      assert.equal(s.sources[0].matched, matched, label(cols));
+      assert.equal(s.sources[0].matchedUnknown, unknown, label(cols));
+    }
+  });
+
+  it('a row’s own fields survive the summary — source, lastSeenAt and the counts', () => {
+    const s = summariseSources([TOR]);
+    const row = s.sources[0];
+    assert.equal(row.source, TOR.source, 'verbatim, because the link href is built from it');
+    assert.equal(row.lastSeenAt, TOR.lastSeenAt);
+    // ⛔ The counts are re-read as NUMBERS: pg hands BIGINT over as a string,
+    // and '1265' sorts, compares and renders as text.
+    assert.equal(row.indicators, 1265);
+    assert.equal(typeof row.indicators, 'number');
+    assert.equal(row.totalMatches, 14);
+    assert.equal(summariseSources([BY_HAND]).sources[0].source, null, 'a null source stays null');
+  });
+
+  it('an unreadable count becomes null on the row, never 0', () => {
+    const s = summariseSources([Object.assign({}, TOR, { totalMatches: 'lots', hitRows: -1 })]);
+    assert.equal(s.sources[0].totalMatches, null);
+    assert.equal(s.sources[0].hitRows, null);
+    assert.equal(s.partial, true);
+  });
+
+  it('⛔ does not mutate the rows it was handed', () => {
+    const frozen = Object.freeze(Object.assign({}, TOR));
+    const s = summariseSources(Object.freeze([frozen]));
+    assert.equal(s.sources[0].indicators, 1265);
+    assert.equal(frozen.indicators, '1265', 'the caller still sees what it read');
+    assert.equal(frozen.bulk, undefined, 'nothing was written back');
+  });
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+describe('describeSourceGroup', () => {
+  const armedRow = {
+    source: 'Tor Project bulk exit list', indicators: '1265', armed: '1265', expired: '0',
+    matchedIndicators: '4', hitRows: '8', totalMatches: '14',
+  };
+  const quietRow = {
+    source: 'Abuse.ch feodo', indicators: '30', armed: '30', expired: '0',
+    matchedIndicators: '0', hitRows: '0', totalMatches: '0',
+  };
+  const noneArmedRow = {
+    source: 'SecVault verification', indicators: '1', armed: '0', expired: '1',
+    matchedIndicators: '1', hitRows: '396', totalMatches: '5497',
+  };
+  const byHandRow = Object.assign({}, quietRow, { source: null, indicators: '1', armed: '1' });
+  const unreadableCountRow = Object.assign({}, quietRow, { indicators: null, armed: null });
+  const unreadableMatchRow = Object.assign({}, quietRow, {
+    matchedIndicators: null, hitRows: null, totalMatches: null,
+  });
+  const contradictoryRow = Object.assign({}, quietRow, { indicators: '2', armed: '5' });
+  const noSourceKeyRow = { indicators: '1', armed: '1', expired: '0', matchedIndicators: '0' };
+  // ⛔ PARTLY readable: the per-indicator figure did not read but the hit rows
+  // did, so this source DID match and the sentence may not name a figure it
+  // does not have. Found by a mutation that stayed GREEN: with no row of this
+  // shape in the grid, printing `null of them have appeared` passed every test.
+  const partialMatchRow = Object.assign({}, quietRow, { matchedIndicators: null, hitRows: '8' });
+  const unreadableExpiryRow = Object.assign({}, quietRow, { expired: null });
+
+  const GRID = [armedRow, quietRow, noneArmedRow, byHandRow, unreadableCountRow,
+    unreadableMatchRow, contradictoryRow, noSourceKeyRow, partialMatchRow, unreadableExpiryRow,
+    Object.assign({}, noneArmedRow, { expired: null }),
+    { source: 7, indicators: '1', armed: '1' }, { source: '   ', indicators: '1', armed: '1' },
+    null, undefined, 'Tor', 42, hostile(), {}];
+
+  it('⛔ NO SENTENCE EVER PRINTS A FIGURE IT DOES NOT HAVE', () => {
+    // The one assertion that covers every arm at once, and the reason it
+    // exists: two mutations that fabricated a count — `null of them have
+    // appeared` and `null have expired` — survived the whole suite, because
+    // every branch was pinned and no test asserted what the TEXT may not
+    // contain. An unreadable figure is an em-dash or a different sentence,
+    // never the word "null" in front of an operator.
+    for (const row of GRID) {
+      const { sentence, label: lbl } = describeSourceGroup(row);
+      for (const ghost of ['null', 'undefined', 'NaN', '[object']) {
+        assert.equal(
+          sentence.includes(ghost), false,
+          `"${ghost}" reached an operator-facing sentence for ${label(row)}: ${sentence}`,
+        );
+        assert.equal(lbl.includes(ghost), false, `"${ghost}" reached a label for ${label(row)}`);
+      }
+    }
+  });
+
+  it('⛔ a partly-readable match count says SO, and names no figure', () => {
+    // `matchedIndicators` did not read but `hitRows` is 8: this source matched,
+    // and the honest sentence is that some of them did — not a count nobody
+    // measured, and not "none", which is the opposite fact.
+    const d = describeSourceGroup(partialMatchRow);
+    assert.match(d.sentence, /Some of them have appeared/);
+    assert.equal(/none of them/i.test(d.sentence), false);
+    assert.equal(d.tone, 'ok');
+  });
+
+  it('⛔ an unreadable expiry count is left out, never reported as a number', () => {
+    const d = describeSourceGroup(unreadableExpiryRow);
+    assert.equal(/expired/.test(d.sentence), false, 'no expiry clause at all');
+    // And a readable one IS reported, so the branch above is a refusal rather
+    // than the clause never working.
+    assert.match(describeSourceGroup(noneArmedRow).sentence, /1 has expired/);
+  });
+
+  it('⛔ a null source is "Added by hand" — that is what the column MEANS here', () => {
+    // Every row a feed writes carries its own provenance; the column is NULL
+    // exactly when a person typed the indicator into the form. Production has
+    // one such row.
+    assert.equal(describeSourceGroup(byHandRow).label, 'Added by hand');
+  });
+
+  it('a source string is the label, verbatim', () => {
+    assert.equal(describeSourceGroup(armedRow).label, 'Tor Project bulk exit list');
+    assert.equal(
+      describeSourceGroup({ source: 'Feed — "beta" <v2>', indicators: '1', armed: '1' }).label,
+      'Feed — "beta" <v2>',
+    );
+  });
+
+  it('⛔ A ROW WE CANNOT READ IS NOT "Added by hand"', () => {
+    // A projection that OMITTED `source` tells us nothing about provenance; one
+    // carrying NULL tells us a great deal. Collapsing them names an unreadable
+    // group after the one thing a null source means — the distinction
+    // `readDeviceRef` already draws for an unattributed hit.
+    for (const bad of [noSourceKeyRow, { source: 7, indicators: '1', armed: '1' },
+      null, undefined, 'Tor', 42, hostile(), {}]) {
+      const d = describeSourceGroup(bad);
+      assert.notEqual(d.label, 'Added by hand', label(bad));
+      assert.equal(d.tone, 'unknown', label(bad));
+      assert.match(d.label, /could not be read/i, label(bad));
+    }
+  });
+
+  it('a source recorded as blank text is named as such, not as hand-added', () => {
+    const d = describeSourceGroup({ source: '   ', indicators: '1', armed: '1' });
+    assert.notEqual(d.label, 'Added by hand');
+    assert.match(d.label, /blank/i);
+  });
+
+  it('⛔ tone is ok / warn / unknown and has NO danger member', () => {
+    // Whether a feed is armed is CONFIGURATION, not severity. A green chip
+    // beside a match count reads as an all-clear, and a red one claims the
+    // customer's fleet has a problem that this figure does not measure.
+    for (const row of GRID) {
+      const d = describeSourceGroup(row);
+      assert.ok(['ok', 'warn', 'unknown'].includes(d.tone), `${label(row)} -> ${d.tone}`);
+    }
+  });
+
+  it('tone: armed is ok, none armed is warn, an unreadable count is unknown', () => {
+    assert.equal(describeSourceGroup(armedRow).tone, 'ok');
+    assert.equal(describeSourceGroup(quietRow).tone, 'ok', '0 matches is not a fault');
+    assert.equal(describeSourceGroup(noneArmedRow).tone, 'warn');
+    assert.equal(describeSourceGroup(unreadableCountRow).tone, 'unknown');
+    assert.notEqual(describeSourceGroup(unreadableCountRow).tone, 'ok');
+  });
+
+  it('⛔ two figures that cannot both be true are unknown, never clamped', () => {
+    const d = describeSourceGroup(contradictoryRow);
+    assert.equal(d.tone, 'unknown');
+    assert.equal(/\b5 of 2\b/.test(d.sentence), false, 'no count built from a contradiction');
+  });
+
+  // ⛔ ONE BANNED VOCABULARY, ASSERTED OVER EVERY SENTENCE THIS FUNCTION CAN
+  // PRODUCE. It is the same list ABSENCE_CLAIM is held to, because this is the
+  // same claim one grain down: "has this feed matched anything".
+  for (const word of ABSENCE_BANNED) {
+    it(`⛔ no sentence contains "${word}"`, () => {
+      for (const row of GRID) {
+        const { sentence } = describeSourceGroup(row);
+        assert.equal(
+          sentence.toLowerCase().includes(word), false,
+          `a source sentence may not read as an all-clear: "${word}" in ${label(row)}`,
+        );
+      }
+    });
+  }
+
+  it('⛔ a source with 0 matches says what SecVault OBSERVED, not what is absent', () => {
+    const s = describeSourceGroup(quietRow).sentence.toLowerCase();
+    assert.ok(s.includes('observed'), 'names what SecVault saw');
+    assert.ok(s.includes('coverage'), 'points at the coverage figures');
+    assert.ok(/measurement of absence/.test(s), 'refuses the inference by name');
+    assert.ok(/\bnone of them\b/.test(s));
+  });
+
+  it('⛔ "we could not count the matches" and "nothing matched" are DIFFERENT sentences', () => {
+    // Opposite facts with opposite first steps, so they are worded apart rather
+    // than merely gated apart.
+    const quiet = describeSourceGroup(quietRow).sentence;
+    const unread = describeSourceGroup(unreadableMatchRow).sentence;
+    assert.notEqual(quiet, unread);
+    assert.match(unread, /could not read|unmeasured/i);
+    assert.equal(/none of them/i.test(unread), false, 'an unread count is not a zero');
+    // And the group is still reported as armed, because that half DID read.
+    assert.equal(describeSourceGroup(unreadableMatchRow).tone, 'ok');
+  });
+
+  it('the sentence states armed-against-total for THAT source', () => {
+    assert.match(describeSourceGroup(armedRow).sentence, /1265 of 1265/);
+    assert.match(describeSourceGroup(armedRow).sentence, /4 of them have appeared/);
+    assert.match(describeSourceGroup(noneArmedRow).sentence, /none of them is being matched/i);
+    assert.match(describeSourceGroup(noneArmedRow).sentence, /1 has expired/);
+  });
+
+  it('⛔ reads a summariseSources row as happily as a raw one — the real pipeline', () => {
+    const summary = summariseSources([armedRow, byHandRow]);
+    assert.deepEqual(
+      describeSourceGroup(summary.sources[0]), describeSourceGroup(armedRow),
+      'the counts are re-read, so a number and a BIGINT string give one answer',
+    );
+    assert.equal(describeSourceGroup(summary.sources[1]).label, 'Added by hand');
+  });
+
+  it('never throws, for anything at all', () => {
+    for (const row of GRID) {
+      const d = describeSourceGroup(row);
+      assert.equal(typeof d.label, 'string', label(row));
+      assert.ok(d.label.length > 0, label(row));
+      assert.ok(d.sentence.length > 40, `${label(row)} needs a real sentence`);
+    }
+  });
+});
+
 describe('the engine is pure — asserted by BEHAVIOUR first', () => {
   // ⛔ THESE COME BEFORE THE SOURCE SCAN DELIBERATELY. A scan can only say the
   // text does not contain `Date.now`; these say the engine ANSWERS as though it
@@ -1287,13 +1987,34 @@ describe('the engine is pure — asserted by BEHAVIOUR first', () => {
       summariseHits([{ indicatorId: 'i', deviceId: 'd', hitCount: '1' }]),
       coverageNote({ hostnameDevices: 1, ipDevices: 3, totalDevices: 17 }),
       deleteRefusal({ hitCount: 3 }),
+      // ⛔ The three fleet-scale additions are in the SAME list, because the
+      // purity claim is a property of the FAMILY: a page that resolves its
+      // query through a function holding a clock would date a filter.
+      resolveIndicatorQuery({ q: 'tor', state: 'armed', page: '2' }),
+      summariseSources([{ source: 'f', indicators: '2', armed: '1' }]),
+      describeSourceGroup({ source: 'f', indicators: '2', armed: '1', matchedIndicators: '0' }),
     ]);
     assert.equal(/\d{4}-\d{2}-\d{2}T/.test(everywhere), false, 'no timestamp appears from nowhere');
+    // ⛔ AND NO BARE DATE EITHER, which the timestamp pattern above would miss:
+    // `isoDay` returns 'YYYY-MM-DD', so a hidden clock here prints a day with
+    // no 'T' in it. `describeArmedState`'s own case above asserts this; these
+    // three take no clock at all, so any date is from nowhere.
+    const dateless = JSON.stringify([
+      resolveIndicatorQuery({ state: 'armed' }),
+      summariseSources([{ source: 'f', indicators: '2', armed: '1' }]),
+      describeSourceGroup({ source: 'f', indicators: '2', armed: '1', matchedIndicators: '0' }),
+    ]);
+    assert.equal(/\d{4}-\d{2}-\d{2}/.test(dateless), false, 'no date of any shape');
   });
 
   it('⛔ identical input gives byte-identical output — nothing varies with the moment', () => {
     const args = { total: 5, enabled: 4, expired: 1 };
     assert.deepEqual(describeArmedState(args), describeArmedState(args));
+    const sp = { q: 'tor', state: 'armed', page: '2', limit: '50' };
+    assert.deepEqual(resolveIndicatorQuery(sp), resolveIndicatorQuery(sp));
+    const srcRows = [{ source: 'f', indicators: '2', armed: '1', matchedIndicators: '0' }];
+    assert.deepEqual(summariseSources(srcRows), summariseSources(srcRows));
+    assert.deepEqual(describeSourceGroup(srcRows[0]), describeSourceGroup(srcRows[0]));
     assert.deepEqual(
       validateIndicatorInput({ type: 'ip', value: '1.1.1.1' }),
       validateIndicatorInput({ type: 'ip', value: '1.1.1.1' }),

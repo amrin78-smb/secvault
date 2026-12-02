@@ -200,14 +200,35 @@ const STATIC_ROUTES = [
   // fleet with no indicator and one with no match, and the last branch is
   // NoAccess -- this page is gated on view_log_search exactly as /logs is, so a
   // SMOKE_USER without it legitimately lands on the refusal.
+  // ⛔ THREE PAGE STATES, AND THE TWO THAT ARE NOT THE POPULATED ONE ARE
+  // `altMarkers` RATHER THAN EXTRA `markers` (v2.242.0). `markers` is an OR, so
+  // the refusal text sitting in it made `alsoMarkers` unusable: a reader without
+  // `view_log_search` renders NoAccess and nothing else, and an AND over the
+  // sources panel would have failed that render. `altMarkers` is a SEPARATE
+  // COMPLETE page and short-circuits before both.
+  //   · refused            -> NoAccess (a SMOKE_USER without view_log_search
+  //                           legitimately lands here, as it does on /logs)
+  //   · nothing on the list -> IndicatorSources' own empty panel. ⛔ THAT STRING
+  //                           IS RENDERED ONLY BY THAT COMPONENT, so a fresh
+  //                           install still proves the panel mounted rather than
+  //                           being waved through — the first-run case this file
+  //                           got wrong at `/` and had to measure.
+  //   · populated          -> the coverage note AND, as a required second
+  //                           section, the sources panel's own headline.
+  // ⛔ 'being matched at ingest' COMES FROM SERVER-COMPUTED PROPS inside
+  // IndicatorSources (summariseSources -> the panel), so it is the v2.120.0
+  // server->client prop shape this harness exists for, and it is NOT satisfiable
+  // by the shell. The old 'No indicator has been added' / 'No match has been
+  // recorded' markers are gone from the OR deliberately: they are empty states
+  // that would let a populated page pass with the sources panel blank.
   {
     path: '/indicators',
-    markers: [
-      'What this watchlist can see',
-      'No indicator has been added',
-      'No match has been recorded',
+    altMarkers: [
       'is not part of the',
+      'No indicator is on the watchlist',
     ],
+    markers: ['What this watchlist can see'],
+    alsoMarkers: ['being matched at ingest'],
   },
   { path: '/reports', markers: ['Point-in-time PDFs you can hand to an auditor'] },
   { path: '/devices', markers: ['Firewalls sending syslog from an address that is not in the inventory', 'Add firewall'] },

@@ -2158,7 +2158,7 @@ CLAMPS a too-small setting UPWARD — a safety floor, not a tuning knob, same ca
 makes. `formatIndicatorHitRetentionSummary(summary)` reports what was KEPT and by which protection
 beside what was deleted, so engine.log distinguishes retention from data loss.
 
-## lib/engines/indicatorWatchlist.js   (indicator watchlist Phase 3, added 2026-12-01, v2.241.0)
+## lib/engines/indicatorWatchlist.js   (indicator watchlist Phase 3, added 2026-12-01, v2.241.0; query resolution + the source collapse in v2.242.0)
 
 PURE — no pool, no `Date.now()` it is not handed. The judgement layer for `/indicators`, split from
 the plumbing for the reason `segmentation.js` and `applicationView.js` are: the judgement is the
@@ -2211,17 +2211,164 @@ this field's existence prevents, which is why it is a hard `null` rather than a 
 `deleteRefusal({hitCount})` -> `{allowed, reason, offer:'disable'|null}` — the decision behind the
 409 below, pure so it can be exercised without a database.
 
-## lib/engines/indicatorWatchlistData.js   (indicator watchlist Phase 3, added 2026-12-01, v2.241.0)
+### ⛔ Added in v2.242.0 — the query and the collapse
 
-The reads and writes, `pool` always LAST. `listIndicators(pool, opts)` /
-`listRecentHits(pool, opts)` -> `{ok, rows, error}`; `getIndicatorCounts(pool)` ->
-`{total, enabled, expired}`; `getHitCoverage(pool, opts)` ->
-`{hostnameDevices, ipDevices, totalDevices}`; `createIndicator(pool, input, who)` ->
-`{ok, id, error, conflict}`; `updateIndicator(pool, id, patch, who)`; `deleteIndicator(pool, id)`.
-Also exported for the tests and for the drift guard: `ARMED_PREDICATE_SQL`,
-`EXPIRED_PREDICATE_SQL`, `HOSTNAME_FIELDS`, `IP_FIELDS`, `PATCHABLE`, `DEFAULT_HIT_LIMIT`,
-`MAX_HIT_LIMIT`, `INDICATOR_LIMIT`, `HIT_INDICATOR_FK`, `INDICATOR_UNIQUE`,
+`INDICATOR_STATES` (`armed`/`disabled`/`expired`), `MATCHED_FILTERS` (`matched`/`unmatched`),
+`NO_SOURCE` (`'__none__'`, the URL sentinel for `source IS NULL`), `BULK_SOURCE_MIN` (25),
+`INDICATOR_PAGE_SIZE` (25), `INDICATOR_PAGE_SIZES`, `INDICATOR_FILTER_KEYS`. ⛔ The route IMPORTS
+the two closed sets rather than respelling them — a set the API declared for itself would eventually
+refuse a value the page happily applies, or accept one the data layer has no predicate for.
+
+`resolveIndicatorQuery(searchParams)` -> `{q, type, state, source, matched, page, pageSize,
+unrecognised[], appliedCount, filtered}`.
+⛔ **AN UNRECOGNISED VALUE IS KEPT AND APPLIED, NEVER DROPPED** — a dropped filter returns the WHOLE
+list looking as though it had been narrowed — and it is reported in `unrecognised` so the chip can
+say so in words. ⛔ A repeated param arrives as an ARRAY and the FIRST is taken, as `resolvePage`
+already does. ⛔ An EMPTY STRING is ABSENT for every key, not only `q`: `?state=` is what a select on
+"All" emits, and reading it as a filter whose value is nothing would make choosing "All" match
+NOTHING. ⛔ Only `q` is TRIMMED; an enum value is compared exactly, so `' armed '` is reported
+unrecognised rather than silently repaired. ⛔ `source` and `q` can NEVER be unrecognised — the set
+of sources is whatever a publisher wrote into the column — so a source matching no row renders the
+FILTERED empty table, which is a different sentence from an empty watchlist. ⛔ **PAGING IS
+`lib/pagination.js`'s AND IS NEVER RE-DERIVED**; what is resolved here is only the operator's
+REQUEST, because the clamp needs a total this function does not have.
+
+`summariseSources(input)` -> `{sources[], sourceCount, bulkCount, handCount, indicators, armed,
+unreadable, partial}`.
+⛔ **A SUM OVER AN UNREADABLE MEMBER IS `null`, NEVER A SHORT TOTAL.** One source whose count did not
+read makes the fleet total unreadable: a total silently omitting a source reads as a smaller
+watchlist than exists, and an operator who takes 1,002 for 1,267 never asks where the rest went.
+⛔ **IT TAKES THE DATA LAYER'S WHOLE RESULT AND HONOURS `ok: false`.** A caller handing over
+`result.rows` passes `[]` on a failed read, which summarises as a confident "no indicator has a
+source"; `[]` on a SUCCESSFUL read keeps its meaning as a measurement. Not delegated to the caller —
+a guard delegated in a comment to a caller that never implements it is the guard-that-cannot-fire
+pattern with the delegation written down. ⛔ `unreadable` means the GROUPING could not be read and
+nothing else; the partial case is `partial` plus the per-figure nulls, so one bad figure never hides
+two good rows. ⛔ `bulkCount + handCount` need NOT equal `sourceCount`: `bulkUnknown` carries a count
+nobody could read, because `bulk: false` means "not provably at or above the floor" and must not name
+a 1,265-row feed as something an operator typed.
+
+`describeSourceGroup(row)` -> `{label, sentence, tone}`.
+⛔ **A NULL `source` IS `'Added by hand'`, BECAUSE THAT IS WHAT IT MEANS HERE** — every row a feed
+writes carries its own provenance, so the column is NULL exactly when a person typed it into the
+form (production has one, `duckdns.org`). ⛔ **AND A ROW WE CANNOT READ IS NOT 'Added by hand'**: a
+projection that omitted `source` says nothing about provenance while one carrying NULL says a great
+deal, and the two are separated by `in`. ⛔ The sentence never claims an all-clear for a source with
+0 matches, under the `ABSENCE_CLAIM` vocabulary ban. ⛔ `tone` is `ok`/`warn`/`unknown`: a source with
+0 armed is `warn` (on the list, matching nothing) and an unreadable count is `unknown`, NEVER `ok`.
+
+## lib/engines/indicatorWindow.js   (indicator watchlist, added 2026-12-02, v2.242.0)
+
+Which page of the watchlist `/indicators` renders, and what it says when the page that was asked for
+no longer exists. `resolveIndicatorWindow({read, query, now})` -> `{read, rows, page, pageSize,
+total, truncated, stale, reads}`; `describeStalePage(stale)` -> the sentence;
+`requestedOffset(page, pageSize)`.
+
+⛔ **IT EXISTS BECAUSE AN EXACT `count(*) OVER ()` TOTAL RIDES ON A ROW.** Measured against
+production 2026-12-02 over 1,267 indicators: `listIndicators(pool, {limit: 25, offset: 10000})`
+returns `{rows: [], total: null, truncated: false}`. Wired naively, a bookmarked `?page=60` renders
+`IndicatorTable`'s third empty state — *"No indicator has been added … the watchlist is empty, so
+nothing is being matched at ingest"* — over 1,266 armed indicators.
+
+⛔ **`pageWindow` IS THE CLAMP AND IT CANNOT BE REACHED FIRST**, because it needs a total that only
+arrives attached to a row. That chicken-and-egg is resolved EXPLICITLY: run the window that was
+asked for; ONLY if it came back empty from a NON-ZERO offset, re-read at offset 0 to learn the real
+total, clamp, and read the page that does exist. ⛔ **At most THREE reads and only for a stale page
+number; the ordinary render is ONE** — resolving the total first on every load would cost a second
+aggregate on every page view to serve a case that arises from a bookmark.
+
+⛔ **`requestedOffset` IS NOT `pageWindow`, AND THAT IS NOT AN OVERSIGHT.** `pageWindow(p, s, null)`
+resolves `totalPages(null, s)` to 1 and so clamps EVERY page to the first, which before a count is
+known would silently serve page 1 to a reader who asked for page 3 and label it page 1.
+
+⛔ **IT TAKES ITS READER AS AN ARGUMENT AND `pool` NEVER REACHES THIS FILE.** The page stays the only
+caller of `listIndicators`, so the surface's own harness (which substitutes that module) still sees
+every read the page makes — and the decision can be exercised against the REAL statement through a
+stub pool, so what is tested is `count(*) OVER ()`'s actual behaviour at an offset past the end
+rather than a second opinion about it. `tests/indicatorWindow.test.js` reads the `LIMIT $a OFFSET $b`
+slots out of the emitted SQL rather than assuming a parameter order, because `listIndicators` binds
+the offset FIRST on purpose.
+
+⛔ **THE FAILURE DIRECTIONS.** A failed FIRST read is carried through with `rows: null` (never `[]`)
+and is NOT re-probed — a failure is not an empty page. A failed COUNT PROBE claims nothing about the
+set, so no stale note is raised. A failed LAST-PAGE read keeps the probe's rows AND its stale note,
+rather than returning the empty window we started with, which is the defect itself. ⛔ The stale note
+is raised BEFORE the last read is attempted, so no later failure can lose it. ⛔ An unreadable total
+stays `null` and the table's own warning discloses it — degrading toward "we do not know", never
+toward 0.
+
+⛔ **`describeStalePage` IS ABOUT THE PAGE NUMBER AND NOTHING ELSE.** Whether the watchlist is empty,
+whether a filter matched nothing and whether a read failed are three other facts with three other
+sentences, all of them `IndicatorTable`'s. It may not read as an all-clear (the `ABSENCE_CLAIM`
+vocabulary ban applies) and it says nothing was DELETED, because the ordinary cause is the reader's
+own bookmark and implying removal would send somebody hunting an audit trail that does not exist.
+⛔ An EMPTY set does not get the "last page" wording, which would be a lie.
+
+⛔ **A MUTATION THAT COMPUTED THE SENTENCE AND NEVER RENDERED IT PASSED 193 OF 193 TESTS**, which is
+the `getThreatCoverage()`-awaited-into-an-unread-variable shape. A source scan was considered and
+REFUSED — `{false && staleNote && …}` still contains the identifier — so
+`tests/indicatorsPageWindow.test.js` renders the page WITH a query string, against a stub that
+HONOURS the window it is handed. It is the only test in the repo that does either.
+
+## lib/engines/indicatorWatchlistData.js   (indicator watchlist Phase 3, added 2026-12-01, v2.241.0; filters, exact totals and two new reads in v2.242.0)
+
+The reads and writes, **`pool` always FIRST** — ⛔ this line said "always LAST" and was simply wrong
+about every signature in the file; it is `listIndicators(pool, opts)` and has been since it was
+written. `listIndicators(pool, opts)` -> `{ok, rows, error, truncated, limit, offset, total}`;
+`listIndicatorSources(pool, opts)` -> `{ok, rows, error}`; `listRecentHits(pool, opts)` ->
+`{ok, rows, error, truncated}`; `getIndicatorCounts(pool, opts)` ->
+`{total, enabled, expired, armed}`; `getHitTotals(pool)` ->
+`{hitRows, totalMatches, distinctIndicators, distinctFirewalls, unattributed, error}`;
+`getHitCoverage(pool, opts)` -> `{hostnameDevices, ipDevices, totalDevices}`;
+`createIndicator(pool, input, who)` -> `{ok, id, error, conflict}`;
+`updateIndicator(pool, id, patch, who)`; `deleteIndicator(pool, id)`.
+Also exported for the tests and for the drift guard: `NO_SOURCE`, `STATE_PREDICATES`,
+`MATCHED_PREDICATES`, `NEVER_MATCHES_SQL`, `likePattern`, `clampOffset`, `ARMED_PREDICATE_SQL`,
+`EXPIRED_PREDICATE_SQL`, `EXPIRED_AMONG_ENABLED_SQL`, `HOSTNAME_FIELDS`, `IP_FIELDS`, `PATCHABLE`,
+`PREFIX_CEILING`, `HOSTNAME_PREFIX_TYPE`, `REQUIRED_NORMALISED`, `missingNormalised`,
+`DEFAULT_HIT_LIMIT`, `MAX_HIT_LIMIT`, `INDICATOR_LIMIT`, `HIT_INDICATOR_FK`, `INDICATOR_UNIQUE`,
 `isHitEvidenceRestriction`, `isDuplicateIndicator`, and a re-export of `INDICATOR_SELECT_SQL`.
+⛔ **ALL SIX READS ARE REGISTERED IN `scripts/dbCheck.js`, AND THAT LIST IS HAND-MAINTAINED** —
+`listIndicatorSources` and `getHitTotals` shipped beside four already-registered reads and were
+swept by nothing until they were added. Every one of them SWALLOWS a failed read into `{ok:false}`
+or an all-null figure object, which is the shape `harvestSwallowedErrors` exists for: without an
+entry a broken query here renders as an em-dash on the page and passes every gate in the repo.
+
+⛔ **`listIndicators`' `total` IS EXACT AND COMES FROM `count(*) OVER ()` ON THE SAME STATEMENT AS
+THE ROWS** — one query, so the count and the rows can never disagree; a second `COUNT` could be
+served a different snapshot. ⛔ **IT RIDES ON A ROW, SO AN EMPTY PAGE CARRIES NO COUNT, AND THE TWO
+WAYS OF HAVING AN EMPTY PAGE ARE OPPOSITE FACTS**: at `offset 0` the set is genuinely EMPTY (a
+MEASURED zero), and past the first page "the list is empty" and "this page is past the end" produce
+the identical result, so the answer is `null` and never 0. `lib/engines/indicatorWindow.js` is what
+keeps a caller off that branch. ⛔ `truncated` has TWO independent witnesses — the `limit + 1` probe
+row and `total > offset + rows.length` — and EITHER is enough, because failing toward disclosing
+truncation costs a sentence while missing it costs the operator the belief that they have finished.
+
+⛔ **`getHitTotals` IS ONE AGGREGATE OVER THE WHOLE `indicator_hits` TABLE, no LIMIT and no sample**,
+and it is what fixed v2.242.0's second defect: three headline tiles were computed from the newest 200
+of 405 hit rows and printed as totals (true figures 6 indicators / 9 firewalls / 5,512 matches).
+⛔ `distinctFirewalls` is `count(DISTINCT device_id)`, which EXCLUDES NULL in PostgreSQL — correct,
+and why `unattributed` is reported BESIDE it rather than folded in. ⛔ Every figure `null` on failure,
+never 0: it has no `ok` flag, so a caller testing the OBJECT rather than each FIGURE would sail past
+a failed read into four confident zeros.
+
+⛔ **`listIndicatorSources` GROUPS BY `i.source` AND IS THE COLLAPSE.** `count(DISTINCT i.id)`, never
+`count(*)` — one indicator with three hit rows arrives as THREE joined rows — and a PLAIN join rather
+than a lateral roll-up, because `distinctFirewalls` is not summable across indicators. A LEFT join,
+so a feed that has never matched still has a row; that is most of them, and it is the state the panel
+exists to report. ⛔ `source` is left NULL and is NOT labelled here: what a null source is CALLED is
+the pure module's decision.
+
+⛔ **`state`/`matched` REUSE THE EXISTING PREDICATES, NEVER A RE-EXPRESSION** (`ARMED_PREDICATE_SQL`,
+`EXPIRED_AMONG_ENABLED_SQL`), and an UNRECOGNISED value gets `NEVER_MATCHES_SQL` — it matches
+NOTHING, never everything, because a dropped filter returns the whole list looking as though it had
+been narrowed. ⛔ `predicateFor` goes through `hasOwnProperty`, so `?state=constructor` cannot put a
+Function into a WHERE clause. ⛔ The `NO_SOURCE` sentinel becomes `i.source IS NULL` and is never
+BOUND as text — `source = '__none__'` would match nothing and read as "no indicator was added by
+hand", which is false on this fleet. ⛔ **`q` ESCAPES `\`, `%` AND `_` AND USES `ESCAPE '\'`**
+(`likePattern`), matched against `value`, `value_normalised` AND `label` under one parameter: an
+unescaped `%` typed by an operator silently WIDENS the filter while appearing to narrow it. That
+escape now exists twice in the repo — see roadmap row 82.
 
 ⛔ **A FAILED READ IS `{ok:false, error}`, NEVER AN EMPTY LIST, AND THIS IS THE SURFACE WHERE THAT
 MATTERS MOST**: zero hits is also the ordinary healthy state, so an unreadable table and a clean

@@ -33,10 +33,46 @@
 // `/work`'s filters follow, and here it is worse: the unfiltered list is the
 // whole fleet's matched traffic.
 //
-// ⛔ A FAILED READ IS CARRIED, NEVER SWALLOWED. Each of the four reads reports
+// ⛔ A FAILED READ IS CARRIED, NEVER SWALLOWED. Each of the SIX reads reports
 // its own `ok`/`error`, because zero hits is the ordinary healthy state of this
 // feature: an empty list and an unreadable one would otherwise render the same
 // screen, and the one that reads as an all-clear is the unreadable one.
+//
+// ── ⛔ THE WINDOW AND THE FILTERS (v2.242.0) ────────────────────────────────
+//
+// ⛔ THE GET EXPRESSES EVERY FILTER THE PAGE DOES, FROM THE SAME VOCABULARIES.
+// `q`, `state`, `source` and `matched` join `type`, and `INDICATOR_STATES` /
+// `MATCHED_FILTERS` are IMPORTED from the engine rather than respelt here — the
+// closed sets are what drift, and a set this route declared for itself would
+// eventually refuse a value `/indicators` happily applies, or accept one the
+// data layer has no predicate for.
+//
+// ⛔ WHERE THE ROUTE AND THE PAGE DELIBERATELY DIVERGE: an unrecognised value.
+// The PAGE applies it (an always-false predicate) and labels the chip, because
+// an operator who typed one must see a narrowed table rather than the whole
+// list. The ROUTE refuses it with a 400 naming the value, because a programmatic
+// caller has no chip to read and would otherwise get a 200 carrying an empty
+// list — indistinguishable from "nothing matched". Same rule, opposite
+// mechanism, for the same reason.
+//
+// ⛔ `limit` STAYS THE HIT LIMIT AND THE WATCHLIST GETS ITS OWN
+// `indicatorLimit`/`offset`, WHICH IS NOT COSMETIC. This endpoint answers with
+// BOTH lists in one response, and their ceilings differ (`MAX_HIT_LIMIT` 1000
+// against `INDICATOR_LIMIT` 500). One `limit` for both would have to clamp
+// silently for one of them, and this route's own rule two paragraphs down is
+// that a limit which cannot be served is REFUSED rather than quietly replaced —
+// "silently serving a different page size than was asked for means the caller
+// cannot tell a short page from a narrow one". ⛔ The PAGE spells its window
+// `page`/`limit` because it drives the shared `Pagination` control; the
+// expressive power is identical and only the spelling differs.
+//
+// ⛔ THIS ROUTE DOES NOT RESOLVE A STALE PAGE, and that is deliberate rather
+// than an omission. `lib/engines/indicatorWindow.js` clamps a bookmarked page
+// past the end to the last one because a HUMAN cannot be shown an empty table
+// that reads as an empty watchlist. A programmatic caller asking for offset
+// 10,000 gets exactly what it asked for — zero rows and `total: null`, which is
+// honest — because silently serving a different offset would make the caller
+// unable to tell which window it was handed.
 //
 // ⛔ NOTHING HERE DECIDES WHAT A HIT MEANS. The claim sentences, the armed
 // state, the hit summary and the coverage note all come from
@@ -57,19 +93,25 @@ import { isValidUuid } from '../../../lib/apiUtils';
 import { logActivity } from '../../../lib/activityLog';
 import {
   listIndicators,
+  listIndicatorSources,
   listRecentHits,
   getIndicatorCounts,
+  getHitTotals,
   getHitCoverage,
   createIndicator,
   MAX_HIT_LIMIT,
+  INDICATOR_LIMIT,
 } from '../../../lib/engines/indicatorWatchlistData';
 import {
   INDICATOR_TYPE_META,
   SEVERITIES,
   WATCHLIST_CLAIM,
   ABSENCE_CLAIM,
+  INDICATOR_STATES,
+  MATCHED_FILTERS,
   describeArmedState,
   summariseHits,
+  summariseSources,
   coverageNote,
 } from '../../../lib/engines/indicatorWatchlist';
 
@@ -90,6 +132,62 @@ function actorOf(session) {
 const KNOWN_TYPES = Array.isArray(INDICATOR_TYPE_META)
   ? INDICATOR_TYPE_META.map((m) => m && m.type).filter(Boolean)
   : [];
+
+/**
+ * A free-text filter value, or absent.
+ *
+ * ⛔ AN EMPTY OR WHITESPACE-ONLY VALUE IS ABSENT, NOT A FILTER MATCHING
+ * EVERYTHING. `?source=` is what a cleared control emits, and reading it as a
+ * filter whose value is nothing would either match no row (a control that
+ * empties the list while appearing to widen it) or every row (a filter that
+ * silently does nothing). The page's own resolver makes the identical call.
+ */
+function textParam(url, key) {
+  const raw = url.searchParams.get(key);
+  if (raw === null) return null;
+  const v = raw.trim();
+  return v === '' ? null : v;
+}
+
+/**
+ * A whole number in `[min, max]`, or a 400 body naming what was received.
+ *
+ * ⛔ IT REFUSES RATHER THAN CLAMPING, which is this route's standing rule for
+ * `limit` and applies for the same reason to `offset`: a caller handed a
+ * different window from the one it asked for cannot tell a short page from a
+ * narrow one, and on a paginated list it would page through the wrong set
+ * believing it had seen everything.
+ */
+function intParam(url, key, min, max) {
+  const raw = url.searchParams.get(key);
+  if (raw === null) return { ok: true, value: undefined };
+  const n = Number(raw);
+  if (!Number.isFinite(n) || !Number.isInteger(n) || n < min || n > max) {
+    return {
+      ok: false,
+      error: `${key} must be a whole number between ${min} and ${max}`,
+      received: raw,
+    };
+  }
+  return { ok: true, value: n };
+}
+
+/**
+ * ⛔ THE CLOSED SETS COME FROM THE ENGINE, so this route cannot refuse a value
+ * `/indicators` applies or accept one the data layer has no predicate for.
+ */
+function enumParam(url, key, allowed) {
+  const v = textParam(url, key);
+  if (v === null) return { ok: true, value: undefined };
+  if (!Array.isArray(allowed) || !allowed.includes(v)) {
+    return {
+      ok: false,
+      error: `${key} must be one of: ${(allowed || []).join(', ')}`,
+      received: v,
+    };
+  }
+  return { ok: true, value: v };
+}
 
 export async function GET(request) {
   const session = await getServerSession(authOptions);
@@ -133,13 +231,54 @@ export async function GET(request) {
     limit = n;
   }
 
+  // ⛔ THE WATCHLIST FILTERS AND ITS OWN WINDOW (v2.242.0). Every one of these
+  // is REFUSED BY NAME rather than ignored, for the reason in the header: a
+  // dropped filter answers 200 with a list that was never narrowed, and a
+  // programmatic caller has no chip on screen to tell it so.
+  const q = textParam(url, 'q');
+  const source = textParam(url, 'source');
+  const state = enumParam(url, 'state', INDICATOR_STATES);
+  if (!state.ok) return Response.json({ error: state.error, received: state.received }, { status: 400 });
+  const matched = enumParam(url, 'matched', MATCHED_FILTERS);
+  if (!matched.ok) return Response.json({ error: matched.error, received: matched.received }, { status: 400 });
+  const indicatorLimit = intParam(url, 'indicatorLimit', 1, INDICATOR_LIMIT);
+  if (!indicatorLimit.ok) {
+    return Response.json({ error: indicatorLimit.error, received: indicatorLimit.received }, { status: 400 });
+  }
+  // ⛔ NO UPPER BOUND ON `offset`, DELIBERATELY. An offset past the end is a
+  // legitimate, answerable question — `listIndicators` returns zero rows and
+  // `total: null`, which is honest — and any ceiling here would be a number
+  // nobody measured that refuses a caller paging a list that has since grown.
+  // `Number.MAX_SAFE_INTEGER` is the only bound that is about arithmetic rather
+  // than about the data.
+  const offset = intParam(url, 'offset', 0, Number.MAX_SAFE_INTEGER);
+  if (!offset.ok) return Response.json({ error: offset.error, received: offset.received }, { status: 400 });
+
+  // ⛔ ONE OBJECT, SO THE RESPONSE'S `filters` BLOCK AND THE READ CANNOT
+  // DISAGREE. Every value below is reported back verbatim under `filters`: a
+  // caller comparing what it asked for against what was applied is the only way
+  // it can tell a filter was honoured, and two separately-written copies of
+  // this list would eventually differ in exactly the place that matters.
+  const watchlistFilters = {
+    q: q || undefined,
+    state: state.value,
+    source: source || undefined,
+    matched: matched.value,
+    limit: indicatorLimit.value,
+    offset: offset.value,
+  };
+
   // ⛔ ONE CLOCK FOR THE WHOLE PAYLOAD. Resolving `now` per read would let the
   // counts and the per-row expiry flags disagree across a second boundary, so an
   // indicator could render as armed in the table and lapsed in the summary.
   const now = new Date();
 
-  const [indicators, hits, counts, coverage] = await Promise.all([
-    listIndicators(pool, { type: type || undefined, now }),
+  const [indicators, hits, counts, coverage, hitTotals, sources] = await Promise.all([
+    // ⛔ `now` IS THREADED IN AND STAYS THE LAST KEY. One clock for the whole
+    // payload: resolving it per read would let the counts and the per-row
+    // expiry flags disagree across a second boundary, so an indicator could
+    // render armed in the table and lapsed in the summary.
+    listIndicators(pool, { type: type || undefined, ...watchlistFilters, now }),
     listRecentHits(pool, {
       indicatorId: indicatorId || undefined,
       deviceId: deviceId || undefined,
@@ -147,6 +286,13 @@ export async function GET(request) {
     }),
     getIndicatorCounts(pool, { now }),
     getHitCoverage(pool, { indicatorId: indicatorId || undefined }),
+    // ⛔ THE EXACT WHOLE-TABLE HIT FIGURES, WHICH IS WHAT THE PAGE'S TILES READ.
+    // `hitSummary` below describes only the rows in `hits` — the newest `limit`
+    // of them — and the two are reported as SEPARATE fields precisely so no
+    // consumer can take a sample for a total. That substitution is the second of
+    // the two defects v2.242.0 fixed.
+    getHitTotals(pool),
+    listIndicatorSources(pool, { now }),
   ]);
 
   const armed = describeArmedState({
@@ -190,19 +336,36 @@ export async function GET(request) {
     hits,
     counts,
     coverage,
+    hitTotals,
+    sources,
     // the derived statements
     armed,
+    // ⛔ `hitSummary` DESCRIBES THE ROWS IN `hits` AND NOTHING WIDER, while
+    // `hitTotals` above is the exact whole-table aggregate. They are deliberately
+    // not merged: a sample and a total that share one name is the substitution
+    // that put three sampled figures on the page's headline tiles and printed
+    // them as totals.
     hitSummary,
+    sourceSummary: summariseSources(sources),
     coverageNote: coverageNote({
       hostnameDevices: coverage.hostnameDevices,
       ipDevices: coverage.ipDevices,
       totalDevices: coverage.totalDevices,
     }),
+    // ⛔ WHAT WAS ACTUALLY APPLIED, echoed back. `null` means absent — never
+    // "we could not read it", because an unreadable value never reached here:
+    // it was refused with a 400 naming what arrived.
     filters: {
       indicatorId: indicatorId || null,
       deviceId: deviceId || null,
       type: type || null,
       limit: limit === undefined ? null : limit,
+      q: q || null,
+      state: state.value === undefined ? null : state.value,
+      source: source || null,
+      matched: matched.value === undefined ? null : matched.value,
+      indicatorLimit: indicatorLimit.value === undefined ? null : indicatorLimit.value,
+      offset: offset.value === undefined ? null : offset.value,
     },
   });
 }

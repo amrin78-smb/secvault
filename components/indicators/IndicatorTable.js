@@ -32,9 +32,35 @@
 // facts: the first is unread, the second means this indicator has been armed and
 // has found nothing, which is itself bounded by the coverage caveat above the
 // table rather than being an all-clear.
+//
+// ⛔ IT WAS SILENTLY TRUNCATED AT 500 OF 1,267 (fixed v2.242.0). `listIndicators`
+// MEASURED `truncated` and the page never read it, so an operator worked to the
+// bottom of a list that was missing 767 of its rows and believed they were
+// finished — CLAUDE.md's own words for the shape: "a truncated list looks
+// COMPLETE, which is the more insidious failure". The shared <Pagination> now
+// states the exact range from a `count(*) OVER ()` on the same statement as the
+// rows, so the count and the rows can never disagree.
+//
+// ⛔ A SECOND PAGER WOULD BE A CONTRACT VIOLATION. `components/ui/Pagination.js`
+// is written as a server component, and `buildPageHref` preserves every other
+// query param — which is what keeps an active filter alive across a page click.
+// Importing it into a CLIENT component pulls it into this bundle, which is fine
+// and is already what `DiffViewer.js` and `StandardTabs.js` do: it holds no
+// server-only code and no state of its own, only <Link>s built from props. Noted
+// so nobody "fixes" the import by hand-rolling a client pager instead.
+//
+// ⛔ THREE EMPTY STATES, WORDED APART AND NOT MERELY GATED APART. "The watchlist
+// could not be read", "No indicator has been added" and "No indicator matches
+// these filters" are three different facts, and only the second says anything
+// about curation. A filter that matched nothing rendering the empty-watchlist
+// sentence would be a filter becoming an all-clear, which is the rule `/work`
+// states and the one this page is least able to afford: the figures above this
+// table are computed over the UNFILTERED set, so they would be sitting directly
+// above a sentence contradicting them.
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import Pagination from '../ui/Pagination';
 import Table from '../ui/Table';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
@@ -157,11 +183,40 @@ function severityCell(row) {
   );
 }
 
+const FOOTNOTE_STYLE = {
+  margin: 0,
+  fontSize: 'var(--text-xs)',
+  color: 'var(--text-muted)',
+  maxWidth: '82ch',
+  lineHeight: 1.5,
+};
+
+/**
+ * @param {Array|null} indicators   the page of rows, or null for a failed read
+ * @param {number|null} [total]     the EXACT unfiltered-or-filtered row count for
+ *   this query, from `count(*) OVER ()`. `null` means it could not be read —
+ *   never 0, which reads as "the list is empty".
+ * @param {number} [page]
+ * @param {number} [pageSize]
+ * @param {number[]} [pageSizes]    the engine's INDICATOR_PAGE_SIZES
+ * @param {object} [searchParams]   the page's own searchParams, so every filter
+ *   survives a page click
+ * @param {boolean} [filtered]      is a filter narrowing this table? It decides
+ *   WHICH empty state renders, and nothing else.
+ * @param {boolean|null} [truncated] are there more rows beyond this page?
+ */
 export default function IndicatorTable({
   indicators,
   types,
   severities,
   canWrite = false,
+  total,
+  page,
+  pageSize,
+  pageSizes,
+  searchParams,
+  filtered = false,
+  truncated,
 }) {
   const router = useRouter();
   const [formOpen, setFormOpen] = useState(false);
@@ -271,6 +326,22 @@ export default function IndicatorTable({
             + 'matching — the collector loads its own copy of the list.'
           }
         />
+      ) : rows.length === 0 && filtered === true ? (
+        // ⛔ A FILTER MUST NEVER BECOME AN ALL-CLEAR. This sentence says nothing
+        // about the watchlist and nothing about the fleet — only that these
+        // filters match no row — and it deliberately shares not one phrase with
+        // the empty-watchlist panel below it. The figures ABOVE this table are
+        // computed over the unfiltered set, so the empty-watchlist wording here
+        // would put the page in direct contradiction with its own headline.
+        <EmptyState
+          title="No indicator matches these filters"
+          message={
+            'Indicators are on the watchlist; none of them matches the filters '
+            + 'applied to this table. Clear the filters to see the whole list. The '
+            + 'figures above are computed over the whole watchlist and are not '
+            + 'narrowed by anything here.'
+          }
+        />
       ) : rows.length === 0 ? (
         <EmptyState
           title="No indicator has been added"
@@ -281,7 +352,41 @@ export default function IndicatorTable({
           }
         />
       ) : (
-        <Table>
+        <>
+          {/* ⛔ AT THE TOP, WHICH IS WHERE THE RANGE EARNS ITS PLACE. "1–25 of
+              1,267" read BEFORE the rows is what stops the twenty-five on screen
+              being taken for the whole set; read after them it arrives too late.
+              `placement="top"` moves the divider to the bottom edge so the
+              control reads as this table's header rather than the footer of
+              whatever came before it. */}
+          <Pagination
+            basePath="/indicators"
+            searchParams={searchParams}
+            page={page}
+            pageSize={pageSize}
+            total={total === undefined ? null : total}
+            pageSizes={pageSizes}
+            label="indicators"
+            placement="top"
+            // ⛔ ALWAYS A BOOLEAN, so an UNREADABLE total still gets working Prev
+            // and Next controls. With `hasMore` undefined, Pagination leaves
+            // unknown-total mode, clamps a reader on page 3 to "page 1" and
+            // hides the controls entirely — a dead end on exactly the render
+            // whose count failed. The note below says the completeness was not
+            // measured, so a disabled Next is never read as "this is the end".
+            hasMore={truncated === true}
+          />
+          {(total === null || total === undefined) && (
+            <p style={{ ...FOOTNOTE_STYLE, color: 'var(--tint-warn-fg)', marginBottom: 8 }}>
+              ⚠ How many indicators are on the watchlist could not be counted, so
+              this page cannot say what share of the list is shown.
+              {truncated === true
+                ? ' There are more indicators than are shown here.'
+                : ' Whether there are more beyond this page was not measured either —'
+                  + ' treat this as a sample rather than the whole set.'}
+            </p>
+          )}
+          <Table>
           <colgroup>
             <col style={{ width: '26%' }} />
             <col style={{ width: '13%' }} />
@@ -411,7 +516,8 @@ export default function IndicatorTable({
               );
             })}
           </tbody>
-        </Table>
+          </Table>
+        </>
       )}
 
       {canWrite && (

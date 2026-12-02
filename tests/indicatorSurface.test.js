@@ -187,6 +187,13 @@ function engineStub() {
 let SESSION = null;
 let SCENARIO = null;
 const DATA_CALLS = [];
+// ⛔ THE QUERY STRING THE CLIENT CONTROLS READ, AND THE NAVIGATIONS THEY
+// PUSH. Both are module scoped for the same reason SESSION is, and both are
+// therefore read and written ONLY inside `serialised()` — see the gate below for
+// what a shared mutable fixture under node:test's concurrency already cost this
+// file once.
+let SEARCH = '';
+const PUSHES = [];
 
 function dataStub() {
   const record = (name) => { DATA_CALLS.push(name); };
@@ -195,6 +202,18 @@ function dataStub() {
     listRecentHits: async () => { record('listRecentHits'); return SCENARIO.hits; },
     getIndicatorCounts: async () => { record('getIndicatorCounts'); return SCENARIO.counts; },
     getHitCoverage: async () => { record('getHitCoverage'); return SCENARIO.coverage; },
+    // ⛔ THE TWO READS v2.242.0 ADDED. `listIndicatorSources` is the collapse
+    // (1,267 indicators -> 3 rows) and `getHitTotals` is the fix for the tiles,
+    // which used to be computed from the newest 200 of 404 hit rows and printed
+    // as whole-table totals. They are stubbed here so the page's render survives
+    // being rewired onto them; the figures themselves are asserted against the
+    // components directly, where every arm including the unreadable one can be
+    // reached.
+    listIndicatorSources: async () => {
+      record('listIndicatorSources');
+      return SCENARIO.sources;
+    },
+    getHitTotals: async () => { record('getHitTotals'); return SCENARIO.hitTotals; },
   };
 }
 
@@ -214,7 +233,16 @@ function installStubs(React) {
   };
   const map = {
     'next/navigation': fake(path.join(REPO, '.stub.nav.js'), {
-      useRouter: () => ({ refresh() {}, push() {} }),
+      useRouter: () => ({
+        refresh() {},
+        // ⛔ RECORDED, NOT SWALLOWED. The whole value of adopting the shared
+        // FilterBar is that `useFilterNav` MERGES into the existing query
+        // instead of rebuilding it from the parameters one control knows about
+        // — which is what silently reset a reader's rows-per-page on
+        // /exposure. That claim is only testable if the push is observable.
+        push(href) { PUSHES.push(href); },
+      }),
+      useSearchParams: () => new URLSearchParams(SEARCH),
     }),
     'next/link': fake(path.join(REPO, '.stub.link.js'), {
       __esModule: true,
@@ -251,6 +279,9 @@ let CoverageNote = null;
 let HitList = null;
 let IndicatorTable = null;
 let IndicatorForm = null;
+let SourcesModule = null;
+let Sources = null;
+let Filters = null;
 let ENGINE = null;
 let rows = null;
 let loadError = null;
@@ -266,6 +297,9 @@ try {
   HitList = require('../components/indicators/IndicatorHitList').default;
   IndicatorTable = require('../components/indicators/IndicatorTable').default;
   IndicatorForm = require('../components/indicators/IndicatorForm').default;
+  SourcesModule = require('../components/indicators/IndicatorSources');
+  Sources = SourcesModule.default;
+  Filters = require('../components/indicators/IndicatorFilters').default;
   Page = require('../app/(dashboard)/indicators/page').default;
 } catch (err) {
   // ⛔ A FAILURE, NEVER A SKIP. A suite that quietly stops checking is the same
@@ -313,10 +347,16 @@ async function renderPage(session, scenario) {
   return serialised(async () => {
     SESSION = session;
     SCENARIO = {
-      indicators: { ok: true, rows: [], error: null },
+      indicators: { ok: true, rows: [], error: null, total: 0, truncated: false,
+        limit: 25, offset: 0 },
       hits: { ok: true, rows: [], error: null },
       counts: { total: 0, enabled: 0, expired: 0, armed: 0 },
       coverage: { hostnameDevices: 7, ipDevices: 16, totalDevices: 17 },
+      sources: { ok: true, rows: [], error: null },
+      hitTotals: {
+        hitRows: 0, totalMatches: 0, distinctIndicators: 0,
+        distinctFirewalls: 0, unattributed: 0, error: null,
+      },
       ...(scenario || {}),
     };
     DATA_CALLS.length = 0;
@@ -396,8 +436,17 @@ describe('⛔ /indicators refuses without view_log_search, on the page itself', 
       assert.doesNotMatch(t, /Not available to your role/, `${label} was refused`);
       assert.match(t, /The watchlist/);
       assert.match(t, /Recorded matches/);
-      assert.ok(calls.length === 4,
-        `expected all four reads, got ${calls.join(', ') || 'none'}`);
+      // ⛔ A MINIMUM, NOT AN EXACT COUNT, AND THE STRONG ASSERTION IS THE
+      // OTHER ONE. The refusal branch above asserts `calls` is EMPTY, which
+      // covers any read name including ones added later — that is the guard
+      // that matters on a page whose subject is unredacted log evidence. This
+      // one only confirms the reads happen when allowed, so adding a read
+      // (v2.242.0 added two) does not fail a build for the wrong reason.
+      for (const name of ['listIndicators', 'listRecentHits',
+        'getIndicatorCounts', 'getHitCoverage']) {
+        assert.ok(calls.includes(name),
+          `${label} did not reach ${name}; the page read ${calls.join(', ') || 'nothing'}`);
+      }
     });
   }
 
@@ -736,7 +785,16 @@ describe('⛔ an unattributed hit is shown, counted, and never named', () => {
       hits: [hit], summary: { ...ENGINE.summariseHits([hit]), unattributed: 3 },
       absenceClaim: ENGINE.ABSENCE_CLAIM,
     })));
-    assert.match(t, /3 of these matches are not attributed/);
+    assert.match(t, /3 of the rows listed here are not attributed/);
+    // ⛔ SCOPED TO THE ROWS, NOT TO THE FLEET. `summariseHits` reads the page
+    // this panel renders, so this is a count over a SAMPLE while the tiles above
+    // it carry the whole table's figure from `getHitTotals`. The old wording ("3
+    // of these matches") was ambiguous enough to be read as the fleet's answer,
+    // which is the one reading that would be wrong.
+    assert.match(t, /not over every recorded match/,
+      'the unattributed footnote must say it counts the rows shown, because the '
+      + 'tiles above the panel now carry the whole-table count and two figures '
+      + 'for one label on one screen is the defect this product guards hardest');
   });
 
   it('⛔ UNATTRIBUTED AND UNREADABLE ARE DIFFERENT, AND DO NOT RENDER ALIKE', () => {
@@ -752,7 +810,7 @@ describe('⛔ an unattributed hit is shown, counted, and never named', () => {
       hits: [hit], summary: { ...ENGINE.summariseHits([hit]), unattributed: 1 },
       absenceClaim: ENGINE.ABSENCE_CLAIM,
     })));
-    assert.match(counted, /1 of these matches are not attributed/);
+    assert.match(counted, /1 of the rows listed here are not attributed/);
     assert.doesNotMatch(counted, /Unattributed matches not counted/);
 
     const unreadable = textOf(render(React.createElement(HitList, {
@@ -877,6 +935,18 @@ describe('⛔ every headline figure is tri-state on the page', () => {
     const { markup } = await renderPage(ADMIN, {
       counts: { total: null, enabled: null, expired: null, armed: null },
       hits: { ok: false, rows: null, error: 'unreadable' },
+      // ⛔ THE THREE HIT TILES READ `getHitTotals` SINCE v2.242.0, NOT THE HIT
+      // LIST. This fixture used to express "nothing could be read" by failing
+      // `listRecentHits` alone, which WAS the tiles' only source when they were
+      // computed from the newest 200 rows and printed as totals. Now that they
+      // read one exact whole-table aggregate, the unreadable case has to be
+      // stated on the read they actually consult. The assertions below are
+      // unchanged, and the test immediately after this group pins that these
+      // two reads must stay DECOUPLED.
+      hitTotals: {
+        hitRows: null, totalMatches: null, distinctIndicators: null,
+        distinctFirewalls: null, unattributed: null, error: 'unreadable',
+      },
     });
     const tiles = markup.match(/<div class="kpi-card ?"[^>]*>/g) || [];
     assert.equal(tiles.length, 4, `expected four tiles, found ${tiles.length}`);
@@ -917,12 +987,71 @@ describe('⛔ every headline figure is tri-state on the page', () => {
     const { markup } = await renderPage(ADMIN, {
       counts: { total: 4, enabled: 2, expired: 1, armed: 1 },
       hits: { ok: false, rows: null, error: 'unreadable' },
+      // ⛔ See the note on the first test in this group: the hit tiles' source
+      // moved to `getHitTotals` in v2.242.0, so the unread case is stated there.
+      hitTotals: {
+        hitRows: null, totalMatches: null, distinctIndicators: null,
+        distinctFirewalls: null, unattributed: null, error: 'unreadable',
+      },
     });
     const tiles = markup.match(/<div class="kpi-card ?"[^>]*>/g) || [];
     const dashed = tiles.filter((t) => /data-unmeasured/.test(t)).length;
     assert.equal(dashed, 3,
       `expected the three hit-derived tiles to be dashed and the armed tile not, `
       + `got ${dashed} dashed`);
+  });
+
+  // ⛔ THE REGRESSION GUARD FOR DEFECT 2'S SUBTLER FORM (added v2.242.0).
+  //
+  // Until v2.242.0 the three hit-derived tiles were computed by `summariseHits`
+  // over the newest 200 rows of `indicator_hits` and printed as whole-table
+  // totals — measured on production 2026-12-02 at 405 hit rows against a 200
+  // limit, where the true figures were 6 indicators / 9 firewalls / 5,512
+  // matches. They now read `getHitTotals`, ONE exact aggregate over the whole
+  // table, and the hit LIST is a separate read feeding a separate panel.
+  //
+  // ⛔ THE OBVIOUS WAY TO MAKE THE TWO FIXTURES ABOVE PASS WAS TO RECOUPLE THEM
+  // — dash the tiles whenever the hit list fails — and that is defect 2 wearing
+  // the fix's clothes: an unrelated 200-row sample failing would claim SecVault
+  // could not read a total it read perfectly, which is a failed read of one
+  // thing recorded as a fact about another. Without this test the next session
+  // reintroduces exactly that and every other test in this file stays green.
+  it('⛔ AN UNREADABLE HIT LIST DOES NOT DASH THE EXACT TOTALS — they are different reads', async () => {
+    const { markup } = await renderPage(ADMIN, {
+      counts: { total: 4, enabled: 2, expired: 1, armed: 1 },
+      // The hit LIST is unreadable…
+      hits: { ok: false, rows: null, error: 'unreadable' },
+      // …while the whole-table aggregate came back perfectly. These are two
+      // statements, two queries and two panels.
+      hitTotals: {
+        hitRows: 9, totalMatches: 15, distinctIndicators: 5,
+        distinctFirewalls: 3, unattributed: 0, error: null,
+      },
+    });
+
+    const tiles = markup.match(/<div class="kpi-card ?"[^>]*>/g) || [];
+    assert.equal(tiles.length, 4, `expected four tiles, found ${tiles.length}`);
+    const dashed = tiles.filter((t) => /data-unmeasured/.test(t)).length;
+    assert.equal(dashed, 0,
+      'a tile was dashed because a DIFFERENT read failed. The three hit figures come '
+      + 'from getHitTotals, which succeeded here; dashing them claims SecVault could '
+      + 'not read a number it is printing on the same screen');
+
+    // ⛔ THE OUTCOME, NOT THE ATTRIBUTE. The figures themselves must be the
+    // aggregate's, so a tile that merely stopped being dashed while still
+    // summing the sample would fail here too.
+    const values = (markup.match(/<div class="stat-value"[^>]*>[\s\S]*?<\/div>\s*<div class="stat-label/g) || [])
+      .map((v) => textOf(v));
+    assert.deepEqual(values, ['1', '5', '3', '15'],
+      `expected the armed count then getHitTotals' own figures, got ${JSON.stringify(values)}`);
+
+    // ⛔ AND THE PANEL BELOW STILL REPORTS ITS OWN FAILURE. The decoupling must
+    // not have been bought by swallowing the hit list's error: both facts are on
+    // screen, each in the place that owns it.
+    const t = textOf(markup);
+    assert.match(t, /unreadable/,
+      'the failed hit-list read vanished from the page — the tiles being honest must '
+      + 'not cost the banner that says the matches below could not be listed');
   });
 
   it('⛔ an unreadable denominator is NAMED in the caption, never dropped', async () => {
@@ -1663,5 +1792,807 @@ describe('⛔ the request bodies match the routes', () => {
       assert.equal(body.type, '');
       assert.equal(body.value, '');
     }
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 18. ⛔ THE COLLAPSE: 1,267 INDICATORS AS THREE ROWS, AND EVERY ROW A WAY IN.
+//
+// Measured on production 2026-12-02: `threat_indicators` holds 1,267 rows in
+// THREE sources, and the page rendered them as one scrolling list truncated at
+// 500 with nothing saying so. The sources panel is the answer, and it is only an
+// answer if each row OPENS the table filtered to that group — otherwise it is a
+// second list above the first.
+// ─────────────────────────────────────────────────────────────────────────────
+const PROD_SOURCES = [
+  { source: 'Tor Project bulk exit list', indicators: 1265, armed: 1265, disabled: 0,
+    expired: 0, matchedIndicators: 4, hitRows: 8, totalMatches: 14,
+    distinctFirewalls: 2, lastSeenAt: '2026-11-30T10:00:00Z' },
+  { source: 'SecVault verification', indicators: 1, armed: 0, disabled: 1, expired: 1,
+    matchedIndicators: 1, hitRows: 396, totalMatches: 5497, distinctFirewalls: 9,
+    lastSeenAt: '2026-11-30T12:00:00Z' },
+  { source: null, indicators: 1, armed: 1, disabled: 0, expired: 0,
+    matchedIndicators: 0, hitRows: 0, totalMatches: 0, distinctFirewalls: 0,
+    lastSeenAt: null },
+];
+
+const summarise = (rows) => ENGINE.summariseSources(rows);
+const sourcesPanel = (summary, claim) => textOf(render(React.createElement(Sources, {
+  summary, claim: claim === undefined ? ENGINE.WATCHLIST_CLAIM : claim,
+})));
+const sourcesMarkup = (summary) => render(React.createElement(Sources, { summary }));
+
+describe('⛔ the sources panel collapses the watchlist and links into it', () => {
+  it('⛔ the three real production sources render as three rows, not 1,267', () => {
+    ok(Sources);
+    const t = sourcesPanel(summarise(PROD_SOURCES));
+    assert.match(t, /Tor Project bulk exit list/);
+    assert.match(t, /SecVault verification/);
+    // ⛔ A NULL SOURCE IS 'Added by hand', because that is what it MEANS — the
+    // column is NULL exactly when a person typed the indicator into the form.
+    // "Unknown" would hide the group an operator is most likely to want behind
+    // a word that reads like a fault.
+    assert.match(t, /Added by hand/);
+    assert.match(t, /3 sources/, 'the headline must state the collapse');
+    assert.match(t, /1,267 indicators/,
+      'the total is a SUM over the groups and is the figure that says the panel '
+      + 'covers the whole list');
+  });
+
+  it('⛔ EVERY ROW IS A LINK INTO THE FILTERED TABLE', () => {
+    const markup = sourcesMarkup(summarise(PROD_SOURCES));
+    assert.match(markup,
+      /href="\/indicators\?source=Tor%20Project%20bulk%20exit%20list"/,
+      'a source with spaces must be encoded, or the href is a different filter');
+    assert.match(markup, new RegExp(`href="/indicators\\?source=${ENGINE.NO_SOURCE}"`),
+      'the null group must be reachable through the sentinel, or the one group an '
+      + 'operator typed in themselves is the only one they cannot open');
+  });
+
+  it('⛔ sourceLink: the sentinel, the encoding, and the rows that must NOT link', () => {
+    ok(SourcesModule);
+    const { sourceLink } = SourcesModule;
+
+    const nullGroup = sourceLink({ source: null });
+    assert.equal(nullGroup.kind, 'ok');
+    assert.equal(nullGroup.href, `/indicators?source=${ENGINE.NO_SOURCE}`);
+
+    assert.equal(sourceLink({ source: 'a b&c' }).href, '/indicators?source=a%20b%26c',
+      'an unencoded & would split the query string and drop the rest of the filter');
+
+    // ⛔ THE ROW WITH NO `source` KEY AT ALL. A projection that omitted the
+    // column tells us nothing about provenance, and `?source=undefined` is a
+    // filter that matches nothing while appearing to be the group clicked.
+    for (const row of [{}, { indicators: 5 }, null, undefined, 'nonsense', 42]) {
+      const link = sourceLink(row);
+      assert.equal(link.kind, 'unreadable', `sourceLink(${JSON.stringify(row)}) linked anyway`);
+      assert.equal(link.href, null);
+      assert.ok(link.reason && link.reason.length > 20, 'an unlinkable row owes a reason');
+    }
+    assert.equal(sourceLink({ source: 42 }).kind, 'unreadable',
+      'a non-string source is not a filter value; String(42) would be a guess');
+
+    // ⛔ AND THE THIRD CASE, WHICH IS THE ONE THAT WAS NEARLY SHIPPED AS A LINK.
+    // `?source=` is how this product spells the ABSENCE of a filter at three
+    // layers — mergeFilterQuery deletes it, buildPageHref skips it, and the
+    // engine's firstParam reads it as null — so a link for a blank-text source
+    // would return the WHOLE list while the operator's click said one group.
+    const blank = sourceLink({ source: '' });
+    assert.equal(blank.kind, 'not_addressable');
+    assert.equal(blank.href, null);
+    assert.match(blank.reason, /whole watchlist|no filter at all/,
+      'the refusal must say WHY, or it reads as a bug rather than a boundary');
+
+    // The blank-text group is not unreadable, and must not be reported as it.
+    assert.notEqual(blank.kind, sourceLink({}).kind,
+      '"we could not read the source" and "the source cannot be addressed" are '
+      + 'different facts with different first steps');
+  });
+
+  it('⛔ a blank-text source renders its label, not an em-dash, and says why', () => {
+    const t = sourcesPanel(summarise([
+      { source: '', indicators: 2, armed: 2, disabled: 0, expired: 0,
+        matchedIndicators: 0, hitRows: 0, totalMatches: 0, distinctFirewalls: 0,
+        lastSeenAt: null },
+    ]));
+    assert.match(t, /blank text/i,
+      'the label is KNOWN, so claiming it was not measured would be a second lie');
+    assert.match(t, /whole watchlist|no filter at all/,
+      'the reason a group cannot be opened is what decides what the operator does '
+      + 'next, so it is on the row rather than only in a tooltip');
+  });
+
+  it('⛔ a figure that did not read is an em-dash, never a 0', () => {
+    const markup = sourcesMarkup(summarise([
+      { source: 'Half-read feed', indicators: null, armed: null, disabled: null,
+        expired: null, matchedIndicators: null, hitRows: null, totalMatches: null,
+        distinctFirewalls: null, lastSeenAt: null },
+    ]));
+    const t = textOf(markup);
+    assert.match(markup, /var\(--unmeasured\)/,
+      'an unread count must wear the hueless treatment');
+    assert.doesNotMatch(t, /\b0\b/,
+      `an unread count rendered as a zero, which says "this feed found nothing" `
+      + `about a feed nobody counted. The panel read: ${t.slice(0, 400)}`);
+    assert.match(t, /Size not measured/,
+      'bulk: false does NOT mean hand-curated — a count nobody read must not name '
+      + 'a 1,265-row feed as something an operator typed');
+    assert.match(t, /Not measured/,
+      'whether anything matched was not read, and that is not "no match recorded"');
+  });
+
+  it('⛔ a sum over an unreadable member is an em-dash, not a short total', () => {
+    const t = sourcesPanel(summarise([
+      PROD_SOURCES[0],
+      { ...PROD_SOURCES[1], indicators: null },
+    ]));
+    assert.doesNotMatch(t, /1,265 indicators/,
+      'the total printed the readable member alone. A total that silently omits a '
+      + 'source reads as a smaller watchlist than exists, and an operator who '
+      + 'takes 1,265 for 1,266 never asks where the rest went');
+    assert.match(t, /— indicators/,
+      'the unreadable total must be an em-dash');
+  });
+
+  it('⛔ `partial` IS DISCLOSED AND MUST NOT BLANK THE PANEL', () => {
+    const summary = summarise([PROD_SOURCES[0], { ...PROD_SOURCES[1], totalMatches: null }]);
+    assert.equal(summary.unreadable, false, 'the engine must not widen partial into unreadable');
+    assert.equal(summary.partial, true);
+    const t = sourcesPanel(summary);
+    assert.match(t, /Tor Project bulk exit list/,
+      'hiding two good rows to disclose one bad figure is the opposite trade');
+    assert.match(t, /At least one figure in this table could not be read/);
+    assert.match(t, /rather than a zero/);
+  });
+
+  it('⛔ THREE ABSENCES, THREE PANELS, WORDED APART', () => {
+    // 1. the read never reached the panel — a fault in SecVault's own wiring,
+    //    and the shape no engine can produce, so only a direct render reaches it.
+    const absent = sourcesPanel(null);
+    // 2. the grouping was read and failed.
+    const unreadable = sourcesPanel(summarise(null));
+    // 3. a MEASURED "nothing is on the list".
+    const empty = sourcesPanel(summarise([]));
+
+    assert.match(absent, /did not reach this panel/);
+    assert.match(unreadable, /could not be read/);
+    assert.match(empty, /No indicator is on the watchlist/);
+
+    for (const [a, b, an, bn] of [
+      [absent, unreadable, 'absent', 'unreadable'],
+      [absent, empty, 'absent', 'empty'],
+      [unreadable, empty, 'unreadable', 'empty'],
+    ]) {
+      assert.notEqual(a, b, `the ${an} and ${bn} panels rendered identically`);
+    }
+
+    // ⛔ AND NEITHER FAILURE MAY RENDER AS "no indicator has a source", which is
+    // a lie about curation.
+    assert.doesNotMatch(absent, /No indicator is on the watchlist/);
+    assert.doesNotMatch(unreadable, /No indicator is on the watchlist/);
+    // ⛔ A failed read of this grouping says nothing about ingest.
+    assert.match(unreadable, /collector loads its own copy/);
+    // ⛔ An empty one is about the list, not the fleet.
+    assert.match(empty, /not about the fleet/);
+  });
+
+  it('⛔ it is HUELESS: no severity ramp token anywhere in the panel', () => {
+    // ⛔ COLLECTED ACROSS ALL THREE TONES AND CHECKED AT THE END: the third
+    // case renders only HATCH chips (no <Badge> at all), so an "at least one
+    // badge" assertion inside the loop would fail on correct code — and a guard
+    // that cries wolf gets waived, which loses the check altogether.
+    const seenBadges = [];
+    for (const summary of [
+      summarise(PROD_SOURCES),
+      summarise([{ ...PROD_SOURCES[1] }]),          // 0 armed — the one 'warn' tone
+      summarise([{ source: 'x', indicators: null }]), // unknown
+    ]) {
+      const markup = sourcesMarkup(summary);
+      for (const banned of ['--red', '--green', '--sev-crit', '--sev-high',
+        '--sev-med', '--sev-low', '--sev-ok', '--tint-danger', '--tint-success',
+        '--yellow', '--orange']) {
+        assert.equal(markup.includes(banned), false,
+          `the sources panel wore ${banned}. Whether a feed is armed is `
+          + 'CONFIGURATION, not severity, and a green chip beside a match count '
+          + 'reads as an all-clear over a fleet where 7 of 17 firewalls send '
+          + 'hostname-bearing logs at all');
+      }
+      // ⛔ AND THE BADGE CLASSES, WHICH THE TOKEN SCAN ABOVE CANNOT SEE —
+      // measured by mutation: `<Badge color="muted">` -> `color="success"` left
+      // this test GREEN, because `Badge` maps its prop to `badge-green` rather
+      // than writing a CSS variable. A guard that cannot see the one way this
+      // panel would actually acquire a hue is a guard that cannot fire.
+      const badges = [...markup.matchAll(/class="badge (badge-[a-z]+)/g)].map((m) => m[1]);
+      seenBadges.push(...badges);
+      for (const cls of badges) {
+        assert.equal(cls, 'badge-gray',
+          `a chip in the sources panel rendered as ${cls}. Every state here is `
+          + 'hueless and the WORDS carry the distinction — the call '
+          + 'IndicatorTable.STATE_META and VpnDetections.STATUS_BADGE were both '
+          + 'corrected to make');
+      }
+    }
+    assert.ok(seenBadges.length > 0,
+      'no <Badge> rendered in any of the three tones, so the class assertion '
+      + 'above proved nothing — which is the guard-that-cannot-fire pattern '
+      + 'inside the test written to catch a hue');
+  });
+
+  it('⛔ the engine sentence is RENDERED, not left in a tooltip', () => {
+    const row = PROD_SOURCES[2];
+    const described = ENGINE.describeSourceGroup(row);
+    const t = sourcesPanel(summarise([row]));
+    assert.ok(described.sentence.length > 40);
+    assert.ok(t.includes(described.sentence),
+      'the sentence is what stops a 0 in the Matches column reading as an '
+      + `all-clear, and a tooltip is unreachable by keyboard and invisible on `
+      + `touch. Expected: ${described.sentence}`);
+  });
+
+  it('⛔ a source with no match never reads as an all-clear', () => {
+    const t = sourcesPanel(summarise([PROD_SOURCES[2]]));
+    for (const banned of ['clean', 'no threats', 'all clear', 'secure',
+      'none found', 'not present', 'safe']) {
+      assert.equal(t.toLowerCase().includes(banned), false,
+        `the panel said "${banned}" over a source with 0 matches`);
+    }
+    assert.match(t, /No match recorded/,
+      'the chip must say a match was not RECORDED, which is a statement about our '
+      + 'evidence rather than about the estate');
+  });
+
+  it('the claim is rendered verbatim when given, and nothing is invented without it', () => {
+    assert.match(sourcesPanel(summarise(PROD_SOURCES)),
+      new RegExp(ENGINE.WATCHLIST_CLAIM.slice(0, 40).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    const none = sourcesPanel(summarise(PROD_SOURCES), null);
+    assert.doesNotMatch(none, /It is not a statement that a connection succeeded/,
+      'with no claim passed the panel must say nothing in its place');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 19. ⛔ THE FILTERS, ON THE SHARED BAR, AND THE CONTROL THAT MUST NOT LIE ABOUT
+//     ITS OWN STATE.
+//
+// ⛔ THE RENDERS BELOW READ `SEARCH` AND WRITE `PUSHES`, BOTH MODULE SCOPED, so
+// every one of them goes through the SAME `serialised()` gate the page renders
+// use. node:test runs the async subtests of different suites CONCURRENTLY, and
+// this file has already watched a shared mutable fixture produce a confident,
+// plausible, wrong failure once.
+// ─────────────────────────────────────────────────────────────────────────────
+const FILTER_PROPS = {
+  types: ENGINE.INDICATOR_TYPE_META,
+  states: ENGINE.INDICATOR_STATES,
+  matchedFilters: ENGINE.MATCHED_FILTERS,
+  sources: null,
+  noSource: ENGINE.NO_SOURCE,
+  unrecognised: [],
+};
+
+function filterBar(qs, props) {
+  ok(Filters);
+  return serialised(async () => {
+    SEARCH = qs || '';
+    PUSHES.length = 0;
+    const markup = render(React.createElement(Filters, { ...FILTER_PROPS, ...(props || {}) }));
+    return { markup, text: textOf(markup) };
+  });
+}
+
+describe('⛔ the watchlist filters', () => {
+  it('⛔ THE FIVE KEYS ARE LITERALS THE urlFilters GUARD CAN SEE', () => {
+    // ⛔ THIS IS NOT A STYLE RULE. tests/urlFilters.test.js extracts a page's
+    // filter defs with /key:\s*'([a-zA-Z_]+)'/g and requires every
+    // `searchParams?.X` the page reads to be either one of them or a declared
+    // non-filter. A computed key would make this page INVISIBLE to that guard,
+    // and its own comment records that "a page which forgets to join it is
+    // covered by NOTHING". So the extraction is run here too, against the real
+    // file, and compared with the engine's own frozen list.
+    const src = stripComments(
+      fs.readFileSync(path.join(REPO, 'components/indicators/IndicatorFilters.js'), 'utf8')
+    );
+    const found = [...src.matchAll(/key:\s*'([a-zA-Z_]+)'/g)].map((m) => m[1]);
+    assert.deepEqual(found, [...ENGINE.INDICATOR_FILTER_KEYS],
+      'the defs the shared guard can see do not match the engine\'s own '
+      + 'INDICATOR_FILTER_KEYS, in order');
+    for (const forbidden of ['page', 'limit']) {
+      assert.equal(found.includes(forbidden), false,
+        `${forbidden} is a declared NON-filter: a chip that removes it navigates `
+        + 'rather than narrows, and "Clear filters" must not throw away the '
+        + 'rows-per-page the operator chose');
+    }
+  });
+
+  it('all five controls render, each with its own label', async () => {
+    const { markup, text } = await filterBar('');
+    for (const [key, label] of [['q', 'Search'], ['type', 'Type'], ['state', 'State'],
+      ['source', 'Source'], ['matched', 'Matched']]) {
+      assert.match(markup, new RegExp(`id="ind-${key}"`),
+        `the ${key} control is missing`);
+      assert.match(markup, new RegExp(`for="ind-${key}"`),
+        `the ${key} control has no <label for>, so it announces as "edit text, blank" `
+        + '— the defect LdapRolesPanel shipped on the field that decides who is an '
+        + 'Administrator');
+      assert.ok(text.includes(label), `the ${key} control has no visible label`);
+    }
+  });
+
+  it('⛔ every option comes from a registry, and nothing else is offered', async () => {
+    const { markup } = await filterBar('');
+    for (const meta of ENGINE.INDICATOR_TYPE_META) {
+      assert.match(markup, new RegExp(`value="${meta.type}"`),
+        `the type ${meta.type} is in the registry and is not offered`);
+    }
+    for (const st of ENGINE.INDICATOR_STATES) {
+      assert.match(markup, new RegExp(`value="${st}"`));
+    }
+    for (const m of ENGINE.MATCHED_FILTERS) {
+      assert.match(markup, new RegExp(`value="${m}"`));
+    }
+  });
+
+  it('⛔ the source options come from the sources READ, with their counts', async () => {
+    const { markup, text } = await filterBar('', { sources: summarise(PROD_SOURCES).sources });
+    assert.match(markup, /value="Tor Project bulk exit list"/);
+    assert.match(text, /Tor Project bulk exit list \(1,265\)/,
+      'the count belongs in the label, not in a second control');
+    assert.match(markup, new RegExp(`value="${ENGINE.NO_SOURCE}"`));
+    assert.match(text, /Added by hand/);
+  });
+
+  it('⛔ a count that did not read is LEFT OUT, never printed as (0)', async () => {
+    const { text } = await filterBar('', {
+      sources: summarise([{ source: 'Half-read feed', indicators: null }]).sources,
+    });
+    assert.match(text, /Half-read feed/);
+    assert.doesNotMatch(text, /Half-read feed \(0\)/,
+      'a "(0)" beside a feed whose size nobody read is a fabricated measurement');
+  });
+
+  it('⛔ A SOURCE RECORDED AS BLANK TEXT IS NOT OFFERED', async () => {
+    // Its only possible option value is '', which is how this product spells
+    // "All" — mergeFilterQuery DELETES an empty value — so the option would
+    // clear the filter and show the whole list while reading as narrowed.
+    const { markup } = await filterBar('', {
+      sources: summarise([{ source: '', indicators: 2 }, PROD_SOURCES[0]]).sources,
+    });
+    const options = [...markup.matchAll(/<option value="([^"]*)"/g)].map((m) => m[1]);
+    const blanks = options.filter((v) => v === '');
+    assert.equal(blanks.length, 4,
+      'exactly the four "All" options may carry an empty value; a blank-text '
+      + `source added a fifth. Options were: ${JSON.stringify(options)}`);
+  });
+
+  it('⛔ a WHITESPACE-ONLY source is offered, readable, and keeps its value', async () => {
+    // ⛔ WHITESPACE IS NOT EMPTY, AND THE DIFFERENCE DECIDES WHETHER THE GROUP
+    // CAN BE OPENED AT ALL. `?source=%20` is a real, distinct value the data
+    // layer matches on exactly, so unlike '' it IS offered — but the raw text as
+    // a label is an option nobody can read or find.
+    const { markup, text } = await filterBar('', {
+      sources: summarise([{ source: '  ', indicators: 3 }]).sources,
+    });
+    assert.match(markup, /<option value="  "/,
+      'the value must be preserved exactly, or the filter targets a group that '
+      + 'does not exist');
+    assert.match(text, /Source recorded as blank text \(3\)/,
+      'and the label must be legible, in describeSourceGroup\'s own wording so '
+      + 'the select and the sources panel name the group the same way');
+  });
+
+  it('⛔ AN ACTIVE VALUE NOT IN THE LIST IS STILL SHOWN AS SELECTED', async () => {
+    // A <select> whose value matches no option renders as the FIRST option —
+    // "All" — so the control would claim no filter was applied over a table
+    // filtered to nothing.
+    const { markup } = await filterBar('source=a-retired-feed', {
+      sources: summarise(PROD_SOURCES).sources,
+    });
+    assert.match(markup, /<option value="a-retired-feed" selected="">/,
+      'a bookmarked source that no indicator carries left the control reading '
+      + '"All sources" over a filtered table');
+    assert.match(textOf(markup), /no indicator carries this source/,
+      'and it must say so, or the operator reads an empty table as an empty list');
+  });
+
+  it('⛔ an unrecognised ENUM value is shown as selected AND named', async () => {
+    const { markup, text } = await filterBar('state=armedd', {
+      unrecognised: ['state'],
+    });
+    assert.match(markup, /<option value="armedd" selected="">/);
+    assert.match(text, /not a value SecVault knows/);
+    assert.match(text, /matches nothing/,
+      'the engine KEEPS an unrecognised value and the data layer applies an '
+      + 'always-false predicate for it, so the operator is owed the reason the '
+      + 'table is empty');
+    assert.match(text, /not because the watchlist is/,
+      'and it must say the emptiness is the filter\'s, not the list\'s');
+    assert.match(text, /computed over the whole list/,
+      'the figures above are unfiltered and the note must say so, or the reader '
+      + 'reconciles an empty table against a non-zero headline and distrusts both');
+  });
+
+  it('⛔ with nothing unrecognised the warning is absent', async () => {
+    const { text } = await filterBar('state=armed', { unrecognised: [] });
+    assert.doesNotMatch(text, /not a value SecVault knows/);
+    assert.doesNotMatch(text, /matches nothing/,
+      'a permanent warning for the system working correctly teaches an operator '
+      + 'to ignore the one that matters');
+  });
+
+  it('⛔ COULD NOT MEASURE: an unread source list says so and is not "no sources"', async () => {
+    const { text } = await filterBar('', { sources: null });
+    assert.match(text, /could not be read/);
+    assert.match(text, /not a statement that no indicator has a source/);
+    const measured = await filterBar('', { sources: summarise([]).sources });
+    assert.doesNotMatch(measured.text, /could not be read/,
+      'a MEASURED empty grouping is not a failed read');
+  });
+
+  it('⛔ NO SECOND RANGE FIGURE — the pager owns that sentence', async () => {
+    const { text } = await filterBar('type=ip', { sources: summarise(PROD_SOURCES).sources });
+    assert.doesNotMatch(text, /Showing \d+ of \d+/,
+      'FilterBar\'s count line and <Pagination>\'s "1–25 of 1,267" would be two '
+      + 'figures for one label on one screen, over the same set, and only the '
+      + 'pager\'s is exact');
+  });
+
+  it('⛔ every applied filter gets a chip, and page/limit get NONE', async () => {
+    const { text } = await filterBar('type=ip&limit=200&page=3');
+    // ⛔ THE CHIP READS AS THE CONTROL DID, which is what `defs[].options`
+    // buys: the chip shows the OPTION's own wording rather than the raw column
+    // value. Derived from the registry rather than typed out, so a relabelled
+    // type cannot quietly stop being asserted.
+    const ipLabel = ENGINE.INDICATOR_TYPE_META.find((t) => t.type === 'ip').label;
+    assert.ok(text.includes(`Type ${ipLabel}`),
+      'an applied filter with no indicator is the thing the chip row exists for, '
+      + `and it must read as the control did ("${ipLabel}", not "ip"). `
+      + `The bar read: ${text.slice(0, 300)}`);
+    assert.doesNotMatch(text, /Remove filter page/i);
+    assert.doesNotMatch(text, /Remove filter limit/i);
+  });
+
+  it('⛔ THE MERGE THIS COMPONENT DEPENDS ON: a filter change keeps limit, drops page', () => {
+    // ⛔ NOT A SOURCE SCAN — the real shared arithmetic, called. The reason the
+    // four hand-rolled bars were replaced is that each REBUILT the query from
+    // the parameters it knew about, and /exposure silently reset a reader who
+    // had chosen 200 rows back to 50. This page is the first indicator surface
+    // with a rows-per-page control at all, so that regression would land here.
+    const { filterHref, clearedFilterQuery } = require('../lib/urlFilters');
+    const href = filterHref('/indicators', 'limit=200&page=3&q=tor', { type: 'ip' });
+    assert.match(href, /limit=200/, 'a filter change discarded the rows-per-page');
+    assert.match(href, /q=tor/, 'a filter change discarded another filter');
+    assert.match(href, /type=ip/);
+    assert.doesNotMatch(href, /page=3/,
+      'page 3 of a larger result set lands past the end of a smaller one and '
+      + 'renders an empty table, which reads as "the watchlist is empty"');
+
+    const cleared = clearedFilterQuery('limit=200&page=3&q=tor&type=ip&source=x');
+    assert.match(cleared, /limit=200/,
+      '"Clear filters" must keep the rows-per-page, which is not a filter');
+    assert.doesNotMatch(cleared, /q=|type=|source=|page=/);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 20. ⛔ THE TABLE WAS SILENTLY TRUNCATED AT 500 OF 1,267, AND A FILTER MUST
+//     NEVER BECOME AN ALL-CLEAR.
+//
+// `listIndicators` MEASURED `truncated` and the page never read it, so an
+// operator worked to the bottom of a list missing 767 of its rows and believed
+// they were finished. The pager is the disclosure; the third empty state is what
+// stops the fix creating a worse bug than the one it closes.
+// ─────────────────────────────────────────────────────────────────────────────
+const IND_ROW = (i) => ({
+  id: `id-${i}`, value: `c2-${i}.example.com`, indicator_type: 'domain',
+  severity: 'high', is_enabled: true, expires_at: null, hit_count: 0,
+  last_seen_at: null, created_by: 'amrin', created_at: '2026-11-01T00:00:00Z',
+});
+const PAGE_ROWS = Array.from({ length: 25 }, (_, i) => IND_ROW(i));
+
+const table = (props) => render(React.createElement(IndicatorTable, {
+  indicators: PAGE_ROWS, types: ENGINE.INDICATOR_TYPE_META,
+  severities: ENGINE.SEVERITIES, canWrite: false,
+  total: 1267, page: 1, pageSize: ENGINE.INDICATOR_PAGE_SIZE,
+  pageSizes: ENGINE.INDICATOR_PAGE_SIZES, searchParams: {},
+  filtered: false, truncated: true, ...(props || {}),
+}));
+
+describe('⛔ the watchlist table discloses how much of the list it is showing', () => {
+  it('⛔ THE EXACT RANGE IS ON SCREEN — production\'s own 1,267', () => {
+    const t = textOf(table());
+    assert.match(t, /1–25 of 1,267 indicators/,
+      'the range read BEFORE the rows is what stops the twenty-five on screen '
+      + 'being taken for the whole set');
+    assert.match(t, /Page 1 of 51/,
+      'and the page count is what says 767 rows were missing from the old view');
+
+    // ⛔ ABOVE THE ROWS, WHICH IS WHERE THE RANGE EARNS ITS PLACE. Read
+    // BEFORE the twenty-five rows it stops them being taken for the whole set;
+    // read after them it arrives too late. DOM ORDER, not the `placement` prop
+    // — the prop is the mechanism and the order is the outcome.
+    const markup = table();
+    const rangeAt = markup.indexOf('of 1,267');
+    const firstRowAt = markup.indexOf('c2-0.example.com');
+    assert.ok(rangeAt > -1 && firstRowAt > -1);
+    assert.ok(rangeAt < firstRowAt,
+      'the range was rendered BELOW the rows, so a reader meets twenty-five rows '
+      + 'with nothing saying they are 2% of the list');
+
+    // ⛔ AND ITS DIVIDER IS ON THE BOTTOM EDGE. A control above a table with a
+    // TOP border reads as the footer of whatever came before it rather than the
+    // header of the table it belongs to — which is what `placement="top"` is
+    // for, and the only rendered difference it makes.
+    const head = markup.slice(0, rangeAt);
+    assert.match(head, /border-bottom:1px solid var\(--border\)/,
+      'the pager above the table has no bottom divider');
+    assert.doesNotMatch(head, /border-top:1px solid var\(--border\)/,
+      'the pager above the table drew a TOP divider, so it reads as the previous '
+      + 'block\'s footer');
+  });
+
+  it('⛔ EVERY FILTER SURVIVES A PAGE CLICK', () => {
+    const markup = table({
+      searchParams: { type: 'domain', state: 'armed', q: 'tor', limit: '25' },
+      page: 2, total: 1267,
+    });
+    const nexts = [...markup.matchAll(/href="([^"]*page=3[^"]*)"/g)].map((m) => m[1]);
+    assert.ok(nexts.length > 0, `no Next link carrying page=3. Markup: ${markup.slice(0, 600)}`);
+    for (const href of nexts) {
+      for (const part of ['type=domain', 'state=armed', 'q=tor', 'limit=25']) {
+        assert.ok(href.includes(part),
+          `the Next link dropped ${part} (${href}). Losing the active filter on a `
+          + 'page click silently changes what you are looking at halfway through '
+          + 'reading it');
+      }
+    }
+    // ⛔ PREV FROM PAGE 2 DROPS THE PARAM RATHER THAN WRITING page=1, which is
+    // what keeps `?page=` noise out of a URL somebody pastes into a ticket. The
+    // link is identified by its own text, because the page-size links also drop
+    // the page and a bare "an href with no page=" would be satisfied by one of
+    // those.
+    const prev = /<a href="([^"]*)"[^>]*>\u2190 Prev<\/a>/.exec(markup);
+    assert.ok(prev, `no Prev link on page 2. Markup: ${markup.slice(0, 900)}`);
+    assert.equal(prev[1].includes('page='), false,
+      `Prev wrote a page param (${prev[1]})`);
+    for (const part of ['type=domain', 'state=armed', 'q=tor', 'limit=25']) {
+      assert.ok(prev[1].includes(part), `Prev dropped ${part} (${prev[1]})`);
+    }
+  });
+
+  it('⛔ A PAGE-SIZE LINK RESETS THE PAGE AND KEEPS THE FILTERS', () => {
+    const markup = table({ searchParams: { type: 'domain', page: '4' }, page: 4 });
+    const sizes = [...markup.matchAll(/href="([^"]*limit=200[^"]*)"/g)].map((m) => m[1]);
+    assert.ok(sizes.length === 1, `expected one limit=200 link, got ${sizes.length}`);
+    assert.ok(sizes[0].includes('type=domain'), 'the size link dropped the filter');
+    assert.equal(sizes[0].includes('page='), false,
+      'page 4 of 25-row pages is not page 4 of 200-row pages, and keeping the '
+      + 'number lands the reader somewhere arbitrary');
+  });
+
+  it('⛔ every offered page size is one the shared resolver can actually reach', () => {
+    const { resolvePageSize, MAX_PAGE_SIZE } = require('../lib/pagination');
+    for (const sz of ENGINE.INDICATOR_PAGE_SIZES) {
+      assert.equal(resolvePageSize(String(sz), ENGINE.INDICATOR_PAGE_SIZE), sz,
+        `the page-size link ${sz} resolves to something else (the shared ceiling `
+        + `is ${MAX_PAGE_SIZE}). A control whose largest link does not do what it `
+        + 'says is worse than not offering it');
+    }
+  });
+
+  it('⛔ THREE EMPTY STATES, WORDED APART AND NOT MERELY GATED APART', () => {
+    const unread = textOf(table({ indicators: null, filtered: false }));
+    const nothingAdded = textOf(table({ indicators: [], filtered: false, total: 0 }));
+    const filteredOut = textOf(table({ indicators: [], filtered: true, total: 0 }));
+
+    assert.match(unread, /The watchlist could not be read/);
+    assert.match(nothingAdded, /No indicator has been added/);
+    assert.match(filteredOut, /No indicator matches these filters/);
+
+    // ⛔ A FILTER MUST NEVER BECOME AN ALL-CLEAR. The figures above this table
+    // are computed over the UNFILTERED set, so the empty-watchlist wording here
+    // would put the page in direct contradiction with its own headline.
+    assert.doesNotMatch(filteredOut, /No indicator has been added/);
+    assert.doesNotMatch(filteredOut, /The watchlist is empty/);
+    assert.doesNotMatch(filteredOut, /nothing is being matched at ingest/,
+      'the filtered sentence must say NOTHING about the fleet or about curation');
+    assert.match(filteredOut, /Indicators are on the watchlist/,
+      'and it must say the opposite: there ARE indicators, none matches the filter');
+    assert.match(filteredOut, /computed over the whole watchlist/);
+
+    // ⛔ AND THE OTHER TWO KEEP THEIR OWN MEANINGS.
+    assert.doesNotMatch(nothingAdded, /No indicator matches these filters/);
+    assert.doesNotMatch(unread, /No indicator has been added/);
+    assert.match(nothingAdded, /not about the fleet/);
+    assert.match(unread, /collector loads its own copy/);
+
+    for (const [a, b, n] of [[unread, nothingAdded, 'unread/empty'],
+      [nothingAdded, filteredOut, 'empty/filtered'], [unread, filteredOut, 'unread/filtered']]) {
+      assert.notEqual(a, b, `the ${n} panels rendered identically`);
+    }
+  });
+
+  it('⛔ A FILTER NARROWS THE TABLE; IT DOES NOT REPLACE IT', () => {
+    // ⛔ FOUND BY MUTATION: dropping the `rows.length === 0` half of the
+    // filtered-empty guard (`) : filtered === true ? (`) left every test GREEN
+    // while HIDING THE WHOLE TABLE the moment any filter was applied — the
+    // operator would narrow to `?state=armed` and be told no indicator matches
+    // it, over 25 rows that do. `filtered` decides WHICH empty state renders and
+    // nothing else.
+    const markup = table({ filtered: true, total: 25, truncated: false });
+    const t = textOf(markup);
+    assert.match(t, /c2-0\.example\.com/,
+      'a filtered table with rows rendered no rows');
+    assert.doesNotMatch(t, /No indicator matches these filters/);
+    assert.doesNotMatch(t, /No indicator has been added/);
+    assert.match(t, /1–25 of 25 indicators/,
+      'and the range still describes the FILTERED set it is showing');
+  });
+
+  it('⛔ A FAILED READ IS THE READ PANEL EVEN WHEN A FILTER IS APPLIED', () => {
+    // ⛔ `filtered` DECIDES BETWEEN THE TWO EMPTY STATES AND NOTHING ELSE. An
+    // unreadable list under a filter is still an unreadable list, and reporting
+    // it as "no indicator matches these filters" would turn a fault into a
+    // result the operator would try to fix by clearing a filter.
+    const t = textOf(table({ indicators: null, filtered: true }));
+    assert.match(t, /The watchlist could not be read/);
+    assert.doesNotMatch(t, /No indicator matches these filters/);
+  });
+
+  it('⛔ no pager is drawn over an empty or unreadable table', () => {
+    for (const props of [{ indicators: null }, { indicators: [], total: 0 },
+      { indicators: [], total: 0, filtered: true }]) {
+      const t = textOf(table(props));
+      assert.doesNotMatch(t, /Page \d+ of \d+/,
+        'a pager over an empty panel offers a page that does not exist');
+      assert.doesNotMatch(t, /of 1,267 indicators/);
+    }
+  });
+
+  it('⛔ COULD NOT MEASURE: an unreadable total never prints as a range', () => {
+    const t = textOf(table({ total: null, truncated: true }));
+    assert.doesNotMatch(t, /of 0 indicators|1–25 of 0/,
+      'a null total read as 0 would say "none" over twenty-five visible rows');
+    assert.match(t, /total not counted/,
+      'the shared pager says so rather than fabricating a count');
+    assert.match(t, /could not be counted/,
+      'and the table states it in words, because the pager\'s phrasing is terse');
+    assert.match(t, /There are more indicators than are shown here/,
+      'truncated: true with an unreadable total is the one case the pager cannot '
+      + 'express, so the table must');
+  });
+
+  it('⛔ an unreadable total still leaves working page controls', () => {
+    // With `hasMore` undefined the shared pager leaves unknown-total mode,
+    // clamps a reader on page 3 to "page 1" and hides the controls entirely — a
+    // dead end on exactly the render whose count failed.
+    const markup = table({ total: null, truncated: false, page: 3, searchParams: { page: '3' } });
+    const t = textOf(markup);
+    assert.match(t, /Page 3/, `a reader on page 3 was told they were elsewhere: ${t.slice(0, 300)}`);
+    assert.match(markup, /href="[^"]*page=2"/, 'there was no way back from page 3');
+  });
+
+  it('⛔ COULD NOT MEASURE: an unmeasured `truncated` is not "this is the end"', () => {
+    const t = textOf(table({ total: null, truncated: null }));
+    assert.match(t, /was not measured/,
+      'with the total unreadable and completeness unmeasured, a disabled Next '
+      + 'must not be read as the bottom of the list');
+    assert.match(t, /sample rather than the whole set/);
+  });
+
+  it('⛔ a counted total needs no warning — the range already says it', () => {
+    const t = textOf(table({ total: 1267, truncated: true }));
+    assert.doesNotMatch(t, /could not be counted/,
+      'a permanent caveat over a figure that WAS measured teaches an operator to '
+      + 'ignore the one that matters');
+  });
+
+  it('⛔ EVERY EXISTING BEHAVIOUR SURVIVED THE PAGINATION CHANGE', () => {
+    // ⛔ THIS IS A PRESENTATION CHANGE AND THE WRITE PATHS WERE NOT TOUCHED. The
+    // delete refusal, its Disable offer, the disabled-not-hidden pre-emptive
+    // refusal, the tri-state figures and the add form are what this surface is
+    // FOR; a pager that quietly removed one of them would be a worse trade than
+    // the list it shortened.
+    const withVerdict = table({
+      canWrite: true,
+      indicators: [{ ...IND_ROW(0), hit_count: 5,
+        deleteVerdict: ENGINE.deleteRefusal({ hitCount: 5 }) }],
+      total: 1,
+    });
+    const t = textOf(withVerdict);
+    assert.match(t, /Disable/, 'the Disable control is gone');
+    assert.match(t, /Delete/, 'the Delete control is gone');
+    assert.match(withVerdict, /disabled=""/,
+      'the pre-emptive refusal must leave the button DISABLED, never hidden — a '
+      + 'missing button reads as a broken product rather than a policy');
+    assert.match(t, /evidence|Disable it instead/i,
+      'the refusal reason is gone');
+    assert.match(t, /Add indicator/, 'the add form is gone');
+
+    // Tri-state figures still tri-state.
+    const unread = textOf(table({
+      indicators: [{ ...IND_ROW(0), hit_count: null }], total: 1,
+    }));
+    assert.match(unread, /—/, 'a null hit count must stay an em-dash');
+    // And a real zero is still a real zero.
+    assert.match(textOf(table({ indicators: [IND_ROW(0)], total: 1 })), /\b0\b/);
+  });
+
+  it('⛔ the pager is the SHARED one, not a second implementation', () => {
+    // ⛔ OUTCOME, NOT IMPORT: the shared control's own distinguishing output is
+    // the "Rows" page-size strip plus an `aria-current` on the active size, and
+    // a hand-rolled pager in this file would have neither. Writing a second
+    // pager, a second filter bar or a second query merger is a contract
+    // violation, and this is what makes that visible rather than asserted.
+    const markup = table();
+    assert.match(markup, /Rows/);
+    assert.match(markup, /aria-current="true"/);
+    for (const sz of ENGINE.INDICATOR_PAGE_SIZES) {
+      assert.ok(markup.includes(`>${sz}<`), `the page-size link ${sz} is missing`);
+    }
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 21. ⛔ TWO FIGURES FOR ONE LABEL ON ONE SCREEN IS THE DEFECT THIS PRODUCT
+//     SPENDS MOST OF ITS GUARDS ON.
+//
+// The tiles above the hit list now carry EXACT whole-table figures from
+// `getHitTotals`; this panel lists the newest page and summarises THOSE.
+// Measured on production 2026-12-02: the tiles used to be fed `summariseHits`
+// over the newest 200 of 404 hit rows and printed as totals, reporting 5,511
+// matches as a sample's worth.
+// ─────────────────────────────────────────────────────────────────────────────
+describe('⛔ the hit list says its figures describe the rows listed', () => {
+  const HIT_ROW = (i) => ({
+    id: `h${i}`, indicator_id: 'i1', indicator_value: 'c2.example.com',
+    device_id: 'd1', device_name: 'TSR-TL', matched_field: 'url_hostname',
+    observed_value: `news${i}.c2.example.com`, hit_count: 3,
+    last_seen_at: '2026-11-30T00:00:00Z',
+  });
+
+  it('⛔ THE SCOPE IS STATED BEFORE ANY NUMBER, AND IT NAMES THE ROWS', () => {
+    const hits = [HIT_ROW(1), HIT_ROW(2), HIT_ROW(3)];
+    const t = textOf(render(React.createElement(HitList, {
+      hits, summary: ENGINE.summariseHits(hits), absenceClaim: ENGINE.ABSENCE_CLAIM,
+    })));
+    assert.match(t, /The 3 most recent recorded matches/,
+      'the panel must name how many rows it is describing');
+    assert.match(t, /describes these 3 rows and nothing more/);
+    assert.match(t, /totals at the top of the page are counted over every recorded match/,
+      'and it must point at the tiles, or a reader meeting two different numbers '
+      + 'for "matches" has no way to tell which is the whole table');
+  });
+
+  it('⛔ it never claims to describe the fleet or the whole table', () => {
+    const hits = [HIT_ROW(1)];
+    const t = textOf(render(React.createElement(HitList, {
+      hits, summary: ENGINE.summariseHits(hits), absenceClaim: ENGINE.ABSENCE_CLAIM,
+    })));
+    assert.doesNotMatch(t, /across the fleet|in total|altogether/i,
+      'a sample must not borrow the vocabulary of a total');
+  });
+
+  it('⛔ the scope line is absent from both absence panels, which own their own words', () => {
+    const empty = textOf(render(React.createElement(HitList, {
+      hits: [], summary: ENGINE.summariseHits([]), absenceClaim: ENGINE.ABSENCE_CLAIM,
+    })));
+    const unread = textOf(render(React.createElement(HitList, {
+      hits: null, summary: null, absenceClaim: ENGINE.ABSENCE_CLAIM,
+    })));
+    for (const t of [empty, unread]) {
+      assert.doesNotMatch(t, /most recent recorded matches/,
+        'a panel with no rows must not describe rows');
+    }
+    assert.match(empty, /No match has been recorded/);
+    assert.match(unread, /could not be read/);
+  });
+
+  it('⛔ the truncation notice SURVIVED and still names the rows', () => {
+    const hits = [HIT_ROW(1), HIT_ROW(2)];
+    const t = textOf(render(React.createElement(HitList, {
+      hits, summary: { ...ENGINE.summariseHits(hits), truncated: true },
+      absenceClaim: ENGINE.ABSENCE_CLAIM,
+    })));
+    assert.match(t, /cut short at 2 rows/);
+    assert.match(t, /more recorded matches than are shown/);
   });
 });
