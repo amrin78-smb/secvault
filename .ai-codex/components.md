@@ -1470,6 +1470,31 @@ would say "nothing happened" when the truth is "SecVault was not looking". `axis
 `['', '0']` when `max <= 0`, so an axis over a watched-but-empty window does not invent a scale.
 A `DayTable` behind a `Disclosure` carries the same numbers for a reader who cannot use the chart.
 
+⛔ **AND IT SHIPPED WITH ITS AXIS NOT LINING UP WITH ITS OWN MARKS — FIXED v2.243.1.** `DayColumn`
+and `RibbonCell` each carried `maxWidth: BAR_MAX + gap * 2`, which capped not the BAR (its inner span
+already does, and `alignItems: center` centres it) but **the whole track**: 30 cells could not exceed
+`30*(24+2*gap) + 29*gap = 898px`, while the two date labels beneath are laid out `space-between`
+across the full container. Measured in Chromium against the real markup and the real `globals.css`
+at a 1,575px container, with the production series:
+
+| | before | after |
+|---|---|---|
+| cells span | 898px | **1541px** (track 1543px) |
+| last cell right edge | 955 | **1598** |
+| `2026-12-02` label right edge | 1599 | 1599 |
+| the two bars | x 905–955 | **x 1511–1586** |
+
+So the right-hand label sat **581px past the day it names** and a reader placed the 2026-12-01
+column around 2026-11-21 — the chart lying about WHEN, on the one chart whose entire subject is
+which days were watched. The ribbon was the worse half: its own call-site comment says it **SPANS
+THE WHOLE WINDOW**, and the cap left it covering 58% of it with the remainder rendering as bordered,
+subtly-filled track carrying **no state at all** — a fourth appearance on a strip whose whole job is
+to carry exactly three. ⛔ **Cap the BAR or the plot wrapper, never the cell.** ⛔ **No test could
+have caught it and the guard that exists is narrower than the defect**: `renderToStaticMarkup`
+produces no layout, so the figures above came from a browser; `tests/indicatorCharts.test.js`
+asserts only that no cell carries an inline `max-width`, which is a MECHANISM check kept because the
+alternative for a CSS property only a browser can evaluate is no guard at all. Mutation-verified.
+
 ⛔ **`IndicatorMatchBreakdown` NEVER AVERAGES ITS TWO AXES AND NEVER SUMS THEM.** `matched_field`
 and firewall are two different questions over the same hit rows; one hit is counted on both axes, so
 a combined total would double-count by construction. A **measured zero on an axis is shown as a zero

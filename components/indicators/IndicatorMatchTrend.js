@@ -475,7 +475,7 @@ function RibbonSwatch({ state }) {
   return <span aria-hidden="true" style={{ ...base, background: 'var(--border)' }} />;
 }
 
-function DayColumn({ row, max, gap }) {
+function DayColumn({ row, max }) {
   const meta = dayStateMeta(row.state);
   const h = barHeight(row.matches, max);
   const title = row.matches === null
@@ -485,9 +485,18 @@ function DayColumn({ row, max, gap }) {
     <div
       title={title}
       style={{
+        // ⛔ NO maxWidth ON THE CELL. The BAR is capped at BAR_MAX by its own
+        // span below and centred by `alignItems`, so a cap here did nothing for
+        // the bar and silently capped THE WHOLE TRACK: 30 cells could not exceed
+        // 30*(24+2*gap) + 29*gap = 898px, while the axis labels beneath them are
+        // laid out across the full container. Measured in a browser at a 1,575px
+        // container: cells spanned 898px of a 1,543px track and the right-hand
+        // date label sat 581px past the day it names, so a reader placed the
+        // 2026-12-01 bar around 2026-11-21. An axis that does not line up with
+        // its own marks is the chart lying about WHEN, on the one chart whose
+        // entire subject is which days were watched.
         flex: `1 1 0`,
         minWidth: 0,
-        maxWidth: BAR_MAX + gap * 2,
         display: 'flex',
         flexDirection: 'column',
         justifyContent: 'flex-end',
@@ -518,12 +527,17 @@ function DayColumn({ row, max, gap }) {
   );
 }
 
-function RibbonCell({ row, gap }) {
+function RibbonCell({ row }) {
   const meta = dayStateMeta(row.state);
   const style = {
+    // ⛔ NO maxWidth HERE EITHER, AND THIS ONE CONTRADICTED ITS OWN CONTRACT:
+    // the ribbon's comment at the call site says it SPANS THE WHOLE WINDOW, and
+    // a per-cell cap left it spanning 58% of it with the remainder rendering as
+    // bordered, subtly-filled track carrying no state at all — a fourth
+    // appearance that means nothing, on a strip whose whole job is to carry
+    // exactly three.
     flex: '1 1 0',
     minWidth: 0,
-    maxWidth: BAR_MAX + gap * 2,
     height: RIBBON_HEIGHT,
   };
   if (row.state === 'watched') {
@@ -779,7 +793,7 @@ export default function IndicatorMatchTrend({ series }) {
               borderBottom: '1px solid var(--border)',
             }}
           >
-            {rows.map((row) => <DayColumn key={row.day} row={row} max={max} gap={gap} />)}
+            {rows.map((row) => <DayColumn key={row.day} row={row} max={max} />)}
           </div>
 
           {/* ── the coverage ribbon ────────────────────────────────────
@@ -799,7 +813,7 @@ export default function IndicatorMatchTrend({ series }) {
               background: 'var(--surface-subtle)',
             }}
           >
-            {rows.map((row) => <RibbonCell key={row.day} row={row} gap={gap} />)}
+            {rows.map((row) => <RibbonCell key={row.day} row={row} />)}
           </div>
 
           <div

@@ -480,6 +480,50 @@ describe('⛔ the rendered trend at two days and fifteen matches', () => {
       '28 ribbon cells plus the one legend swatch carry the not-watched texture');
   });
 
+  // ⛔ THE AXIS MUST LINE UP WITH ITS OWN MARKS, AND THIS GUARD IS NARROWER
+  // THAN THE DEFECT — SAID PLAINLY RATHER THAN IMPLIED.
+  //
+  // Shipped broken in v2.243.0: `DayColumn` and `RibbonCell` each carried
+  // `maxWidth: BAR_MAX + gap * 2`, which capped not the BAR (its inner span
+  // already does that, and `alignItems: center` centres it) but THE WHOLE
+  // TRACK — 30 cells could not exceed 30*(24+2*gap) + 29*gap = 898px, while
+  // the date labels beneath them are laid out `space-between` across the full
+  // container. MEASURED IN CHROMIUM against the real markup and the real
+  // globals.css at a 1,575px container, with the production series (2 watched
+  // days of 30):
+  //
+  //                        before        after
+  //     cells span          898px       1541px   (track is 1543px)
+  //     last cell right      955         1598
+  //     "2026-12-02" right  1599         1599
+  //     bars at          x 905-955   x 1511-1586
+  //
+  // So the right-hand label sat 581px past the day it names and a reader placed
+  // the 2026-12-01 column around 2026-11-21 — the chart lying about WHEN, on
+  // the one chart whose entire subject is which days were watched.
+  //
+  // ⛔ WHAT THIS TEST CANNOT DO: measure geometry. `renderToStaticMarkup`
+  // produces no layout, so the figures above came from a browser and cannot be
+  // reproduced here. What IS checkable is the property whose presence caused
+  // it, so this asserts no cell carries an inline max-width and that the strip
+  // still has one cell per day. It is a MECHANISM check, which this repo
+  // distrusts for good reason; it is kept because the alternative for a CSS
+  // property only a browser can evaluate is no guard at all, and because the
+  // measurement is recorded above for whoever next changes this layout.
+  it('neither the columns nor the ribbon cells cap their own width', () => {
+    const markup = render(React.createElement(Trend, { series: series() }));
+    const cells = markup.match(/flex:1 1 0[^"]*/g) || [];
+    assert.ok(cells.length >= 60,
+      `expected at least 60 flexed cells (30 columns + 30 ribbon cells), got ${cells.length}`);
+    for (const style of cells) {
+      assert.equal(/max-width/.test(style), false,
+        'a day column or ribbon cell caps its own width, which caps the whole track '
+        + 'while the date labels span the full container — the axis then does not line '
+        + 'up with its own marks. Cap the BAR (its inner span) or the plot wrapper, '
+        + 'never the cell.');
+    }
+  });
+
   it('the caption counts the two kinds of quiet day SEPARATELY and never sums them', () => {
     const t = textOf(render(React.createElement(Trend, { series: series() })));
     assert.match(t, /2 days measured/);

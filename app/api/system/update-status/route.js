@@ -7,6 +7,11 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.243.1': [
+    'Fixes the matches-per-day chart drawing its days in the wrong place. The columns and the coverage strip beneath them were capped at a fixed width per day, so over a 30-day window they filled only the left 58% of the chart while the two dates underneath were still spread across the whole width \u2014 which put the right-hand date about 580 pixels past the day it actually named. Reading the chart on this estate, the 12 matches recorded on 1 December appeared to sit around 21 November.',
+    'The columns now fill the width they are labelled against, so a column sits directly above its own date. The bars themselves are unchanged in size and the figures were never wrong \u2014 only where they were drawn. The day-by-day table under the chart was correct throughout.',
+    'The coverage strip under the chart now runs the full width too. It marks which days had anything on the watchlist at all, and it was stopping well short of the right-hand edge \u2014 leaving a stretch of plain track that belonged to no day and carried none of the three states the strip exists to show.',
+  ],
   '2.243.0': [
     'The indicator watchlist now shows you something. The screen opened with four numbers and a list of 1,266 rows, which is unreadable: it now opens with how many matches were recorded on each day, which firewall they were seen on, and which matching axis they came through — so "nothing found" can be told apart from "nothing was being looked at".',
     'A day before an indicator existed is drawn as NOT WATCHED and carries no value at all, rather than as a bar of zero. A zero there would say nothing happened; the truth is that SecVault was not looking, and the two are counted separately and never added together. The chart also states how many indicators were on the list on the days it covers, so a rise in matches caused by a longer watchlist cannot read as a rise in activity.',
