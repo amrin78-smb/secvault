@@ -82,9 +82,23 @@ export async function PATCH(request, { params }) {
     return Response.json({ error: result.error, conflict: true }, { status: 409 });
   }
   if (!result.ok) {
-    // An unknown or empty patch is the caller's input; a database failure is
-    // ours. `changed` is empty in both cases, so the two are told apart by
-    // whether the data layer named the fields it would not accept.
+    // An unknown field, an empty patch or an unacceptable VALUE is the caller's
+    // input; a database failure is ours. `changed` is empty in all of those, so
+    // the two classes are told apart by what the data layer reported.
+    //
+    // ⛔ `result.errors` IS TESTED FIRST, AND IT EXISTS BECAUSE THIS BRANCH USED
+    // TO SNIFF SUBSTRINGS OUT OF AN ERROR SENTENCE. The old test looked only for
+    // 'cannot be changed' / 'no changeable field', so a value the create path
+    // refuses by name — `{"expiresAt":"next tuesday"}` — reached a `::timestamptz`
+    // bind, PostgreSQL raised 22007, and this returned **500** carrying the
+    // driver's own message to the operator. A per-field object cannot drift the
+    // way a sentence can.
+    if (result.errors) {
+      return Response.json(
+        { error: result.error, errors: result.errors, patchable: PATCHABLE_FIELDS },
+        { status: 400 }
+      );
+    }
     const isInput = typeof result.error === 'string'
       && (result.error.includes('cannot be changed') || result.error.includes('no changeable field'));
     return Response.json(
@@ -129,7 +143,18 @@ export async function DELETE(_request, { params }) {
     await logActivity(pool, {
       actor: actorOf(session) || 'unknown',
       action: 'indicator_delete_refused',
-      detail: `${id} — holds recorded matches (${result.hitRows === null ? 'count unavailable' : result.hitRows}); disable offered instead`,
+      // ⛔ THE AUDIT LINE MAY NOT ASSERT EVIDENCE THE COUNT NEVER CONFIRMED. It
+    // used to read "holds recorded matches (count unavailable)" — claiming the
+    // indicator holds matches while saying in the same breath that nothing was
+    // counted, on the branch where `countHitsFor` FAILED and the indicator may
+    // hold none. `deleteIndicator` fails closed on an unreadable count and the
+    // sentence it returns to the operator is correctly worded as a fault; only
+    // the permanent record was a failed read written down as a fact.
+    detail: result.hitRows === null
+      ? `${id} — refused: the recorded-match count could not be read, so the`
+        + ' delete was not attempted; disable offered instead'
+      : `${id} — holds ${result.hitRows} row(s) of recorded evidence`
+        + `${result.hitCount === null ? '' : ` (${result.hitCount} match(es))`}; disable offered instead`,
     });
     return Response.json(
       {

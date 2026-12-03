@@ -3096,8 +3096,15 @@ this count in the SAME commit, because a reader checking whether a GET may be ga
 number.
 
 ⛔ **THE COUNT IS OF REASONS, NOT OF ROUTES, AND THAT WAS CHECKED RATHER THAN ASSUMED (v2.241.0).**
-`GET /api/indicators` and `GET /api/indicators/[id]` are gated on `view_log_search`, and the
-question "is that a FOURTH exception" has a measurable answer: **`GET /api/logs/export` has been
+`GET /api/indicators` is gated on `view_log_search`, and the
+question "is that a FOURTH exception" has a measurable answer:
+⛔ **THIS SENTENCE ALSO NAMED A `GET /api/indicators/[id]` THAT HAS NEVER EXISTED** (corrected
+2026-12-02): `app/api/indicators/[id]/route.js` exports `PATCH` and `DELETE` and no GET at all —
+the per-indicator drill-down is a PAGE that reads the data layer directly, so there is no route
+there to gate. `.ai-codex/routes.md` and `scripts/apiSweep.js` both had it right and this file was
+the odd one out, which is the direction that matters: a reader counting the gated-GET exceptions
+would have gone looking for a route that is not there. The count was never affected — one route,
+one reason, one capability. **`GET /api/logs/export` has been
 gated on `view_log_search` since it was written and has never been counted as its own exception**,
 nor has either VPN identity tab individually, nor the second reports-schedules route — so each of
 the three has always covered more than one route and the number counts the *reason plus the

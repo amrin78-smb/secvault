@@ -101,6 +101,7 @@ import {
   createIndicator,
   MAX_HIT_LIMIT,
   INDICATOR_LIMIT,
+  OFFSET_CEILING,
 } from '../../../lib/engines/indicatorWatchlistData';
 import {
   INDICATOR_TYPE_META,
@@ -251,7 +252,7 @@ export async function GET(request) {
   // nobody measured that refuses a caller paging a list that has since grown.
   // `Number.MAX_SAFE_INTEGER` is the only bound that is about arithmetic rather
   // than about the data.
-  const offset = intParam(url, 'offset', 0, Number.MAX_SAFE_INTEGER);
+  const offset = intParam(url, 'offset', 0, OFFSET_CEILING);
   if (!offset.ok) return Response.json({ error: offset.error, received: offset.received }, { status: 400 });
 
   // ⛔ ONE OBJECT, SO THE RESPONSE'S `filters` BLOCK AND THE READ CANNOT
@@ -291,7 +292,15 @@ export async function GET(request) {
     // of them — and the two are reported as SEPARATE fields precisely so no
     // consumer can take a sample for a total. That substitution is the second of
     // the two defects v2.242.0 fixed.
-    getHitTotals(pool),
+    // ⛔ SCOPED BY `indicatorId` LIKE ITS TWO NEIGHBOURS, AND IT USED TO BE THE
+    // ONE READ HERE THAT WAS NOT. `hits` and `coverage` honour the filter and
+    // the response echoes `filters.indicatorId` back, so a consumer rendering
+    // `hitTotals` beside them reported the WHOLE table — production's 5
+    // indicators / 9 firewalls / 5,511 matches — under one indicator's
+    // heading. A whole-table answer presented as a slice, which is the
+    // v2.242.0 defect reflected. The page passes no `indicatorId`, so its four
+    // headline tiles stay fleet-wide exactly as they must.
+    getHitTotals(pool, { indicatorId: indicatorId || undefined }),
     listIndicatorSources(pool, { now }),
   ]);
 

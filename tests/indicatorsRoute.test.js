@@ -130,7 +130,16 @@ function stubPool(fixtures = {}) {
       if (/DELETE\s+FROM\s+threat_indicators/i.test(text)) return give(fixtures.del);
       if (/INSERT\s+INTO\s+threat_indicators/i.test(text)) return give(fixtures.insert);
       if (/UPDATE\s+threat_indicators/i.test(text)) return give(fixtures.update);
-      if (/AS\s+hit_rows\s+FROM\s+indicator_hits/i.test(text)) return give(fixtures.hitCount);
+      // ⛔ MATCHED ON THE UN-ALIASED `sum(hit_count)`, WHICH IS UNIQUE TO
+      // `countHitsFor`. It used to match `AS hit_rows FROM indicator_hits`,
+      // which broke the moment that statement grew a second column — the stub
+      // then fell through to `give([])`, `countHitsFor` saw no row, and
+      // `deleteIndicator` correctly failed CLOSED, so nine tests failed for a
+      // reason that had nothing to do with what they assert. Every other
+      // `sum()` over this column in the module carries a table alias
+      // (`sum(h.hit_count)` / `sum(x.hit_count)`), so this cannot collide with
+      // the LATERAL roll-up or the source grouping.
+      if (/sum\(hit_count\)\s+AS\s+total_matches/i.test(text)) return give(fixtures.hitCount);
       if (/hostname_devices/i.test(text)) return give(fixtures.coverage);
       if (/FROM\s+devices\s+WHERE\s+active/i.test(text)) return give(fixtures.fleet);
       if (/value_normalised\s*=\s*\$2/i.test(text)) return give(fixtures.existing);
@@ -893,7 +902,7 @@ describe('deleteIndicator — ⛔ the refusal that must never be a 500', () => {
   it('⛔ TWO HALVES: THE COUNT IS ASKED FIRST, THEN THE STATEMENT RUNS', async () => {
     const pool = stubPool({ del: [{ id: ID_A }], hitCount: NO_HITS });
     await deleteIndicator(pool, ID_A);
-    assert.match(pool.calls[0].sql, /AS hit_rows FROM indicator_hits/, 'ask before acting');
+    assert.match(pool.calls[0].sql, /sum\(hit_count\) AS total_matches/, 'ask before acting');
     assert.match(pool.calls[1].sql, /DELETE FROM threat_indicators/);
   });
 
@@ -1004,7 +1013,7 @@ describe('deleteIndicator — ⛔ the refusal that must never be a 500', () => {
   it('the count is keyed on indicator_id — one bounded index range', async () => {
     const pool = stubPool({ del: dbError('23503', HIT_INDICATOR_FK), hitCount: [{ hit_rows: '2' }] });
     await deleteIndicator(pool, ID_A);
-    const call = sqlFor(pool, /AS hit_rows FROM indicator_hits/);
+    const call = sqlFor(pool, /sum\(hit_count\) AS total_matches/);
     assert.match(call.sql, /WHERE indicator_id = \$1::uuid/);
   });
 

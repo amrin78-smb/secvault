@@ -1305,9 +1305,45 @@ describe('deleteRefusal', () => {
     assert.equal(/indicator_hits_indicator_id_fkey|23503/.test(r.reason), false);
   });
 
-  it('singular grammar at one match', () => {
-    assert.match(deleteRefusal({ hitCount: 1 }).reason, /1 recorded match,/);
-    assert.match(deleteRefusal({ hitCount: 2 }).reason, /2 recorded matches,/);
+  it('singular grammar on BOTH units', () => {
+    // ⛔ TWO UNITS, AND THE SENTENCE USED TO PRINT ONE WHILE NAMING THE OTHER.
+    // `hitRows` is the grain-row count the `ON DELETE RESTRICT` key fires on;
+    // `hitMatches` is the sum of `hit_count` across those rows. The old wording
+    // read "N recorded matches" off the ROW count, so production's 9 rows
+    // carrying 5,511 matches were announced as "9 recorded matches" — the
+    // evidence at stake understated a thousandfold, in the one sentence written
+    // to stop an operator destroying it.
+    assert.match(deleteRefusal({ hitRows: 1, hitMatches: 1 }).reason, /1 row of recorded evidence/);
+    assert.match(deleteRefusal({ hitRows: 1, hitMatches: 1 }).reason, /recording 1 match,/);
+    assert.match(deleteRefusal({ hitRows: 2, hitMatches: 2 }).reason, /2 rows of recorded evidence/);
+    assert.match(deleteRefusal({ hitRows: 2, hitMatches: 5 }).reason, /recording 5 matches,/);
+    // ⛔ THE TWO FIGURES MUST BE ABLE TO DIFFER ON SCREEN, which is the whole
+    // point: one row may record thousands of matches.
+    const wide = deleteRefusal({ hitRows: 9, hitMatches: 5511 }).reason;
+    assert.match(wide, /9 rows of recorded evidence/);
+    assert.match(wide, /5511 matches/);
+    // ⛔ AN UNREADABLE MATCH SUM IS OMITTED, NEVER GUESSED AND NEVER 0: the
+    // refusal still stands on the row count, which is what RESTRICT fires on.
+    const rowsOnly = deleteRefusal({ hitRows: 9, hitMatches: null }).reason;
+    assert.match(rowsOnly, /9 rows of recorded evidence/);
+    assert.doesNotMatch(rowsOnly, /recording/, 'no match figure may be invented');
+    assert.doesNotMatch(rowsOnly, /\b0 match/, 'and above all not a fabricated zero');
+  });
+
+  it('⛔ the GATE is the row count, and `hitCount` still means rows', () => {
+    // `hitCount` is accepted as an alias for `hitRows` because that is what it
+    // has always held. Dropping it would silently change the gate for any
+    // caller not updated in the same commit — and the gate is what stands
+    // between an operator and unrebuildable evidence.
+    assert.equal(deleteRefusal({ hitCount: 0 }).allowed, true);
+    assert.equal(deleteRefusal({ hitCount: 9 }).allowed, false);
+    assert.equal(deleteRefusal({ hitCount: null }).allowed, false);
+    // ⛔ AND A MATCH SUM CAN NEVER OPEN THE GATE. A zero row count with a
+    // non-zero sum is incoherent, and if it ever arrives the rows decide.
+    assert.equal(deleteRefusal({ hitRows: 0, hitMatches: 4000 }).allowed, true);
+    assert.equal(deleteRefusal({ hitRows: 1, hitMatches: 0 }).allowed, false);
+    // An unreadable ROW count refuses whatever the sum says.
+    assert.equal(deleteRefusal({ hitRows: null, hitMatches: 0 }).allowed, false);
   });
 
   it('returns exactly the three contracted keys on EVERY branch', () => {
@@ -2715,7 +2751,69 @@ describe('summariseMatchAxis', () => {
     assert.equal(a.unreadableItems, 1);
     assert.equal(a.partial, true);
     assert.strictEqual(a.total, null, 'four matches exist and could not be filed anywhere');
-    assert.strictEqual(a.unattributed, 0, 'and they were NOT counted as unattributed');
+    // ⛔ NOT COUNTED AS UNATTRIBUTED, AND NOT A CONFIDENT ZERO EITHER. This
+    // assertion used to demand `0`, which is the stronger claim that NO
+    // unattributed matches exist — and the unreadable row is precisely one that
+    // MIGHT have been unattributed, so a zero here is a fabricated measurement
+    // of the thing that could not be read. `null` keeps the property this test
+    // was written for (the four matches are not added to the unattributed
+    // figure) without inventing the figure.
+    assert.strictEqual(a.unattributed, null, 'they were NOT counted as unattributed, and the figure is unknown rather than zero');
+    assert.strictEqual(a.unattributedRows, null, 'same for the row count beside it');
+  });
+
+  it('⛔ a GENUINE NULL device_id still reports a MEASURED unattributed figure', () => {
+    // The guard above must not make the unattributed row unmeasurable in the
+    // ordinary case — that would trade a fabricated zero for a lost
+    // measurement, which is the opposite error. With every row readable, a real
+    // NULL `device_id` is a measurement and is reported as one.
+    const a = summariseMatchAxis([
+      { deviceId: 'fw-1', deviceName: 'A', matches: '10', hitRows: '2' },
+      { deviceId: null, matches: '3', hitRows: '1' },
+    ], { axis: 'firewall' });
+    assert.equal(a.unreadableItems, 0);
+    assert.strictEqual(a.unattributed, 3);
+    assert.strictEqual(a.unattributedRows, 1);
+    assert.strictEqual(a.total, 13);
+  });
+
+  it('⛔ a SEEDED field zero does not survive an unreadable row', () => {
+    // The field vocabulary is seeded with zeros so a field with no hits shows a
+    // visible measured zero — the file calls that zero "the most informative
+    // number on the surface". But a row whose `matched_field` could not be read
+    // MIGHT have belonged to any of those fields, so once anything is
+    // unreadable a member no row arrived for is unknown, not zero.
+    const bad = { matched_field: null, matches: '5', hit_rows: '1' };
+    const allBad = summariseMatchAxis([bad, bad, bad], { axis: 'field' });
+    assert.strictEqual(allBad.total, null);
+    assert.equal(allBad.unreadableItems, 3);
+    for (const i of allBad.items) {
+      assert.strictEqual(i.matches, null, `${i.label} asserts a measured zero over a failed read`);
+      assert.strictEqual(i.hitRows, null, `${i.label} asserts a measured zero row count`);
+    }
+
+    // ⛔ AN OBSERVED MEMBER KEEPS ITS FIGURE. Its own rows were read; another
+    // row failing elsewhere does not unmeasure it.
+    const mixed = summariseMatchAxis(
+      [{ matched_field: 'src_ip', matches: '14', hit_rows: '2' }, bad], { axis: 'field' },
+    );
+    const src = mixed.items.find((i) => i.key === 'src_ip');
+    assert.strictEqual(src.matches, 14, 'a member whose own rows were read keeps its measurement');
+    for (const i of mixed.items.filter((x) => x.key !== 'src_ip')) {
+      assert.strictEqual(i.matches, null, `${i.label} was never observed and must read as unknown`);
+    }
+
+    // ⛔ AND WITH EVERY ROW READABLE THE SEEDED ZEROS SURVIVE, which is the
+    // case they exist for.
+    const clean = summariseMatchAxis(
+      [{ matched_field: 'src_ip', matches: '14', hit_rows: '2' }], { axis: 'field' },
+    );
+    assert.strictEqual(clean.total, 14);
+    const zeros = clean.items.filter((i) => i.key !== 'src_ip');
+    assert.ok(zeros.length >= 1, 'the field vocabulary must still be seeded');
+    for (const i of zeros) {
+      assert.strictEqual(i.matches, 0, `${i.label} is a MEASURED zero and must stay one`);
+    }
   });
 
   it('⛔ `share` is null when the total is unreadable, NEVER 0', () => {

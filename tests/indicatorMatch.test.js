@@ -174,6 +174,37 @@ describe('normaliseHost: the one comparable form, or null', () => {
 // ─────────────────────────────────────────────────────────────── normaliseIp
 
 describe('normaliseIp: address-shaped or null', () => {
+  it('⛔ a `::`-compressed address with an IPv4 tail canonicalises, and used not to', () => {
+    // The quad is cut off and the remainder re-split. When the quad abutted the
+    // compression the remainder IS `::`, and the code stripped one character
+    // from it — leaving a lone `:`, an empty group, and `null`. So every
+    // address in this spelling was refused on BOTH sides of the comparison: an
+    // indicator typed this way was counted in `rejected` and never armed, and
+    // an event logged this way normalised to null, missing the `ips` bucket and
+    // storing a null address on any other indicator's hit row for that event.
+    assert.equal(normaliseIp('::192.168.1.1'), '0:0:0:0:0:0:c0a8:101');
+    assert.equal(normaliseIp('::13.1.68.3'), '0:0:0:0:0:0:d01:4403');
+    // The RFC 6052 NAT64 well-known prefix, which is the realistic one.
+    assert.equal(normaliseIp('64:ff9b::1.2.3.4'), '64:ff9b:0:0:0:0:102:304');
+    // ⛔ THE TWO SPELLINGS OF ONE ADDRESS MUST AGREE. That they did not is the
+    // defect; asserting equality rather than a literal is what keeps it fixed
+    // if the canonical form is ever rendered differently.
+    assert.equal(
+      normaliseIp('::192.168.1.1'),
+      normaliseIp('0:0:0:0:0:0:192.168.1.1'),
+      'a compressed address and its expansion are the same address',
+    );
+    // ⛔ THE CASE THAT ALWAYS WORKED MUST KEEP WORKING — an explicit group sits
+    // between the compression and the quad, which is why the bug survived: it
+    // is the one spelling the docstring named.
+    assert.equal(normaliseIp('::ffff:1.2.3.4'), '0:0:0:0:0:ffff:102:304');
+    // And nothing malformed was let in by widening it.
+    assert.equal(normaliseIp('::1.2.3'), null);
+    assert.equal(normaliseIp('::999.1.1.1'), null);
+    assert.equal(normaliseIp(':::1.2.3.4'), null);
+    assert.equal(normaliseIp('::01.2.3.4'), null, 'a leading-zero octet is still refused');
+  });
+
   it('accepts a dotted quad', () => {
     assert.equal(normaliseIp('8.8.8.8'), '8.8.8.8');
     assert.equal(normaliseIp(' 192.168.1.1 '), '192.168.1.1');

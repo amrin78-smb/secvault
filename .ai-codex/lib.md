@@ -5104,3 +5104,96 @@ the tokenizer is NOT the loose key=value grammar the other vendors share.
   omitted**: Security Services (threat/utm, no majority), Firewall Settings (system except Flood
   Protection), and Log — whose catalogued content is all `config` yet which is **observed on 5 web
   site hits**, so mapping it would file browsing as configuration changes.
+
+### v2.244.1 — the bug sweep over the indicator watchlist (2026-12-03)
+
+A sweep of everything landed between 2026-11-30 and 2026-12-02. Six defects, each
+measured by executing the shipping function rather than by reading it. The
+library-surface changes are here; the reasoning lives in the code.
+
+**`lib/engines/indicatorWatchlist.js`**
+- **NEW export `validateIndicatorPatch(patch)`** → `{ok, errors, normalised}`. Judges
+  only the fields PRESENT in a partial edit, reusing the create path's own
+  `SEVERITIES`, `dateOrNull`, `textOrNull` and boolean rule — so POST and PATCH
+  cannot disagree about what a severity or an expiry is. ⛔ It does NOT decide
+  which fields are patchable; that list stays with the columns in
+  `indicatorWatchlistData.js`. It exists because the PATCH path had **no value
+  validation at all**: an unreadable expiry reached a `::timestamptz` bind and
+  surfaced as a 500 carrying the driver's message, a bad severity was stored
+  verbatim past the allow-list whose comment calls itself "the only thing
+  standing between a typo and a severity nothing recognises", and
+  `{"isEnabled":"true"}` DISARMED an indicator while reporting success.
+- **`deleteRefusal(args)` now takes `{hitRows, hitMatches}`.** `hitRows` is the
+  grain-row count the `ON DELETE RESTRICT` key fires on and is the ONLY thing
+  that decides `allowed`; `hitMatches` is the sum of `hit_count` and appears in
+  the sentence. ⛔ `hitCount` is still accepted as an alias for `hitRows`,
+  because that is what it always held — dropping it would silently change the
+  GATE for any un-updated caller. The old sentence read "N recorded matches" off
+  the ROW count: production's 9 rows carrying 5,511 matches were announced as
+  "9 recorded matches". An unreadable sum is OMITTED, never guessed and never 0.
+- **`buildMatchSeries` returns two new fields: `preBoundaryRows` and
+  `preBoundaryMatches`,** and `partial` is now true whenever `preBoundaryRows > 0`.
+  Matches on a day inside the window but BEFORE `watchedSince` were previously
+  discarded with no trace — not in `totalMatches`, not `unreadableRows`, not
+  `outOfWindowRows`, `partial` false. Measured: 4,000 matches on one pre-boundary
+  day rendering as "7 matches recorded in this window". The cell stays
+  `not_watched` (the boundary is what it is); the evidence is counted beside it,
+  never summed into the window's total. ⛔ It needs no unusual state, only a
+  clock: `hit_date` is the DEVICE-reported event time, so a firewall running
+  behind — or a spool replay — produces it. The opposite direction was already
+  guarded (`boundarySkewed`); this one was not.
+- **`summariseMatchAxis` no longer asserts a measured zero over an unreadable
+  row.** The field vocabulary is still seeded with zeros (that zero is the most
+  informative number on the surface), but a member no row ever arrived for reads
+  `null` once `unreadableItems > 0` — because a row whose `matched_field` could
+  not be read might have belonged to it. An OBSERVED member keeps its figure.
+  `unattributed`/`unattributedRows` likewise go `null` rather than 0 when a
+  device reference was unreadable.
+
+**`lib/engines/indicatorWatchlistData.js`**
+- **`shapeIndicatorRow` now uses `matchSum`, like every sibling shaper.** It was
+  the only one using a blanket `countOrNull`, so an indicator that had never
+  matched reported `hitCount: null` — rendered as "SecVault could not read this
+  count" next to `TimeAgo empty="No match"`, and the detail page drew the
+  dashed could-not-measure border. 1,261 of production's 1,266 rows; on a clean
+  fleet, every row. An ABSENT projection still reads `null`.
+- **`getHitTotals(pool, opts)`** takes an optional `indicatorId`. Absent means
+  fleet-wide, which is what the page needs; `GET /api/indicators?indicatorId=`
+  now scopes it like its two neighbours instead of reporting the whole table
+  under one indicator's heading. ⛔ Two COMPLETE statements rather than one with
+  an interpolated clause — the interpolation guard in
+  `tests/indicatorsRoute.test.js` refused the first draft, correctly.
+- **NEW export `OFFSET_CEILING` (2147483647)** — int4's maximum, the bound every
+  paged read's `OFFSET $n::int` actually has. `clampOffset` clamps DOWN to it.
+  Beyond it PostgreSQL raises 22003, so the route answered 200 with
+  `{ok:false, error:'value out of range for type integer'}` and the page drew a
+  read-failure banner over a healthy watchlist.
+- **`countHitsFor` returns `{rows, matches}`** from one statement.
+- **`deleteIndicator` returns `hitCount` beside `hitRows`** on every branch.
+
+**`lib/engines/indicatorWindow.js`**
+- `requestedOffset` is bounded by the imported `OFFSET_CEILING`, so an absurd
+  `?page=` lands in the documented clamp-and-re-read path instead of failing the
+  first read. Any `?page=` at or above ~85,899,347 previously rendered "the
+  watchlist could not be read", with no stale-page note, because the recovery
+  path requires the first read to have SUCCEEDED.
+
+**`lib/engines/indicatorHitRetention.js`**
+- One unreadable hit sum now makes BOTH match figures `null` instead of summing
+  across the buckets that parsed: a classify returning `{deletable: 5 rows,
+  hits: null}` beside `{newest: 3 rows, hits: 99}` reported "would delete 5
+  row(s) [0 of 99 recorded match(es)]", and both halves were wrong.
+- An unrecognised `bucket` THROWS rather than being counted in no protection,
+  which used to make the kept/deleted tally stop reconciling with `totalRows` in
+  the one log line whose purpose is telling retention from data loss.
+
+**`lib/syslog/indicatorMatch.js`**
+- `canonicaliseIpv6` keeps a trailing `::` whole. It stripped one character from
+  the compression marker, so every `::`-compressed address whose IPv4 tail abuts
+  it was refused: `::192.168.1.1`, `::13.1.68.3` and `64:ff9b::1.2.3.4` (the
+  RFC 6052 NAT64 prefix) all returned null while `0:0:0:0:0:0:192.168.1.1`
+  worked — two spellings of one address disagreeing. It cost both sides: such an
+  indicator was never armed, and such an event was never looked up AND stored a
+  null address on any other indicator's hit row. `::ffff:1.2.3.4` always worked
+  because an explicit group sits between, which is the one spelling the
+  docstring named — and is why it survived.

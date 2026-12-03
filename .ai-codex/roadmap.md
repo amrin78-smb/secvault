@@ -1264,3 +1264,113 @@ mutations you thought of; it says nothing about the assertion you never wrote.**
    vulnerabilities* — the failed-read-as-a-fact rule wearing a dropdown. They are reported as
    never-assessed by the `monitoring_only` work-queue source instead, which is where that fact
    belongs.
+
+---
+
+## Row 86 — what the v2.244.1 sweep FOUND and did NOT fix (opened 2026-12-03)
+
+The sweep reviewed 2026-11-30..2026-12-02 with six parallel reviewers and fixed
+six defects (see `.ai-codex/lib.md`, v2.244.1). These were measured, confirmed,
+and deliberately left — each needs work beyond a bug fix, and leaving them
+recorded is the point.
+
+**a. The route layer's runtime behaviour is pinned by source text only.** Every
+one of these mutations leaves `npm test` GREEN: deleting one `!` at
+`app/api/indicators/route.js:195` serves the whole fleet's `src_user`/`src_ip`/
+`dst_ip`/hostname rows to any signed-in account WITHOUT `view_log_search` and
+403s everyone who has it; the same edit at `[id]/route.js:57`/`:108` or
+`route.js:377` lets any account without `manage_devices` edit or delete
+indicators; inverting `[id]/route.js:122` turns a restricted delete into a 500
+and every successful delete into a 409. `scripts/apiSweep.js` cannot see it (it
+probes as super_admin, so a genuine 403 is unproducible). ⛔ **The file's stated
+excuse — that the ESM routes cannot be required from a CommonJS test — is false:
+`tests/indicatorsPageWindow.test.js:64-332` already loads an ESM+JSX page through
+an SWC hook with `next-auth` stubbed.** That is the pattern to copy. **Highest
+value item in this row.**
+
+**b. `services/collector.js`'s 157-line indicator hook is pinned by nothing.**
+No test references `refreshIndicators`, `indicatorIndex` or the hook;
+`moduleLoad.test.js` lists the file parse-only because it binds sockets at load.
+Three decisions ship wrong data if broken: the `skip` set at `:497` (mutate to
+`null` and every record the insert REJECTED still writes a permanent
+`indicator_hits` row — fabricated evidence in the one store meant to be
+permanent, and an earlier draft already got this wrong by calling `.has()` on an
+array); the outer `try/catch` at `:557` (throw instead of log and the spool file
+is replayed, re-inserting every event — the ~900x amplification); and the
+per-record `try` at `:509`. Needs the module made loadable under test, which is
+a production refactor.
+
+**c. `indicatorsLoadedAt` is written to log lines and nothing else.** Its comment
+claims "this is where the distinction is kept" for the Phase 3 surface, but no
+reader exists anywhere in `services/`, `lib/`, `app/` or `components/`. So if
+the collector starts while the database is unreachable, the index stays empty,
+the hook is skipped, and `/indicators` reports *1,266 armed* while nothing is
+matched at ingest — the watchlist inert with every surface green, which is the
+shape this feature's whole design is written against. It needs a row in
+`syslog_ingest_stats` or `syslog_listener_state` and a read on the surface.
+
+**d. `tests/stripComments.js`'s line pass deletes real code**, and its header
+claims the only residual hazard is over-scanning, "never a false pass". Measured
+over the repo against `acorn`'s true comment ranges, it eats the open-redirect
+guard in `lib/returnPath.js`, the `//`-rejection in `lib/savedViews.js` and the
+scheme check in `lib/consoleUrl.js` (the file CLAUDE.md calls the most dangerous
+field in Settings), because `//` inside a string or at the tail of a regex is
+treated as a comment. ~75 guards depend on it, and for the negative assertions
+most of them make, removed code is a FALSE PASS. Needs a state-tracking scanner
+(string/template/regex/comment, with the regex-vs-division call), or a loud
+refusal on any line it cannot classify. The PowerShell half has the same
+whole-line-only narrowness row 79 fixed for SQL.
+
+**e. `tests/scanFloor.js` does not enforce its own header.** It asserts nothing
+about `skippedNames`, so dropping the naming loop is GREEN; it accepts
+`minCovered: 0`, which reinstates the vacuous state the header condemns; and a
+`skippedNames` passed as a string is iterated per character and reported as four
+skips.
+
+**f. A THIRD device-delete path has arrived unguarded.**
+`app/(dashboard)/devices/[id]/page.js:67` enqueues a `device_delete` job without
+`scopesEmptiedByDeviceDeletion`, and nothing in `deviceDeletion.js`,
+`backgroundJobs.js` or `engine-worker.js` calls it either — so the job path is
+unguarded end to end. Zero scope rows means UNSCOPED, so deleting the last
+firewall in an account's scope hands it the whole fleet with no error. CLAUDE.md
+predicted exactly this ("A THIRD delete path would need the same call") and
+`tests/deviceScopeEnforcement.test.js:402` hardcodes the two guarded file names,
+which is why it was invisible. Latent only because no account is scoped today.
+⛔ The fix must also replace that hardcoded list with a derivation, or a fourth
+path will be invisible the same way.
+
+**g. Two chart magnitudes and four page→component wirings are pinned by
+nothing.** `IndicatorMatchBreakdown.js:215` (`barWidth(item.share)` → every bar
+full width while the % labels stay correct) and `IndicatorMatchTrend.js:513`
+(`barHeight(row.matches, max)` → the wrong magnitude on the one chart whose
+subject is match volume) both stay GREEN under mutation, as do the `canWrite`
+and `deleteVerdict` hand-offs on both pages.
+
+**h. Measured in a browser: the breakdown's bars sit on tracks of different
+widths.** `AxisRow`'s figure cell takes its flex basis from its TEXT, so a row
+with a long sentence wraps and hands its bar the whole line. At a 1,152px card
+the production field axis drew a 14:1 data ratio as **27.8:1** (tracks 301/144/140
+px), and on the same screen the firewall axis came out even — one of two
+breakdowns honest, the other not, and it moves with the container width.
+
+**i. The coverage caveat became tab-local in v2.244.0.** `IndicatorCoverageNote`
+renders only on Overview, while the Matches tab's `ABSENCE_CLAIM` ends "Read the
+hostname and address coverage figures **beside this**" — and there are none
+beside it. `IndicatorSources.js:265` has the same dangling pointer one tab over.
+Also: `sourceLink` drops `tab`, so the sources drill-down lands on Overview
+where no filter chip, filter note or table is rendered — a filter applied with
+nothing on screen saying so; and `getHitCoverage().errors` is never read by
+either page, so a coverage read failure is never bannered, under a comment
+claiming every read on the page is.
+
+**j. Smaller, named**: `fleetBoundary` reads unreadable armed counts as "nothing
+was ever on the watchlist" and renders a confident absence claim;
+`scripts/smoke.js` skips the discovered `/indicators/[id]` route in silence when
+`SMOKE_USER` lacks `view_log_search`, and `assertUsableMarkers` does not inspect
+`altMarkers`, which `pageVerdict` checks FIRST; `workQueueData.js`'s `staleNote`
+claims "The hit counts are current" on shadow-only items that rest on no
+hit-count evidence (live on TSR-TL today), and a 98-day-stale item stays in
+`scheduled` beside a `done` field saying nothing can be confirmed;
+`lib/engines/deviceDeletion.js:162`'s comment credits `rollupBatchSize` with
+covering the `indicator_hits` fold, which is a single unbounded statement
+holding the lock the collector needs.
