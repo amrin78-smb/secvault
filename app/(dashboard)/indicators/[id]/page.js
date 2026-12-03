@@ -7,7 +7,9 @@ import NoAccess from '../../../../components/ui/NoAccess';
 import PageHeader from '../../../../components/ui/PageHeader';
 import EmptyState from '../../../../components/ui/EmptyState';
 import IndicatorDetail from '../../../../components/indicators/IndicatorDetail';
-import IndicatorCoverageNote from '../../../../components/indicators/IndicatorCoverageNote';
+import IndicatorCoverageNote, {
+  coverageErrors,
+} from '../../../../components/indicators/IndicatorCoverageNote';
 import {
   indicatorExpiry,
   HITS_UNREADABLE_REASON,
@@ -265,6 +267,19 @@ export default async function IndicatorDetailPage({ params } = {}) {
   if (hitRead && hitRead.ok === false) {
     errors.push(hitRead.error || HITS_UNREADABLE_REASON);
   }
+  // ⛔ THE COVERAGE READ WAS THE ONE READ ON THIS PAGE NOBODY BANNERED, AND IT
+  // IS THE READ THAT BOUNDS EVERY OTHER FIGURE ON IT. Every test above is `ok
+  // === false`; `getHitCoverage` has no `ok` and no `error` — it returns null
+  // figures and pushes the cause into an `errors` ARRAY — so the comment above
+  // claiming "EVERY FAILED READ IS BANNERED" was false for exactly the one
+  // whose failure matters most here: this is the screen where an operator reads
+  // "no match recorded" about ONE indicator, and the coverage figures are the
+  // only thing standing between that and an all-clear. A failed coverage query
+  // rendered as two em-dashes inside the panel and nothing else.
+  // ⛔ ONE DEFINITION, SHARED WITH THE LIST PAGE. `coverageErrors()` lives in
+  // the panel that owns the caveat, so the two pages cannot describe one fault
+  // in two ways to an operator who clicked from one to the other.
+  errors.push(...coverageErrors(coverageRead));
 
   // ⛔ `watchedSince` IS THIS INDICATOR'S OWN `created_at`, NOT THE FLEET'S
   // EARLIEST. The boundary is per-series by contract: an indicator added
@@ -303,10 +318,25 @@ export default async function IndicatorDetailPage({ params } = {}) {
   // `now`, so the detail page and the table can never show one indicator in two
   // different states. The delete verdict is the ENGINE'S, so the button and the
   // API cannot disagree about why.
+  // ⛔ BOTH COUNTS, FOR THE REASON THE LIST PAGE RECORDS IN FULL. `hitRows` is
+  // the grain-row count the `ON DELETE RESTRICT` foreign key fires on; `hitCount`
+  // is the SUM of matches. `deleteRefusal` takes `hitCount` as a legacy ALIAS for
+  // `hitRows`, so passing the sum alone printed it as a row count — measured on
+  // production 2026-12-02, 9 rows carrying 5,511 matches read as "5511 rows of
+  // recorded evidence" (re-measured 2026-12-03: 10 rows / 17 matches, so the
+  // magnitude is dated and the defect is not — see the list page's note).
+  // The gate was always right and only the figure was wrong, which is
+  // why no assertion about `allowed` could see it.
+  // ⛔ `hitCount` IS STILL PASSED so an absent `hitRows` degrades to the previous
+  // behaviour rather than to a permitted delete.
   const indicator = {
     ...row,
     expiry: indicatorExpiry(row.expiresAt, now),
-    deleteVerdict: deleteRefusal({ hitCount: row.hitCount }),
+    deleteVerdict: deleteRefusal({
+      hitRows: row.hitRows,
+      hitMatches: row.hitCount,
+      hitCount: row.hitCount,
+    }),
   };
 
   return (

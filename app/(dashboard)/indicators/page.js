@@ -15,7 +15,9 @@ import TimeAgo from '../../../components/ui/TimeAgo';
 import { WRAP_CELL } from '../../../components/ui/tableStyles';
 import IndicatorTable from '../../../components/indicators/IndicatorTable';
 import IndicatorHitList from '../../../components/indicators/IndicatorHitList';
-import IndicatorCoverageNote from '../../../components/indicators/IndicatorCoverageNote';
+import IndicatorCoverageNote, {
+  coverageErrors,
+} from '../../../components/indicators/IndicatorCoverageNote';
 import IndicatorSources from '../../../components/indicators/IndicatorSources';
 import IndicatorFilters from '../../../components/indicators/IndicatorFilters';
 import IndicatorMatchTrend from '../../../components/indicators/IndicatorMatchTrend';
@@ -265,17 +267,89 @@ function hitFigure(totals, key) {
  * deployment the boundary would come back as the PREVIOUS day and a watched day
  * would render `not_watched`. That is the compliance-trend defect CLAUDE.md
  * records costing every date on that chart a day, reached from the other side.
+ *
+ * ⛔ ═══ AN UNREADABLE ARMED COUNT IS NOT A MEASURED ZERO (fixed) ════════════
+ *
+ * The first draft skipped any row whose `armed` was not a `number` and then
+ * fell out of the loop into `{kind: 'never'}` — so a ramp SecVault could not
+ * read rendered the page's loudest absence claim: "Nothing was on the watchlist
+ * on any day of this window … This is not a quiet window: SecVault was not
+ * looking." Over 1,266 armed indicators.
+ *
+ * ⛔ IT IS NOT A HYPOTHETICAL ROW SHAPE, IT IS THE NORMAL ONE FOR A PARTIAL
+ * FAILURE. `buildArmedSeries` sets `broken` the moment ONE creation day's count
+ * is unreadable and then emits `armed: null` for EVERY day of the grid, with
+ * `ok: true` — so one bad aggregate value produces a fully "successful" read in
+ * which no day is a number. The failure needed no unusual condition at all.
+ *
+ * ⛔ AND THE TYPE TEST DISAGREED WITH THE ENGINE THAT CONSUMES THE SAME ROWS.
+ * `buildMatchSeries` reads each day's figure through `countOrNull`, which
+ * ACCEPTS a digit string because `pg` hands `BIGINT` back as one. So a ramp of
+ * `'1266'` would have been "never" here and 1,266 armed there: two readers of
+ * one measurement, on one screen, disagreeing. `armedOnDay` below mirrors
+ * `countOrNull`'s contract for exactly that reason.
+ *
+ * ⛔ `never` NOW REQUIRES A COMPLETE READ: at least one day, and every day a
+ * readable zero. One unreadable day anywhere before the first armed day also
+ * forfeits the BOUNDARY — not just the `never` verdict — because an earlier day
+ * we could not read may itself have been armed, and a boundary set too late
+ * marks genuinely watched days `not_watched`. Degrading to `unreadable` claims
+ * nothing in either direction, which is the only honest answer available.
+ *
+ * ⛔ `rows: []` WITH `ok: true` IS `unreadable`, NOT `never`. The data layer
+ * emits one row per day of the grid, so an empty array is a successful read that
+ * delivered no evidence — and "nothing was ever on the watchlist" cannot be
+ * concluded from zero days of it. `Number([])` is 0 and finite, which is the
+ * coercion this file must never be rebuilt on.
  */
+function armedOnDay(row) {
+  if (row === null || row === undefined || typeof row !== 'object') return null;
+  let v;
+  try {
+    v = row.armed;
+  } catch {
+    return null;
+  }
+  if (typeof v === 'number') return Number.isSafeInteger(v) && v >= 0 ? v : null;
+  if (typeof v === 'bigint') {
+    if (v < 0n || v > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+    return Number(v);
+  }
+  if (typeof v === 'string') {
+    // Digits only: no sign, no exponent, no decimal point, no whitespace —
+    // `countOrNull`'s own test, so this reader and the engine's cannot diverge.
+    if (!/^\d+$/.test(v)) return null;
+    const n = Number(v);
+    return Number.isSafeInteger(n) ? n : null;
+  }
+  return null;
+}
+
 function fleetBoundary(armedRead) {
   if (!armedRead || armedRead.ok !== true || !Array.isArray(armedRead.rows)) {
     return { kind: 'unreadable', day: null };
   }
+  let unreadableDays = 0;
+  let readableDays = 0;
   for (const r of armedRead.rows) {
-    if (!r || typeof r.armed !== 'number' || !(r.armed > 0)) continue;
-    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(r.day || ''));
-    if (m === null) continue;
-    return { kind: 'ok', day: new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) };
+    const n = armedOnDay(r);
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String((r && r.day) || ''));
+    if (n === null || m === null) {
+      // ⛔ COUNTED, NEVER SKIPPED PAST. A day whose armed count or whose date
+      // could not be read is not a day on which nothing was armed.
+      unreadableDays += 1;
+      continue;
+    }
+    readableDays += 1;
+    if (n > 0) {
+      // ⛔ A BOUNDARY IS ONLY TRUSTWORTHY IF EVERY EARLIER DAY WAS READABLE.
+      if (unreadableDays > 0) return { kind: 'unreadable', day: null };
+      return { kind: 'ok', day: new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) };
+    }
   }
+  // ⛔ "NOTHING WAS EVER ON THE WATCHLIST" IS A MEASUREMENT AND NEEDS EVIDENCE:
+  // a non-empty ramp in which every single day read as a real zero.
+  if (unreadableDays > 0 || readableDays === 0) return { kind: 'unreadable', day: null };
   return { kind: 'never', day: null };
 }
 
@@ -440,6 +514,17 @@ export default async function IndicatorsPage({ searchParams } = {}) {
   if (hitTotals && hitTotals.error) {
     errors.push(hitTotals.error);
   }
+  // ⛔ THE COVERAGE READ REPORTS IN AN `errors` ARRAY, WHICH IS WHY IT WAS THE
+  // ONE READ ON THIS PAGE NOBODY BANNERED. Every other test above is `ok ===
+  // false` or `.error`; `getHitCoverage` has neither — it returns null figures
+  // and pushes the cause into `errors` — so the comment two blocks up claiming
+  // "EVERY READ ON THE PAGE IS IN HERE" was false for the read that bounds every
+  // other figure on the screen. A failed coverage query rendered as two
+  // "coverage not measured" em-dashes in a panel at the bottom of one tab, with
+  // nothing saying a read had failed: the exact shape this page's own header
+  // names ("a read whose failure is invisible renders as an em-dash and passes
+  // every gate in the repo").
+  errors.push(...coverageErrors(coverageRead));
   // ⛔ THE FOUR VISUALISATION READS BANNER TOO. Each widget below also renders
   // its own gap — which is the honest local statement — but a chart whose only
   // symptom is a hueless hatched strip is a failure an operator can scroll
@@ -512,12 +597,46 @@ export default async function IndicatorsPage({ searchParams } = {}) {
   // cannot disagree about why; and where no verdict can be formed the button
   // stays enabled and the API remains the boundary, because a missing verdict
   // must not remove a capability.
+  // ⛔ BOTH COUNTS GO INTO THE REFUSAL, AND PASSING ONE WAS A THREE-ORDERS-OF-
+  // MAGNITUDE WRONG FIGURE IN THE ONE SENTENCE WRITTEN TO PERSUADE AN OPERATOR
+  // NOT TO DESTROY EVIDENCE.
+  //
+  // The data layer carries TWO counts on purpose and its own docblock says why:
+  // `hitRows` is the number of grain rows and is what `ON DELETE RESTRICT`
+  // fires on; `hitCount` is the SUM of `hit_count`, i.e. total matches.
+  // `normaliseIndicatorRow` reads only the second, and `deleteRefusal` accepts
+  // `hitCount` as a legacy ALIAS FOR `hitRows` — so the match sum was being
+  // printed as a row count. Measured on production 2026-12-02: 9 rows carrying
+  // 5,511 matches rendered as "This indicator has 5511 rows of recorded
+  // evidence". ⛔ THAT 5,511 EXPIRED THE SAME DAY -- the verification plant
+  // holding almost all of it was deleted, and re-measured 2026-12-03 the fleet
+  // holds 10 rows / 17 matches, so today the sentence would overstate the rows
+  // by 7 rather than by a thousandfold. The DEFECT is unchanged and the ratio
+  // returns as matches accumulate per row; the figure is dated because an
+  // undated one reads as current and this one already went stale once.
+  // `deleteRefusal`'s own header records the INVERSE of this error (a row count
+  // printed while naming matches) and the page reintroduced it from the other
+  // side, in the one sentence that stands between an operator and unrebuildable
+  // evidence.
+  //
+  // ⛔ THE GATE WAS NEVER WRONG, ONLY THE FIGURE, and that is why nothing caught
+  // it: a non-zero match sum implies non-zero rows, and an unreadable sum over
+  // real rows still refuses with the could-not-count reason. So the defect was
+  // invisible to every assertion about `allowed`.
+  //
+  // ⛔ `hitCount` IS STILL PASSED, so an absent `hitRows` (a projection that
+  // dropped it) degrades to exactly the previous behaviour rather than to a
+  // permitted delete. `deleteRefusal` prefers `hitRows` and falls back.
   const indicators = rawIndicators === null ? null : rawIndicators.map((raw) => {
     const row = normaliseIndicatorRow(raw);
     return {
       ...raw,
       expiry: indicatorExpiry(row.expiresAt, now),
-      deleteVerdict: deleteRefusal({ hitCount: row.hitCount }),
+      deleteVerdict: deleteRefusal({
+        hitRows: raw ? raw.hitRows : null,
+        hitMatches: row.hitCount,
+        hitCount: row.hitCount,
+      }),
     };
   });
 
@@ -831,26 +950,6 @@ export default async function IndicatorsPage({ searchParams } = {}) {
             )}
           </section>
 
-          {/* ⛔ THE COVERAGE CAVEAT IS LAST ON THIS TAB AND IS NOT WRAPPED IN A
-              PAGE-LEVEL DISCLOSURE, WHICH IS A REFUSAL RATHER THAN AN OMISSION.
-              components/ui/Disclosure.js states the test in its own header: a
-              sentence a reader who never opens the block would draw a WRONG
-              CONCLUSION from is load-bearing and must stay outside it. The two
-              coverage figures are exactly that — they bound every figure above
-              this strip — and CLAUDE.md's own rule is that "a coverage caveat
-              behind a hover is one most readers never meet". So the compression
-              the brief asks for happens INSIDE the panel, where one short
-              sentence stays visible and the longer justification goes behind a
-              <details>; wrapping the whole panel here would hide the visible
-              half too.
-              ⛔ IT SITS BELOW THE FIGURES IT QUALIFIES, the same call the
-              Overview's trust run makes against PageHeader's `meta`: the
-              answer-first position is already taken by the armed sentence above
-              the strip, and this is the DETAIL behind it.
-              ⛔ ON SCREEN AND IN WORDS, as the proposal's own heading for it
-              demands — "the caveat that must ship ON SCREEN, not in a comment".
-              The two axes are stated separately and never averaged. */}
-          <IndicatorCoverageNote coverage={coverage} claim={WATCHLIST_CLAIM} />
         </>
       )}
 
@@ -934,6 +1033,66 @@ export default async function IndicatorsPage({ searchParams } = {}) {
           <IndicatorHitList hits={hits} summary={summary} absenceClaim={ABSENCE_CLAIM} />
         </section>
       )}
+
+      {/* ── ⛔ THE COVERAGE CAVEAT, AND IT IS ON EVERY TAB ───────────────────
+          ⛔ IT WENT TAB-LOCAL IN v2.244.0 AND THAT BROKE A PROMISE THE ENGINE'S
+          OWN WORDING MAKES. `ABSENCE_CLAIM` ends "Read the hostname and address
+          coverage figures BESIDE THIS before reading anything more into it" —
+          and it renders on the Matches tab, where there were none beside it, and
+          on the Overview drill-down. `IndicatorSources`' no-match chip pointed at
+          "the coverage figures above" from the Watchlist tab, where there were
+          none either. Two dangling pointers at a caveat one click away, on the
+          one surface whose central honesty problem is that silence looks like an
+          answer.
+          ⛔ THE CLAIM STRING IS NOT REWORDED, AND THAT IS THE RIGHT HALF TO
+          FIX. The sentence is correct and is the engine's single definition of
+          what an absence means; what changed was the PAGE, which stopped keeping
+          its promise. Making the pointer TRUE costs one panel per tab; making
+          the sentence vague would cost every reader the figures that bound it.
+          ⛔ THE TWO FIGURES ARE STATED SEPARATELY AND NEVER AVERAGED — measured
+          on production 2026-11-30, the hostname plant reached 1 firewall and the
+          IP plant 3 in the SAME window, so one blended number would cover a 3x
+          difference inside one result. `coverageNote().blended` is permanently
+          null and a test pins it.
+          ⛔ NO NEW PROSE ANYWHERE. This is the SAME panel that was already here,
+          moved out of the Overview gate — Overview renders byte for byte what it
+          rendered before, still last, still below the figures it qualifies. The
+          v2.244.0 lesson is that density is itself a failure, so the fix is to
+          put the FIGURES where the claim is rather than add a paragraph.
+          ⛔ AND IT IS NOT WRAPPED IN A PAGE-LEVEL DISCLOSURE, WHICH IS A REFUSAL
+          RATHER THAN AN OMISSION.
+          components/ui/Disclosure.js states the test in its own header: a
+          sentence a reader who never opens the block would draw a WRONG
+          CONCLUSION from is load-bearing and must stay outside it. The two
+          coverage figures are exactly that — they bound every figure above the
+          strip on every tab — and CLAUDE.md's own rule is that "a coverage
+          caveat behind a hover is one most readers never meet". So the
+          compression happens INSIDE the panel, where the two figures and every
+          "could not be measured" sentence stay visible and only the MECHANISM
+          goes behind a <details>; wrapping the whole panel here would hide the
+          visible half too.
+          ⛔ IT SITS BELOW THE FIGURES IT QUALIFIES, the same call the Overview's
+          trust run makes against PageHeader's `meta`: the answer-first position
+          is already taken by the armed sentence above the strip, and this is the
+          DETAIL behind it. One position on all three tabs, so no tab has to be
+          reasoned about separately.
+          ⛔ ON SCREEN AND IN WORDS, as the proposal's own heading for it demands
+          — "the caveat that must ship ON SCREEN, not in a comment". */}
+      <IndicatorCoverageNote
+        coverage={coverage}
+        // ⛔ THE CLAIM IS WITHHELD ON THE WATCHLIST TAB, AND THAT IS NOT A
+        // WEAKENING. `IndicatorSources` already renders `WATCHLIST_CLAIM`
+        // VERBATIM in its own disclosure on that tab, so passing it here too
+        // would print the identical sentence twice on one screen, in two
+        // collapsed blocks with different summaries. That is the v2.244.0
+        // failure in miniature: stacking the same qualification until nobody
+        // reads either copy. The sentence renders exactly ONCE per tab and a
+        // test counts it.
+        // ⛔ IT IS THE CLAIM THAT MOVES, NEVER THE FIGURES. The two coverage
+        // figures and the never-averaged line are on every tab unconditionally,
+        // because those are what `ABSENCE_CLAIM` points at.
+        claim={tab === 'watchlist' ? null : WATCHLIST_CLAIM}
+      />
     </div>
   );
 }

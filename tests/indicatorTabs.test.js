@@ -427,12 +427,35 @@ function dataStub() {
         distinctFirewalls: 3, unattributed: 0, error: null,
       };
     },
+    // ⛔ `errors: []` IS NOT DECORATION — IT IS THE SHAPE THE REAL READ ALWAYS
+    // RETURNS, and the only channel it has for reporting a failure.
+    // `getHitCoverage` has no `ok` flag and no `error` string: it answers with
+    // null figures and pushes the cause into `errors`. A stub omitting the key
+    // answers a shape production never produces, which is how the page's own
+    // "every read is bannered" claim went unchecked for this one.
     getHitCoverage: async () => {
       rec('coverage');
       if (BROKEN === 'coverage') {
-        return { hostnameDevices: null, ipDevices: null, totalDevices: null };
+        // ⛔ NULL FIGURES WITH NO REPORTED CAUSE — deliberately kept as its own
+        // case and deliberately NOT bannered. It is the panel's "coverage not
+        // measured" wording that owns this one, and the real function cannot
+        // produce it (a failing query always pushes a reason), so it stands for
+        // a read that measured nothing and said why nowhere.
+        return { hostnameDevices: null, ipDevices: null, totalDevices: null, errors: [] };
       }
-      return { hostnameDevices: 7, ipDevices: 16, totalDevices: 17 };
+      if (BROKEN === 'coverageErrors') {
+        return {
+          hostnameDevices: null,
+          ipDevices: null,
+          totalDevices: null,
+          errors: [ERR('coverageErrors')],
+        };
+      }
+      if (BROKEN === 'coverageShape') {
+        // The contract violation: a result that cannot say whether it failed.
+        return { hostnameDevices: 7, ipDevices: 16, totalDevices: 17 };
+      }
+      return { hostnameDevices: 7, ipDevices: 16, totalDevices: 17, errors: [] };
     },
     listIndicatorSources: async () => {
       rec('sources');
@@ -502,13 +525,22 @@ const ALL_READS = [
   'series', 'armed', 'byFirewall', 'byField', 'matched',
 ];
 
-// ⛔ THE READS WHOSE FAILURE THE BANNER OWNS. `counts` and `coverage` answer with
-// nulls rather than an error string — their gap is stated by a dashed tile and by
-// the coverage panel's own "coverage not measured" wording — so they are
-// deliberately not in this list and are covered separately.
+// ⛔ THE READS WHOSE FAILURE THE BANNER OWNS. `counts` answers with nulls and no
+// error channel at all — its gap is stated by a dashed tile — so it is
+// deliberately not in this list and is covered separately.
+//
+// ⛔ `coverageErrors` IS IN IT AND USED NOT TO BE, WHICH WAS THE DEFECT. This
+// list previously excluded `coverage` wholesale on the grounds that it "answers
+// with nulls rather than an error string" and that the panel's own "coverage not
+// measured" wording covered it. Half of that was true and the conclusion was
+// wrong: `getHitCoverage` DOES report a cause, in an `errors` array, and neither
+// page read it — so a coverage query that timed out produced two em-dashes in a
+// panel at the bottom of one tab and nothing anywhere saying a read had failed.
+// That panel is what bounds every other figure on the page, so its silence is
+// the most expensive silence available on this surface.
 const BANNERED_READS = [
   'window', 'hits', 'hitTotals', 'sources',
-  'series', 'armed', 'byFirewall', 'byField', 'matched',
+  'series', 'armed', 'byFirewall', 'byField', 'matched', 'coverageErrors',
 ];
 
 function installStubs(React) {
@@ -674,10 +706,9 @@ describe('⛔ A READ FAILURE IS REPORTED ON EVERY TAB, NOT ONLY THE ONE THAT OWN
   });
 
   it('⛔ EVERY READ FAILURE THE PAGE CAN HAVE IS EITHER BANNERED OR STATED IN PLACE', async () => {
-    // ⛔ THE TWO READS THAT ARE DELIBERATELY NOT BANNERED STILL SAY SO ON SCREEN,
-    // on every tab, because they sit above the strip: an unread count is a dashed
-    // tile and an unread coverage figure is the panel's own "not measured"
-    // wording. Neither may print a confident zero.
+    // ⛔ THE ONE READ THAT IS DELIBERATELY NOT BANNERED STILL SAYS SO ON SCREEN,
+    // on every tab, because it sits above the strip: an unread count is a dashed
+    // tile. It may not print a confident zero.
     for (const tab of REAL_TABS) {
       const counts = await renderTab(tab, { broken: 'counts' });
       const tiles = counts.markup.match(/<div class="kpi-card ?"[^>]*>/g) || [];
@@ -687,14 +718,63 @@ describe('⛔ A READ FAILURE IS REPORTED ON EVERY TAB, NOT ONLY THE ONE THAT OWN
       assert.match(counts.text, /could not be described|unreadable number/,
         `${tab}: counts nobody could read produced no sentence`);
     }
-    // The coverage panel lives on Overview, which is the tab that carries the
-    // figures it qualifies; the assertion is that it says so rather than
-    // printing full coverage.
-    const cov = await renderTab('overview', { broken: 'coverage' });
-    assert.match(cov.text, /coverage not measured|could not be measured/,
-      'an unread coverage figure did not say it was not measured');
-    assert.doesNotMatch(cov.text, /reaches 0 of/,
-      'an unread coverage figure rendered as zero, which is a fabricated measurement');
+    // ⛔ AND THE COVERAGE PANEL SAYS SO ON EVERY TAB NOW, not just on Overview.
+    // Before the fix this assertion read "the coverage panel lives on Overview"
+    // and asserted one tab, which is exactly how the panel going tab-local
+    // passed a suite written to catch tab-local honesty.
+    for (const tab of REAL_TABS) {
+      const cov = await renderTab(tab, { broken: 'coverage' });
+      assert.match(cov.text, /coverage not measured|could not be measured/,
+        `${tab}: an unread coverage figure did not say it was not measured`);
+      assert.doesNotMatch(cov.text, /reaches 0 of/,
+        `${tab}: an unread coverage figure rendered as zero, a fabricated measurement`);
+    }
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // ⛔ THE COVERAGE READ'S OWN FAILURE CHANNEL.
+  //
+  // `getHitCoverage` is the only read on this page with neither an `ok` flag nor
+  // an `error` string: it answers with null figures and pushes the cause into an
+  // `errors` ARRAY. Both pages carried a comment claiming every read's failure
+  // was bannered and neither touched that array — so the shape of every other
+  // test above (`ok === false`, `.error`) sailed straight past it.
+  // ───────────────────────────────────────────────────────────────────────────
+  it('⛔ A READ THAT CANNOT SAY WHETHER IT FAILED IS NOT A CLEAN READ', async () => {
+    // `errors` absent entirely: `getHitCoverage` always returns the array, so
+    // this is a contract violation upstream. Reading a missing field as a clean
+    // bill of health is the `hit_count DEFAULT 0` bug in another column.
+    for (const tab of REAL_TABS) {
+      const { text } = await renderTab(tab, { broken: 'coverageShape' });
+      assert.match(text, /could not be read/,
+        `${tab}: a coverage result with no errors channel was read as healthy`);
+      assert.match(text, /unknown share of the fleet/,
+        `${tab}: the banner did not say what the unreadable coverage costs`);
+    }
+  });
+
+  it('⛔ a coverage read that reports a cause NAMES it, on every tab', async () => {
+    for (const tab of REAL_TABS) {
+      const { text } = await renderTab(tab, { broken: 'coverageErrors' });
+      assert.ok(text.includes(ERR('coverageErrors')),
+        `${tab}: the coverage read's own reason was not on screen. The operator cannot `
+        + 'act on "something failed" — and the alternative here was two em-dashes in a '
+        + 'panel at the bottom of one tab');
+    }
+  });
+
+  it('⛔ a MEASURED coverage read banners nothing at all', async () => {
+    // The guard that keeps the three assertions above worth having: a banner
+    // that fires over a healthy read is one an operator learns to ignore.
+    for (const tab of REAL_TABS) {
+      const { text } = await renderTab(tab);
+      assert.doesNotMatch(text, /unknown share of the fleet/,
+        `${tab}: a healthy coverage read produced the unreadable-coverage banner`);
+      assert.match(text, /reaches 7 of 17 firewalls/,
+        `${tab}: the measured hostname coverage figure is not on screen`);
+      assert.match(text, /reaches 16 of 17 firewalls/,
+        `${tab}: the measured address coverage figure is not on screen`);
+    }
   });
 
   it('⛔ A BROKEN READ NEVER MAKES A TAB READ AS AN ALL-CLEAR', async () => {
@@ -757,7 +837,15 @@ describe('⛔ THE FROZEN SPLIT: each section is on exactly one tab', () => {
     ['Matches per day', 'overview'],
     ['Where these matches were recorded', 'overview'],
     ['Indicators that have matched', 'overview'],
-    ['What this watchlist can see', 'overview'],
+    // ⛔ "What this watchlist can see" IS NO LONGER IN THIS TABLE, AND THAT IS
+    // THE FIX RATHER THAN A RELAXATION. It was listed here as an overview-only
+    // section, which is precisely how the dangling pointer shipped: the engine's
+    // `ABSENCE_CLAIM` ends "Read the hostname and address coverage figures BESIDE
+    // THIS", and it renders on the Matches tab, where there were none; and
+    // `IndicatorSources`' no-match chip pointed at "the coverage figures above"
+    // from the Watchlist tab, where there were none either. The panel is now on
+    // all three tabs and has its own suite below, which asserts the stronger
+    // property — that the figures are wherever the claim is.
     ['Where these indicators came from', 'watchlist'],
     ['The watchlist', 'watchlist'],
     ['Recorded matches', 'matches'],
@@ -797,6 +885,120 @@ describe('⛔ THE FROZEN SPLIT: each section is on exactly one tab', () => {
     const { markup } = await renderTab('overview');
     assert.match(markup, /href="\/indicators\/matched-0"/,
       'the drill-down link is gone from the default tab');
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // ⛔ THE ONE SECTION THAT IS DELIBERATELY ON ALL THREE TABS, AND WHY.
+  //
+  // Every other section answers one of the three questions the split was built
+  // around. This one is a QUALIFIER on figures that are themselves not
+  // tab-local, and two sentences the product already ships point AT it from two
+  // other tabs:
+  //
+  //   `ABSENCE_CLAIM`  (engine) — "Read the hostname and address coverage
+  //     figures BESIDE THIS before reading anything more into it." It renders on
+  //     the Matches tab's absence panel and on the Overview drill-down's.
+  //   `IndicatorSources`' no-match chip — pointed at "the coverage figures
+  //     above", from the Watchlist tab.
+  //
+  // Both were dangling after v2.244.0. The claim string is CORRECT and was not
+  // reworded; the page stopped keeping its promise, so the page was fixed.
+  // ───────────────────────────────────────────────────────────────────────────
+  it('⛔ the coverage figures are on EVERY tab, because the absence claim points at them', async () => {
+    for (const tab of REAL_TABS) {
+      const { text } = await renderTab(tab);
+      assert.ok(text.includes('What this watchlist can see'),
+        `${tab} has no coverage panel. Every tab of this page can render a sentence `
+        + 'telling the reader to read the coverage figures beside it');
+      assert.match(text, /reaches 7 of 17 firewalls/,
+        `${tab} did not state the hostname axis's own figure`);
+      assert.match(text, /reaches 16 of 17 firewalls/,
+        `${tab} did not state the address axis's own figure`);
+      assert.match(text, /never averaged/,
+        `${tab} stated two coverage figures without the line that stops a reader `
+        + 'combining them — measured on production 2026-11-30, the hostname plant '
+        + 'reached 1 firewall and the IP plant 3 in the SAME window');
+    }
+  });
+
+  it('⛔ NO BLENDED COVERAGE FIGURE ON ANY TAB', async () => {
+    for (const tab of REAL_TABS) {
+      const { text } = await renderTab(tab);
+      assert.doesNotMatch(text, /blended/i,
+        `${tab} printed a blended coverage figure. coverageNote().blended is `
+        + 'permanently null: one reassuring number covering a 3x difference between '
+        + 'two axes is the failure the two separate figures exist to prevent');
+    }
+  });
+
+  it('⛔ the absence claim and the figures it points at are on the SAME tab', async () => {
+    // ⛔ THE POINTER, TESTED AS A POINTER. With nothing matched, the Matches tab
+    // and the Overview drill-down both render `ABSENCE_CLAIM` — whose closing
+    // sentence is an instruction to read two figures "beside this". This asserts
+    // the instruction is followable from where it is given, which is the whole
+    // defect: the sentence was right and the screen was not.
+    const ENGINE = require('../lib/engines/indicatorWatchlist');
+    for (const tab of REAL_TABS) {
+      const { text } = await renderTab(tab, { broken: null, extra: { matched: 'unmatched' } });
+      if (!text.includes('coverage figures beside this')) continue;
+      assert.match(text, /reaches 7 of 17 firewalls/,
+        `${tab} renders ABSENCE_CLAIM's "read the coverage figures beside this" and `
+        + 'there are none beside it');
+    }
+    // And the claim itself is unchanged — another agent's work depends on this
+    // string, and the fix was never to soften it.
+    assert.match(ENGINE.ABSENCE_CLAIM, /coverage figures beside this/,
+      'ABSENCE_CLAIM no longer points at the coverage figures. If that sentence is '
+      + 'ever reworded, this suite is asserting a promise the product no longer makes');
+  });
+
+  it('⛔ WATCHLIST_CLAIM renders exactly ONCE per tab, never twice', async () => {
+    // ⛔ THE COST OF PUTTING THE PANEL ON EVERY TAB, AND IT IS PAID RATHER THAN
+    // IGNORED. `IndicatorSources` already renders the engine's claim verbatim in
+    // its own disclosure on the Watchlist tab, so handing the same string to the
+    // coverage panel there would print it twice on one screen in two collapsed
+    // blocks with different summaries — the v2.244.0 failure in miniature:
+    // stacking the same qualification until nobody reads either copy.
+    const ENGINE = require('../lib/engines/indicatorWatchlist');
+    const needle = 'a blocked or an alerted request is a hit';
+    assert.ok(ENGINE.WATCHLIST_CLAIM.includes(needle),
+      'the claim no longer contains the clause this count is keyed on');
+    for (const tab of REAL_TABS) {
+      const { text } = await renderTab(tab);
+      const n = text.split(needle).length - 1;
+      assert.equal(n, 1,
+        `${tab} rendered WATCHLIST_CLAIM ${n} time(s). Exactly one copy: zero loses `
+        + 'what a recorded match proves, two is density, which this page already '
+        + 'measured as its own kind of dishonesty');
+    }
+  });
+
+  it('⛔ the sources panel links INTO the watchlist tab, not onto Overview', async () => {
+    // ⛔ WITHOUT THE TAB THE FILTER IS APPLIED AND NOTHING ON SCREEN SAYS SO.
+    // Overview is the default, and it renders no table, no filter chip and no
+    // "N filter(s) are narrowing this table" note — so a reader who clicked a
+    // source group landed on a chart with a filter silently in force.
+    const { markup } = await renderTab('watchlist');
+    const hrefs = [...markup.matchAll(/href="(\/indicators\?[^"]*source=[^"]*)"/g)]
+      .map((m) => m[1].replace(/&amp;/g, '&'));
+    assert.ok(hrefs.length >= 1,
+      'the sources panel rendered no source link at all — a summary panel that '
+      + 'cannot be drilled into is a second list above the first');
+    for (const href of hrefs) {
+      assert.match(href, /[?&]tab=watchlist(&|$)/,
+        `the source link ${href} drops the tab, so it lands on Overview — where the `
+        + 'table it filters is not rendered at all');
+    }
+  });
+
+  it('⛔ and following one of those links renders the narrowed table AND says so', async () => {
+    // The outcome, not the href: the link is only a fix if the page it reaches
+    // shows the table and discloses the filter.
+    const { text } = await renderTab('watchlist', { extra: { source: 'Tor Project bulk exit list' } });
+    assert.match(text, /narrowing this table/,
+      'the destination of a sources link does not disclose that a filter is applied');
+    assert.match(text, /computed over the whole watchlist/,
+      'the destination does not say the figures above it are unnarrowed');
   });
 
   it('⛔ the recorded-match EVIDENCE is only on the matches tab', async () => {

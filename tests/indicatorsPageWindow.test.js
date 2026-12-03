@@ -97,12 +97,31 @@ const WINDOWS = [];
 // ramp could not be read at all (chart, every day honestly unreadable).
 let ARMED_OK = true;
 let ARMED_EVER = true;
+// ⛔ AND THE SHAPE OF EACH DAY'S FIGURE IS SWITCHABLE SEPARATELY FROM `ARMED_OK`,
+// BECAUSE THAT IS WHERE THE FOURTH DEFECT LIVED. `buildArmedSeries` sets its own
+// `broken` flag the moment ONE creation day's count is unreadable and then emits
+// `armed: null` for EVERY day of the grid — with `ok: true`. So the dangerous
+// input is not a failed read at all: it is a perfectly successful one in which no
+// day carries a number, and `fleetBoundary` used to walk straight past every such
+// row and conclude "nothing was ever on the watchlist".
+//   'numbers'  the ordinary ramp.
+//   'null'     ok:true, one row per day, every `armed` null — the shape above.
+//   'strings'  ok:true, digit STRINGS, which is what `pg` hands back for BIGINT
+//              and what the engine's own `countOrNull` accepts. A `typeof ===
+//              'number'` test here would disagree with the engine consuming the
+//              same rows.
+//   'empty'    ok:true with no rows at all: a successful read that delivered no
+//              evidence, from which nothing may be concluded either way.
+let ARMED_SHAPE = 'numbers';
 // ⛔ THE SERIES READ IS SWITCHABLE ON ITS OWN, SEPARATELY FROM `FAIL_READS`,
 // because the mutation this file has to catch is NOT "the page errored" — it is
 // `buildMatchSeries({rows: read.rows, …})` instead of the whole object. A failed
 // read carries `rows: []`, so the bare array over a window that WAS watched
 // yields MEASURED ZEROS: columns standing on the axis on days nobody read.
 let SERIES_OK = true;
+// ⛔ THE COVERAGE READ'S OWN FAILURE CHANNEL, WHICH NEITHER PAGE READ.
+const COVERAGE_ERROR = 'stub: the coverage query could not be run';
+let COVERAGE_ERRORS = [];
 
 /** 'YYYY-MM-DD' for `now - n` days, from LOCAL parts — never `toISOString()`. */
 function dayKey(offsetDays) {
@@ -122,10 +141,14 @@ const SERIES_DAYS = [dayKey(1), dayKey(0)];
  * and one hand-added indicator, all created inside two hours on one day.
  */
 function ARMED_ROWS() {
+  if (ARMED_SHAPE === 'empty') return [];
   const rows = [];
   for (let i = 29; i >= 0; i -= 1) {
     const day = dayKey(i);
-    rows.push({ day, armed: ARMED_EVER && i <= 1 ? CORPUS.length : 0 });
+    const n = ARMED_EVER && i <= 1 ? CORPUS.length : 0;
+    if (ARMED_SHAPE === 'null') rows.push({ day, armed: null });
+    else if (ARMED_SHAPE === 'strings') rows.push({ day, armed: String(n) });
+    else rows.push({ day, armed: n });
   }
   return rows;
 }
@@ -249,7 +272,16 @@ function dataStub() {
       hitRows: 9, totalMatches: 15, distinctIndicators: 5,
       distinctFirewalls: 3, unattributed: 0, error: null,
     }),
-    getHitCoverage: async () => ({ hostnameDevices: 7, ipDevices: 16, totalDevices: 17 }),
+    // ⛔ `errors: []` IS THE SHAPE THE REAL READ ALWAYS RETURNS, and its ONLY
+    // failure channel: `getHitCoverage` carries no `ok` flag and no `error`
+    // string. A stub omitting the key answers a shape production cannot produce,
+    // which is how a page that never read that array passed every suite.
+    getHitCoverage: async () => ({
+      hostnameDevices: 7,
+      ipDevices: 16,
+      totalDevices: 17,
+      errors: COVERAGE_ERRORS,
+    }),
 
     // ── the four visualisation reads (v2.243.0) ───────────────────────────
     //
@@ -372,9 +404,11 @@ async function renderWith(searchParams, {
   fail = false,
   armedOk = true,
   armedEver = true,
+  armedShape = 'numbers',
   seriesOk = true,
   matched = 5,
   matchedTruncated = false,
+  coverageErrors = [],
 } = {}) {
   assert.equal(loadError, null, `the page did not load: ${loadError && loadError.message}`);
   return serialised(async () => {
@@ -382,6 +416,8 @@ async function renderWith(searchParams, {
     FAIL_READS = fail;
     ARMED_OK = armedOk;
     ARMED_EVER = armedEver;
+    ARMED_SHAPE = armedShape;
+    COVERAGE_ERRORS = coverageErrors;
     SERIES_OK = seriesOk;
     MATCHED_TRUNCATED = matchedTruncated;
     CORPUS = [];
@@ -596,6 +632,135 @@ describe('⛔ the fleet trend is on the page, and its boundary is visible', () =
     assert.match(text, /SecVault was not looking/);
     assert.doesNotMatch(text, /No day in this window could be read/,
       'nothing failed to be read here — there was nothing to match against');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ⛔ AN UNREADABLE ARMED RAMP IS NOT "NOTHING WAS EVER ON THE WATCHLIST".
+//
+// `fleetBoundary` skipped any row whose `armed` was not a `number` and then fell
+// out of its loop into `{kind: 'never'}` — which renders the page's LOUDEST
+// absence claim: "Nothing was on the watchlist on any day of this window … This
+// is not a quiet window: SecVault was not looking." Over 1,266 armed indicators.
+//
+// ⛔ IT NEEDED NO UNUSUAL CONDITION. `buildArmedSeries` sets `broken` on ONE
+// unreadable creation-day count and then emits `armed: null` for EVERY day, with
+// `ok: true`. So the ordinary partial failure produced a fully "successful" read
+// in which no day was a number, and the page answered it with a confident
+// measurement of absence.
+//
+// ⛔ AND THE TYPE TEST DISAGREED WITH THE ENGINE READING THE SAME ROWS.
+// `buildMatchSeries` reads each day through `countOrNull`, which accepts a digit
+// STRING because `pg` returns BIGINT as one — so a `'1266'` ramp was "never"
+// here and 1,266 armed there.
+// ─────────────────────────────────────────────────────────────────────────────
+describe('⛔ an unreadable armed ramp claims nothing in either direction', () => {
+  const NEVER_TITLE = /Nothing was on the watchlist on any day of this window/;
+
+  it('⛔ EVERY DAY null WITH ok:true MUST NOT RENDER THE "never" CLAIM', async () => {
+    const { text } = await renderWith(undefined, { armedShape: 'null' });
+    assert.doesNotMatch(text, NEVER_TITLE,
+      'a ramp SecVault could not read rendered "nothing was on the watchlist on any '
+      + 'day of this window" over 1,266 armed indicators — an absence of data read '
+      + 'as a measured absence, which is this codebase\'s signature bug aimed at the '
+      + 'one output this feature has');
+    // ⛔ KEYED ON THE PAGE'S OWN SENTENCE, NOT ON THE PHRASE. "SecVault was not
+    // looking" also appears in the trend component's LEGEND and in its
+    // disclosure, where it correctly EXPLAINS what a not-watched day means. The
+    // claim being refused is the EmptyState's: that THIS window was one.
+    assert.doesNotMatch(text, /not a quiet window/,
+      'the page claimed this window was not a quiet one but an unwatched one, from a '
+      + 'read that cannot say whether anything was being watched');
+    // ⛔ AND THE HONEST OUTCOME IS STILL RENDERED, not a blank section. With no
+    // trustworthy boundary the engine marks every day `unreadable`, which the
+    // chart states in its own words.
+    assert.match(text, /Matches per day/,
+      'the trend section vanished rather than reporting an unreadable window');
+    assert.doesNotMatch(text, /days not watched/,
+      'with no boundary nothing may be declared not-watched');
+  });
+
+  it('⛔ an EMPTY rows array with ok:true is also not a measured "never"', async () => {
+    // The data layer emits one row per day of the grid, so `rows: []` is a
+    // successful read that delivered no evidence. `Number([])` is 0 and finite —
+    // the coercion trap this file must never be rebuilt on.
+    const { text } = await renderWith(undefined, { armedShape: 'empty' });
+    assert.doesNotMatch(text, NEVER_TITLE,
+      'zero days of evidence produced a claim about all thirty of them');
+    assert.doesNotMatch(text, /not a quiet window/);
+  });
+
+  it('⛔ a DIGIT-STRING ramp finds the boundary, agreeing with the engine', async () => {
+    // `pg` hands BIGINT back as a string and the engine's `countOrNull` accepts
+    // one. A `typeof === 'number'` boundary test here reported "never" while
+    // `buildMatchSeries` recorded 1,266 armed from the same rows.
+    const { text } = await renderWith(undefined, { armedShape: 'strings' });
+    assert.doesNotMatch(text, NEVER_TITLE,
+      'a ramp of digit strings — what pg actually returns for a BIGINT count — was '
+      + 'read as an empty watchlist');
+    assert.match(text, /28 days not watched/,
+      'the boundary was not found in a digit-string ramp, so the pre-watchlist run '
+      + 'was not counted — the page and the engine disagreed about one measurement');
+    assert.match(text, /2 days measured/);
+  });
+
+  it('⛔ a genuinely all-zero ramp STILL reports "never" — the fix narrows nothing', async () => {
+    // The no-regression half. `never` is a real, useful verdict and the fix only
+    // withholds it where the evidence for it is absent.
+    const { text } = await renderWith(undefined, { armedEver: false });
+    assert.match(text, NEVER_TITLE,
+      'a readable ramp of thirty measured zeros must still produce the "never" '
+      + 'sentence — withholding it there would trade one fabrication for a refusal '
+      + 'to report a fact the read establishes');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ⛔ THE COVERAGE READ'S FAILURE, WHICH NOTHING ON EITHER PAGE READ.
+// ─────────────────────────────────────────────────────────────────────────────
+describe('⛔ a failed coverage read is bannered, not two silent em-dashes', () => {
+  it('⛔ the reason is named on screen', async () => {
+    const { text } = await renderWith(undefined, { coverageErrors: [COVERAGE_ERROR] });
+    assert.ok(text.includes(COVERAGE_ERROR),
+      'getHitCoverage reports its failure in an `errors` ARRAY — it has no `ok` flag '
+      + 'and no `error` string — so every other banner test on this page sailed past '
+      + 'it, and a timed-out coverage query rendered as two "coverage not measured" '
+      + 'em-dashes with nothing saying a read had failed');
+    assert.match(text, /unknown share of the fleet/,
+      'the banner did not say what an unreadable coverage figure costs every other '
+      + 'figure on the page');
+  });
+
+  it('⛔ a healthy coverage read banners nothing', async () => {
+    const { text } = await renderWith(undefined);
+    assert.doesNotMatch(text, /unknown share of the fleet/,
+      'a banner over a healthy read is one an operator learns to ignore');
+    assert.match(text, /reaches 7 of 17 firewalls/);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ⛔ THE COVERAGE FIGURES ARE WHEREVER THE ABSENCE CLAIM IS.
+// ─────────────────────────────────────────────────────────────────────────────
+describe('⛔ the coverage figures are on every tab, including the paged ones', () => {
+  for (const tab of [undefined, 'overview', 'watchlist', 'matches']) {
+    it(`⛔ ${tab || '(default)'} states both axes separately`, async () => {
+      const { text } = await renderWith(tab === undefined ? undefined : { tab });
+      assert.match(text, /reaches 7 of 17 firewalls/,
+        'the hostname axis figure is missing — ABSENCE_CLAIM tells the reader to read '
+        + 'it "beside this"');
+      assert.match(text, /reaches 16 of 17 firewalls/, 'the address axis figure is missing');
+      assert.match(text, /never averaged/);
+      assert.doesNotMatch(text, /blended/i);
+    });
+  }
+
+  it('⛔ and a stale page number does not cost the watchlist tab its coverage figures', async () => {
+    // The pager's own recovery path renders a different branch; the caveat must
+    // survive it, because the table it qualifies is still on screen.
+    const { text } = await renderWith({ page: '60', tab: 'watchlist' });
+    assert.match(text, /Page 60 was requested/);
+    assert.match(text, /reaches 7 of 17 firewalls/);
   });
 });
 

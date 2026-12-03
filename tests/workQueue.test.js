@@ -644,29 +644,113 @@ describe('the rule-cleanup source', () => {
   // since August, beside a `verify` item in the same queue saying that firewall's
   // findings were 116 days old.
   //
-  // ⛔ THE BAND AND THE EVIDENCE GRADE ARE DELIBERATELY UNCHANGED. The hit counts
-  // ARE measured and still arriving, and `workQueueData.js`'s own rule is that an
-  // uncollectable firewall has ONE problem rather than several — `collection_gap`
-  // and the stale-findings item already own it, so demoting this one would put a
-  // third near-duplicate of the same device in the same band. What was wrong was
-  // narrower and is fixed instead: the PROMISE.
-  it('⛔ states the ruleset age when the rules are stale, and stops promising a '
-    + 'verification it cannot deliver', async () => {
+  // ⛔ THE BAND MOVES WHEN THE RULESET IS STALE, REVERSING AN EARLIER DECISION
+  // RECORDED HERE. This block used to assert `evidence === 'measured'` on the
+  // stale branch, arguing that an uncollectable firewall has ONE problem and
+  // `collection_gap` already owns it in `verify`. Two things are wrong with that.
+  //
+  // First, the item contradicted itself on screen: it sat in `Scheduled` — which
+  // workQueue.js defines as "real, CONFIRMED, not urgent" — directly above its
+  // own `done` field saying "nothing here can be confirmed until a rules pull
+  // succeeds". One of the two had to give, and the `done` field is the true one.
+  //
+  // Second, the duplication argument was already settled the other way by
+  // gatherCoverageGaps on 2026-09-27, in this same engine: the stale-findings
+  // item is deliberately NOT suppressed by the `collection_gap` exclusion,
+  // because "cannot be reached" and "being read as current and 51 days old" are
+  // different decisions with different first steps. The band grades EVIDENCE; it
+  // is not a tidiness budget.
+  it('⛔ states the ruleset age when the rules are stale, stops promising a '
+    + 'verification it cannot deliver, and drops out of `scheduled`', async () => {
     const pool = stubPool([[cleanupRow({ n: 22, unused: 20, shadow: 2, rules_stale: true, rules_age_days: 98 })]]);
     const out = await gatherRuleCleanup(pool);
     assert.match(out[0].why, /last collected 98 days ago/);
     assert.match(out[0].why, /may no longer exist on the device/);
-    // The hit-count claim SURVIVES — it is true, and the point is to qualify the
-    // rulebase, not to withdraw a measurement that still holds.
+    // The hit-count claim SURVIVES here — 20 of these 22 findings DO rest on a
+    // measured zero, so the measurement still holds and only the rulebase is
+    // being qualified.
     assert.match(out[0].why, /measured zero hit count/);
+    assert.match(out[0].why, /The hit counts are current/);
     assert.match(out[0].action, /Restore collection from this firewall FIRST/);
     assert.match(out[0].action, /cannot be verified/);
     assert.doesNotMatch(out[0].done, /reaches "verified"/);
     assert.match(out[0].done, /until a rules pull succeeds/);
-    // ⛔ PINNED FROM THE OTHER END TOO: the band must NOT move, or this fix
-    // silently becomes the third duplicate item the file's own rule forbids.
-    assert.equal(out[0].evidence, 'measured');
+    // ⛔ THE OUTCOME, NOT THE GRADE ALONE: an item whose own completion condition
+    // is "SecVault cannot confirm this" belongs in the band that means exactly
+    // that. `unmeasured` is how bandFor() is reached, `verify` is the point.
+    assert.equal(out[0].evidence, 'unmeasured');
+    assert.equal(bandFor(out[0]), 'verify');
+    // `urgency` is NOT the lever — a stale ruleset is not more urgent, and
+    // 'soon' is what keeps this item out of `act_now` under either grade.
     assert.equal(out[0].urgency, 'soon');
+  });
+
+  // ⛔ THE HIT-COUNT CLAIM IN THE STALE WARNING IS THE SAME DEFECT AS THE `why`
+  // CLAIM, ONE SENTENCE OVER. "The hit counts are current" was unconditional, so
+  // on a shadow-only item it asserted currency about a set holding no hit counts
+  // at all. Only `unused` requires a measured zero; `shadow` and `redundant` are
+  // derived from rule ordering and overlap and consult no traffic.
+  it('⛔ a stale SHADOW-ONLY item claims nothing about hit counts', async () => {
+    // The live shape: TSR-TL, 2 shadowed and 0 unused.
+    const pool = stubPool([[cleanupRow({ n: 2, unused: 0, shadow: 2, rules_stale: true, rules_age_days: 80 })]]);
+    const out = await gatherRuleCleanup(pool);
+    // The stale warning itself still renders — only the unsupported half went.
+    assert.match(out[0].why, /last collected 80 days ago/);
+    assert.match(out[0].why, /may no longer exist on the device/);
+    assert.doesNotMatch(out[0].why, /hit count/);
+    assert.doesNotMatch(out[0].why, /are current/);
+    // And the honest statement for this shape is STRONGER than silence: with no
+    // unused rows, every input came out of the stale rulebase.
+    assert.match(out[0].why, /Nothing in this item rests on current data/);
+    assert.equal(out[0].evidence, 'unmeasured');
+    assert.equal(bandFor(out[0]), 'verify');
+  });
+
+  it('a stale UNUSED-ONLY item does make the hit-count claim', async () => {
+    const pool = stubPool([[cleanupRow({ n: 20, unused: 20, shadow: 0, rules_stale: true, rules_age_days: 98 })]]);
+    const out = await gatherRuleCleanup(pool);
+    assert.match(out[0].why, /The hit counts are current/);
+    assert.doesNotMatch(out[0].why, /Nothing in this item rests on current data/);
+  });
+
+  it('⛔ a REDUNDANT-only stale item is treated like shadow, not like unused', async () => {
+    // Pinned separately because `redundant` is the finding type most easily
+    // mistaken for traffic-backed: it reads as "this rule does nothing", which
+    // sounds like a usage claim and is purely a structural one.
+    const pool = stubPool([[cleanupRow({ n: 3, unused: 0, shadow: 0, redundant: 3, rules_stale: true, rules_age_days: 40 })]]);
+    const out = await gatherRuleCleanup(pool);
+    assert.match(out[0].why, /3 redundant/);
+    assert.doesNotMatch(out[0].why, /hit count/);
+    assert.equal(out[0].evidence, 'unmeasured');
+  });
+
+  // ⛔ THE ONE THING THIS CHANGE MAY NOT TOUCH. notificationDispatch.js keys its
+  // dedupe log on `work:${it.key}` and its reconcile step clears every logged
+  // natural_key ABSENT from the returned list — so a key that moved with the
+  // staleness of a ruleset would resolve a live alert and re-raise it as fresh,
+  // flipping every time a collection succeeded or lapsed.
+  it('⛔ the item key does not depend on staleness — a changed natural_key would '
+    + 'resolve-and-re-raise a live alert', async () => {
+    const fresh = await gatherRuleCleanup(stubPool([[cleanupRow({ rules_stale: false, rules_age_days: 1 })]]));
+    const stale = await gatherRuleCleanup(stubPool([[cleanupRow({ rules_stale: true, rules_age_days: 98 })]]));
+    assert.equal(fresh[0].key, 'cleanup:d1');
+    assert.equal(stale[0].key, fresh[0].key);
+    assert.equal(stale[0].href, fresh[0].href);
+    assert.equal(stale[0].type, fresh[0].type);
+  });
+
+  // ⛔ AND NEITHER BRANCH MAY REACH `act_now`, WHICH IS WHAT MAKES THE BAND MOVE
+  // FREE OF OUTBOUND CONSEQUENCE: the dispatcher's `work_act_now` fetcher takes
+  // the `act_now` band ALONE, so scheduled -> verify moves this item between two
+  // bands it already ignores. If a later change ever gives this source
+  // `urgency: 'now'`, this assertion goes red and that reasoning has to be redone.
+  it('⛔ no rule_cleanup item can reach `act_now` under either evidence grade', async () => {
+    for (const stale of [false, true]) {
+      const out = await gatherRuleCleanup(stubPool([
+        [cleanupRow({ unused: 89, shadow: 43, rules_stale: stale, rules_age_days: stale ? 98 : 1 })],
+      ]));
+      assert.notEqual(bandFor(out[0]), 'act_now');
+    }
   });
 
   it('⛔ a NEVER-collected ruleset is stale, not fresh — the third state', async () => {
@@ -680,12 +764,29 @@ describe('the rule-cleanup source', () => {
     assert.match(out[0].action, /Restore collection/);
   });
 
-  it('a freshly-collected ruleset keeps the original action and promise', async () => {
+  it('a freshly-collected ruleset keeps the original action, promise and grade', async () => {
     const pool = stubPool([[cleanupRow({ n: 132, unused: 89, shadow: 43, rules_stale: false, rules_age_days: 1 })]]);
     const out = await gatherRuleCleanup(pool);
     assert.doesNotMatch(out[0].why, /may no longer exist/);
     assert.match(out[0].action, /Build a change request/);
     assert.match(out[0].done, /reaches "verified"/);
+    // ⛔ PINNED FROM THE OTHER END: the stale branch above must not become a
+    // blanket demotion. A freshly-collected ruleset IS measured — `unused` by a
+    // measured zero hit count, `shadow`/`redundant` by a real computation over a
+    // real rulebase — so this item is `scheduled` and belongs there.
+    assert.equal(out[0].evidence, 'measured');
+    assert.equal(bandFor(out[0]), 'scheduled');
+  });
+
+  it('⛔ a fresh SHADOW-ONLY item is still `measured` — structural is not unmeasured', async () => {
+    // The fix above must not be read as "no hit counts means unmeasured".
+    // Shadowing is computed from a rulebase SecVault actually read; what makes
+    // the stale branch unmeasured is that nobody read the rulebase, not that no
+    // traffic was consulted.
+    const pool = stubPool([[cleanupRow({ n: 2, unused: 0, shadow: 2, rules_stale: false, rules_age_days: 1 })]]);
+    const out = await gatherRuleCleanup(pool);
+    assert.equal(out[0].evidence, 'measured');
+    assert.equal(bandFor(out[0]), 'scheduled');
   });
 
   it('a 132-finding backlog on one firewall has magnitude 1, not 132', async () => {

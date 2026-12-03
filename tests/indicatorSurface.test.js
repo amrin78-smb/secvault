@@ -194,6 +194,10 @@ const DATA_CALLS = [];
 // file once.
 let SEARCH = '';
 const PUSHES = [];
+// ⛔ `null` MEANS "USE THE REAL MATRIX" and is the state every test but the
+// write-affordance suite runs in. See the rbac stub in installStubs.
+const REAL_RBAC = require('../lib/rbac');
+let WRITE_OVERRIDE = null;
 
 function dataStub() {
   const record = (name) => { DATA_CALLS.push(name); };
@@ -316,6 +320,34 @@ function installStubs(React) {
     '../../../lib/engines/indicatorWatchlistData': fake(
       path.join(REPO, '.stub.indicatorData.js'), dataStub()
     ),
+    // ⛔ A DELEGATING RBAC STUB, AND IT EXISTS BECAUSE THE READ-ONLY SHAPE OF
+    // THIS PAGE IS UNREACHABLE FROM ANY REAL ROLE.
+    //
+    // Measured against the live matrix: every role holding `view_log_search`
+    // also holds `manage_devices` (super_admin and admin), and `operator` holds
+    // neither — the suite below this file's RBAC section asserts exactly that as
+    // a MEASUREMENT. So `canWrite === false` cannot be produced by choosing a
+    // session, which means the page's `canWrite={canWrite}` hand-off could be
+    // mutated to a literal `true` and no render from any real role would differ.
+    // That is the roadmap's "pinned by nothing" half, and it is why this stub
+    // takes an explicit override rather than inventing a fourth role: a fake
+    // role would have to be wired into ROLE_CAPABILITIES, which is the one table
+    // this product may not be tested against a fiction of.
+    //
+    // ⛔ WITH `WRITE_OVERRIDE === null` IT IS THE REAL FUNCTION, byte for byte,
+    // so every other assertion in this file still runs against the shipping
+    // matrix. Only `MANAGE_DEVICES` can be overridden, and only deliberately —
+    // the READ gate is never faked, because a refused render is what the RBAC
+    // section above exists to prove.
+    '../../../lib/rbac': fake(path.join(REPO, '.stub.rbac.js'), {
+      ...REAL_RBAC,
+      can: (session, capability) => {
+        if (WRITE_OVERRIDE !== null && capability === REAL_RBAC.MANAGE_DEVICES) {
+          return WRITE_OVERRIDE;
+        }
+        return REAL_RBAC.can(session, capability);
+      },
+    }),
   };
   if (!ENGINE_IS_REAL) {
     map['../../../lib/engines/indicatorWatchlist'] =
@@ -406,16 +438,46 @@ function serialised(fn) {
 // still asserted with no tab named — which is most of this file. Only the tests
 // whose subject is a section that MOVED name one, so that a `doesNotMatch` over
 // a panel the render never reached cannot pass vacuously.
-async function renderPage(session, scenario, searchParams) {
+async function renderPage(session, scenario, searchParams, opts) {
   ok(Page);
   return serialised(async () => {
     SESSION = session;
+    // ⛔ RESET EVERY TIME. The override lives in module scope exactly as the
+    // session does, and a leak would hand an unrelated suite a page whose write
+    // affordances were forced — a confident, plausible, wrong failure, which is
+    // the thing this file's own gate comment records getting wrong first.
+    WRITE_OVERRIDE = opts && opts.write !== undefined ? opts.write : null;
     SCENARIO = {
       indicators: { ok: true, rows: [], error: null, total: 0, truncated: false,
         limit: 25, offset: 0 },
       hits: { ok: true, rows: [], error: null },
       counts: { total: 0, enabled: 0, expired: 0, armed: 0 },
-      coverage: { hostnameDevices: 7, ipDevices: 16, totalDevices: 17 },
+      // ⛔ `errors: []` IS THE SHAPE THE REAL READ ALWAYS RETURNS, and its ONLY
+      // failure channel — `getHitCoverage` carries no `ok` flag and no `error`
+      // string. A stub omitting the key answers a shape production cannot
+      // produce, which is how a page that never read that array passed every
+      // suite in this repository.
+      coverage: { hostnameDevices: 7, ipDevices: 16, totalDevices: 17, errors: [] },
+      // ⛔ A REAL THIRTY-DAY RAMP OF MEASURED ZEROS, NOT `rows: []`. The default
+      // scenario here is an EMPTY watchlist (`counts.total === 0`,
+      // `indicators.rows === []`), so thirty days on which nothing was armed is
+      // the faithful fixture — and `fleetBoundary` now correctly refuses to read
+      // an empty rows array as "nothing was ever on the watchlist", because the
+      // data layer emits one row per day of the grid and an absent grid is a
+      // read that delivered no evidence rather than a measurement of absence.
+      armed: {
+        ok: true,
+        rows: Array.from({ length: 30 }, (_, i) => {
+          const d = new Date();
+          d.setDate(d.getDate() - (29 - i));
+          const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+            + `-${String(d.getDate()).padStart(2, '0')}`;
+          return { day, armed: 0 };
+        }),
+        error: null,
+        days: 30,
+        truncatedToRetention: false,
+      },
       sources: { ok: true, rows: [], error: null },
       hitTotals: {
         hitRows: 0, totalMatches: 0, distinctIndicators: 0,
@@ -1453,6 +1515,207 @@ describe('⛔ the delete refusal and the disable offer', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// 9b. ⛔ THE PAGE'S HAND-OFF TO THE TABLE — `canWrite` AND `deleteVerdict`.
+//
+// ⛔ EVERY TEST IN SECTION 9 ABOVE RENDERS `IndicatorTable` DIRECTLY WITH
+// HAND-PASSED PROPS, OR CALLS THE ENGINE DIRECTLY. Both halves are well covered
+// and NEITHER CAN SEE THE PAGE. Measured on this tree: the page's
+// `canWrite={canWrite}` and its per-row `deleteVerdict: deleteRefusal(...)` were
+// pinned by nothing at all, so
+//
+//   · `canWrite={true}` would show Add / Disable / Delete to an account the API
+//     refuses — a UI gate LOOSER than the route it fronts, which is the one
+//     direction CLAUDE.md does not forgive (it forbids the stricter direction
+//     because it reads as a broken product; the looser direction reads as
+//     permission the operator does not have);
+//   · dropping `deleteVerdict` from the row map would silently re-enable a
+//     Delete button over recorded evidence that cannot be rebuilt once the raw
+//     logs expire — and section 9 proves the TABLE honours a verdict it is
+//     given, which is precisely the assertion that stays green when the page
+//     stops giving it one.
+//
+// ⛔ RENDERED THROUGH THE PAGE, with the real engine and the real RBAC table.
+// Only `MANAGE_DEVICES` is overridable, and only because no real role can
+// produce `canWrite === false` on a page gated on `view_log_search`.
+// ─────────────────────────────────────────────────────────────────────────────
+describe('⛔ the page hands the table its write capability and its delete verdicts', () => {
+  const WATCHLIST = { tab: 'watchlist' };
+
+  /** One watchlist row in the data layer's own shape. */
+  const listRow = (over) => ({
+    id: 'i1',
+    type: 'domain',
+    value: 'c2.example.test',
+    valueNormalised: 'c2.example.test',
+    label: null,
+    source: null,
+    reference: null,
+    severity: null,
+    isEnabled: true,
+    expiresAt: null,
+    createdBy: 'amrin',
+    createdAt: new Date().toISOString(),
+    isArmed: true,
+    isExpired: false,
+    hitRows: 0,
+    hitCount: 0,
+    distinctFirewalls: 0,
+    unattributedRows: 0,
+    lastSeenAt: null,
+    ...(over || {}),
+  });
+
+  const withRows = (rowsIn) => ({
+    indicators: {
+      ok: true,
+      rows: rowsIn,
+      error: null,
+      total: rowsIn.length,
+      truncated: false,
+      limit: 25,
+      offset: 0,
+    },
+  });
+
+  it('⛔ a writer is shown the write affordances, through the page', async () => {
+    const { markup } = await renderPage(ADMIN, withRows([listRow()]), WATCHLIST);
+    assert.match(markup, />Add indicator</,
+      'the page did not pass its write capability through — an account that CAN curate '
+      + 'was shown no way to');
+    assert.match(markup, />Delete</, 'no Delete control reached the writer');
+    assert.match(markup, />Disable</, 'no Disable control reached the writer');
+    assert.match(markup, /<th>Actions<\/th>/,
+      'the actions column header is missing, so the table and its own canWrite '
+      + 'disagree about which column it is rendering');
+  });
+
+  it('⛔ A NON-WRITER IS SHOWN NONE OF THEM, AND THIS IS THE MUTATION THAT SURVIVED', async () => {
+    // ⛔ `canWrite={true}` in the page passes every other test in this repo.
+    const { markup } = await renderPage(ADMIN, withRows([listRow()]), WATCHLIST, { write: false });
+    assert.doesNotMatch(markup, />Add indicator</,
+      'an account without manage_devices was offered Add indicator. A UI gate looser '
+      + 'than the API it fronts offers a capability the route will refuse');
+    assert.doesNotMatch(markup, />Delete</,
+      'an account without manage_devices was offered Delete — on a table whose rows '
+      + 'are the only index into evidence that cannot be rebuilt');
+    assert.doesNotMatch(markup, />Disable</,
+      'an account without manage_devices was offered Disable, which silently stops '
+      + 'the matcher');
+    // ⛔ AND THE READ-ONLY COLUMN IS WHAT RENDERS INSTEAD, so the fix is a
+    // different column rather than an empty one.
+    assert.match(markup, /<th>Added<\/th>/,
+      'the read-only column header is missing: the table renders "Actions" or "Added" '
+      + 'and nothing else, so neither means the header was not driven by canWrite');
+  });
+
+  it('⛔ the READ gate is still the real one and is not faked by the override', async () => {
+    // Belt and braces on the stub itself: overriding the write capability must
+    // not accidentally admit an account the page refuses.
+    const { markup } = await renderPage(OPERATOR, withRows([listRow()]), WATCHLIST, { write: true });
+    assert.match(markup, /Not available to your role|NoAccess|not available/i,
+      'an operator was rendered the page because the rbac stub leaked past the read '
+      + 'gate — the override is for MANAGE_DEVICES alone');
+    assert.doesNotMatch(markup, />Add indicator</);
+  });
+
+  it('⛔ a row with recorded matches arrives carrying its REFUSAL, not just a number', async () => {
+    const { markup } = await renderPage(
+      ADMIN,
+      withRows([listRow({ hitRows: 9, hitCount: 5511 })]),
+      WATCHLIST
+    );
+    const t = textOf(markup);
+    assert.match(markup, /<button[^>]*disabled[^>]*>Delete<\/button>/,
+      'the Delete button was ENABLED over 9 rows of recorded evidence. The page '
+      + 'resolves deleteRefusal() per row and the table honours it; dropping the '
+      + 'hand-off leaves a destructive control armed over data that cannot be rebuilt '
+      + 'once the raw logs expire');
+    assert.match(t, /rows of recorded evidence/,
+      'the refusal reason is not on screen, so a disabled button has no explanation');
+    assert.match(t, /Disable it instead/,
+      'the refusal did not offer the alternative that keeps the evidence');
+    // ⛔ IT IS THE ENGINE'S SENTENCE, not a second wording from the page. Two
+    // readers of "may this be deleted" would eventually disagree, and the API is
+    // the one that decides.
+    const engineReason = ENGINE.deleteRefusal({ hitRows: 9, hitMatches: 5511 }).reason;
+    assert.ok(t.includes(engineReason),
+      'the sentence on screen is not the engine\'s own, so the button and the route '
+      + 'can give an operator two different reasons for one refusal');
+
+    // ⛔ AND THE TWO FIGURES ARE THE RIGHT WAY ROUND, WHICH THEY WERE NOT. The
+    // data layer carries `hitRows` (grain rows, what the FK refuses on) and
+    // `hitCount` (the SUM of matches) separately and its docblock says why;
+    // `normaliseIndicatorRow` reads only the second, and `deleteRefusal` accepts
+    // `hitCount` as a legacy ALIAS for `hitRows`. So the page passed the match
+    // sum as the row count and production's 9 rows carrying 5,511 matches
+    // rendered as "This indicator has 5511 rows of recorded evidence" — the
+    // inverse of the error deleteRefusal's own header was rewritten to fix, in
+    // the one sentence that stands between an operator and unrebuildable
+    // evidence.
+    assert.match(t, /9 rows of recorded evidence/,
+      'the EXACT row count is not the figure on screen — the refusal is naming the '
+      + 'approximate match sum as the thing the foreign key refuses on');
+    assert.match(t, /recording 5511 matches/,
+      'the match count is missing, which is what makes the refusal persuasive: a row '
+      + 'count alone reads as trivially small on exactly the indicators whose evidence '
+      + 'matters most');
+    assert.doesNotMatch(t, /5511 rows/,
+      'the match sum is being printed as a row count, three orders of magnitude out '
+      + 'on production data');
+  });
+
+  it('⛔ a MEASURED ZERO still permits the delete — the verdict is not a blanket refusal', async () => {
+    const { markup } = await renderPage(
+      ADMIN,
+      withRows([listRow({ hitRows: 0, hitCount: 0 })]),
+      WATCHLIST
+    );
+    assert.match(markup, />Delete</, 'the Delete control is missing entirely');
+    assert.doesNotMatch(markup, /<button[^>]*disabled[^>]*>Delete<\/button>/,
+      'an indicator with a MEASURED zero recorded matches cannot be deleted — a '
+      + 'verdict that always refuses is indistinguishable from no verdict at all, and '
+      + 'would make this whole hand-off untestable');
+  });
+
+  it('⛔ COULD NOT MEASURE: an unreadable hit count REFUSES, through the page', async () => {
+    const { markup } = await renderPage(
+      ADMIN,
+      withRows([listRow({ hitRows: null, hitCount: null })]),
+      WATCHLIST
+    );
+    const t = textOf(markup);
+    assert.match(markup, /<button[^>]*disabled[^>]*>Delete<\/button>/,
+      'a delete was permitted over a count nobody could read. "We cannot tell how much '
+      + 'evidence this holds" is not a reason to destroy it');
+    assert.match(t, /could not count the matches/,
+      'the unreadable-count refusal has its OWN sentence and it did not reach the '
+      + 'screen — it sends the operator to retry, where the recorded-evidence refusal '
+      + 'sends them to disable instead');
+  });
+
+  it('⛔ EVERY row gets its own verdict, not the first row\'s', async () => {
+    // A map that resolved one verdict and reused it would be invisible to a
+    // single-row fixture, and the production watchlist is 1,266 rows of which
+    // five have ever matched.
+    const { markup } = await renderPage(
+      ADMIN,
+      withRows([
+        listRow({ id: 'clean', value: 'clean.example.test', hitRows: 0, hitCount: 0 }),
+        listRow({ id: 'dirty', value: 'dirty.example.test', hitRows: 4, hitCount: 40 }),
+      ]),
+      WATCHLIST
+    );
+    const disabled = (markup.match(/<button[^>]*disabled[^>]*>Delete<\/button>/g) || []).length;
+    const all = (markup.match(/>Delete</g) || []).length;
+    assert.equal(all, 2, `expected two Delete controls, found ${all}`);
+    assert.equal(disabled, 1,
+      `expected exactly ONE refused Delete, found ${disabled} — one verdict was `
+      + 'resolved and shared across rows, so either a deletable indicator is blocked '
+      + 'or an indicator holding evidence is not');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // 10. ⛔ THE ROW-STATE PARTITION. Every shape yields exactly one state, and the
 //     unread one is its own answer rather than "disabled".
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1973,14 +2236,47 @@ describe('⛔ the sources panel collapses the watchlist and links into it', () =
       + 'covers the whole list');
   });
 
-  it('⛔ EVERY ROW IS A LINK INTO THE FILTERED TABLE', () => {
+  it('⛔ EVERY ROW IS A LINK INTO THE FILTERED TABLE, ON THE TAB THAT HAS ONE', () => {
     const markup = sourcesMarkup(summarise(PROD_SOURCES));
+    // ⛔ `tab=watchlist` IS PART OF THE HREF AND USED NOT TO BE. /indicators
+    // became three tabs in v2.244.0 with Overview as the DEFAULT, so a bare
+    // `/indicators?source=X` landed on a tab that renders no table, no filter
+    // chip and no "N filter(s) are narrowing this table" note — the filter was
+    // applied, the page honoured it, and nothing on screen said so. That is this
+    // component's own `not_addressable` reasoning reached from the other side.
     assert.match(markup,
-      /href="\/indicators\?source=Tor%20Project%20bulk%20exit%20list"/,
-      'a source with spaces must be encoded, or the href is a different filter');
-    assert.match(markup, new RegExp(`href="/indicators\\?source=${ENGINE.NO_SOURCE}"`),
-      'the null group must be reachable through the sentinel, or the one group an '
-      + 'operator typed in themselves is the only one they cannot open');
+      /href="\/indicators\?tab=watchlist&amp;source=Tor%20Project%20bulk%20exit%20list"/,
+      'a source link must carry the tab AND encode the value — a space unencoded is a '
+      + 'different filter, and a missing tab is a filter applied to a screen with no table');
+    assert.match(
+      markup,
+      new RegExp(`href="/indicators\\?tab=watchlist&amp;source=${ENGINE.NO_SOURCE}"`),
+      'the null group must be reachable through the sentinel, on the tab that holds the '
+      + 'table, or the one group an operator typed in themselves is the only one they '
+      + 'cannot open'
+    );
+  });
+
+  it('⛔ the tab in that href is lib/indicatorTabs.js\'s own key, not a second spelling', () => {
+    // ⛔ THE LITERAL IS PINNED AGAINST THE REGISTRY BECAUSE IT CANNOT IMPORT IT.
+    // This is a client component and lib/indicatorTabs.js is CommonJS, so the
+    // key is written out — and `key` is a URL contract that file freezes
+    // ("append and deprecate, never rename in place"). A drift here is a link to
+    // a tab that does not exist, which resolves to the DEFAULT and is therefore
+    // silent: the exact failure being fixed, wearing a typo.
+    const TABS = require('../lib/indicatorTabs');
+    const { sourceLink } = SourcesModule;
+    const href = sourceLink({ source: 'x' }).href;
+    const tab = new URLSearchParams(href.split('?')[1]).get('tab');
+    assert.ok(TABS.INDICATOR_TAB_KEYS.includes(tab),
+      `the sources panel links to ?tab=${tab}, which is not a registered tab — an `
+      + 'unrecognised tab resolves to the default, so the link would land on Overview '
+      + 'exactly as it did before the fix, with a warning the reader cannot act on');
+    assert.equal(TABS.resolveIndicatorTab(tab).key, tab,
+      'the tab in the href does not resolve to itself');
+    // And it must be the tab the table is actually on, not merely a valid one.
+    assert.equal(tab, 'watchlist',
+      'the sources panel must link to the tab that renders the watchlist table');
   });
 
   it('⛔ sourceLink: the sentinel, the encoding, and the rows that must NOT link', () => {
@@ -1989,10 +2285,14 @@ describe('⛔ the sources panel collapses the watchlist and links into it', () =
 
     const nullGroup = sourceLink({ source: null });
     assert.equal(nullGroup.kind, 'ok');
-    assert.equal(nullGroup.href, `/indicators?source=${ENGINE.NO_SOURCE}`);
+    assert.equal(nullGroup.href, `/indicators?tab=watchlist&source=${ENGINE.NO_SOURCE}`);
 
-    assert.equal(sourceLink({ source: 'a b&c' }).href, '/indicators?source=a%20b%26c',
-      'an unencoded & would split the query string and drop the rest of the filter');
+    assert.equal(
+      sourceLink({ source: 'a b&c' }).href,
+      '/indicators?tab=watchlist&source=a%20b%26c',
+      'an unencoded & would split the query string and drop the rest of the filter — and '
+      + 'the tab must survive the encoding, since it is what makes the destination a table'
+    );
 
     // ⛔ THE ROW WITH NO `source` KEY AT ALL. A projection that omitted the
     // column tells us nothing about provenance, and `?source=undefined` is a

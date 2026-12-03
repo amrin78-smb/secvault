@@ -60,6 +60,33 @@ import {
 
 const BASE_PATH = '/indicators';
 
+// ⛔ EVERY LINK OUT OF THIS PANEL CARRIES `?tab=watchlist`, AND THAT IS THE
+// WHOLE DIFFERENCE BETWEEN A DRILL-DOWN AND A FILTER APPLIED TO NOTHING.
+//
+// /indicators became three tabs in v2.244.0 and Overview is the DEFAULT, so a
+// bare `/indicators?source=X` lands on a tab that renders no table, no filter
+// chip and no "N filter(s) are narrowing this table" note — the filter is
+// applied, the page honours it, and NOTHING ON SCREEN SAYS SO. The operator
+// clicked a source group and arrived at a chart. That is strictly worse than the
+// pre-tab behaviour it was carried over from, and it is this file's own
+// `not_addressable` reasoning reached from the other side: a filter that looks
+// unapplied and is, rather than one that looks applied and is not.
+//
+// ⛔ IT IS NOT A PARAMETER AND MUST NOT BECOME ONE. The table this panel links
+// into exists on exactly one tab; where the link goes is a fact about the
+// product's shape, not a caller's preference, so a caller cannot forget it. An
+// argument with a default would be a second place for this to be got wrong, and
+// `sourceLink` is exported precisely so the destination is exercised rather
+// than read.
+//
+// ⛔ THE VALUE IS `lib/indicatorTabs.js`'S OWN KEY, and it is a URL contract
+// that file freezes ("append and deprecate, never rename in place"). It is
+// written as a literal rather than imported because this is a client component
+// and that module is CommonJS; `tests/indicatorSurface.test.js` asserts the
+// literal against `INDICATOR_TAB_KEYS` so the two cannot drift.
+const WATCHLIST_TAB = 'watchlist';
+const TABBED_PATH = `${BASE_PATH}?tab=${WATCHLIST_TAB}`;
+
 const NOTE_STYLE = {
   margin: 0,
   fontSize: 'var(--text-xs)',
@@ -145,7 +172,7 @@ export function sourceLink(row) {
   if (raw === null) {
     return {
       kind: 'ok',
-      href: `${BASE_PATH}?source=${encodeURIComponent(NO_SOURCE)}`,
+      href: `${TABBED_PATH}&source=${encodeURIComponent(NO_SOURCE)}`,
       reason: null,
     };
   }
@@ -160,7 +187,7 @@ export function sourceLink(row) {
         + 'whole watchlist while appearing to show only these.',
     };
   }
-  return { kind: 'ok', href: `${BASE_PATH}?source=${encodeURIComponent(raw)}`, reason: null };
+  return { kind: 'ok', href: `${TABBED_PATH}&source=${encodeURIComponent(raw)}`, reason: null };
 }
 
 /**
@@ -260,10 +287,18 @@ function matchChip(row) {
   return (
     <Badge
       color="muted"
+      // ⛔ "ON THIS PAGE", NOT "ABOVE", AND THE WORD WAS A LIVE DEFECT. This
+      // panel is on the Watchlist tab and the coverage figures were on Overview
+      // only, so "above" pointed at a screen the reader was not on — the same
+      // dangling pointer `ABSENCE_CLAIM`'s "beside this" had on the Matches tab.
+      // The figures are now rendered on every tab that makes a claim about
+      // absence, which is what made the pointer true again; it is worded
+      // position-neutrally so a future layout change cannot make it a lie for a
+      // third time.
       title={
         'No indicator from this source has appeared in a log line SecVault read. '
-        + 'Read that beside the coverage figures above — only some firewalls '
-        + 'forward hostname-bearing logs at all.'
+        + 'Read that beside the hostname and address coverage figures on this page — '
+        + 'only some firewalls forward hostname-bearing logs at all.'
       }
     >
       No match recorded

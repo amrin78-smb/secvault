@@ -76,6 +76,20 @@ let LOOKUP = 'found'; // 'found' | 'missing' | 'unreadable'
 let SERIES_OK = true;
 const READS = [];
 
+// ⛔ THE COVERAGE READ'S OWN FAILURE CHANNEL, WHICH THIS PAGE NEVER READ.
+// `getHitCoverage` carries no `ok` flag and no `error` string: it answers with
+// null figures and pushes the cause into an `errors` ARRAY. Every banner test on
+// this page is `ok === false`, so the one read whose failure matters most HERE —
+// this is the screen where "no match recorded" is read about ONE indicator —
+// sailed past all of them.
+const COVERAGE_ERROR = 'stub: the coverage query could not be run';
+let COVERAGE_ERRORS = [];
+// `null` = the real capability matrix. See the rbac stub in installStubs.
+const REAL_RBAC = require('../lib/rbac');
+let WRITE_OVERRIDE = null;
+// Overrides merged into the looked-up indicator row, for the delete verdict.
+let ROW_OVERRIDE = null;
+
 /** 'YYYY-MM-DD' for `now - n` days, from LOCAL parts — never `toISOString()`. */
 function dayKey(offsetDays) {
   const d = new Date();
@@ -118,6 +132,7 @@ function indicatorRow() {
     distinctFirewalls: 2,
     unattributedRows: 0,
     lastSeenAt: new Date().toISOString(),
+    ...(ROW_OVERRIDE || {}),
   };
 }
 
@@ -194,9 +209,22 @@ function dataStub() {
       log('listRecentHits');
       return { ok: true, rows: [], error: null, truncated: false };
     },
+    // ⛔ `errors` IS THE SHAPE THE REAL READ ALWAYS RETURNS. A stub omitting the
+    // key answers a shape production cannot produce, which is how a page that
+    // never read that array passed every suite in this repository.
     getHitCoverage: async () => {
       log('getHitCoverage');
-      return { hostnameDevices: 7, ipDevices: 16, totalDevices: 17 };
+      if (COVERAGE_ERRORS === 'no-channel') {
+        // The contract violation: a result that cannot say whether it failed.
+        return { hostnameDevices: 7, ipDevices: 16, totalDevices: 17 };
+      }
+      const failed = Array.isArray(COVERAGE_ERRORS) && COVERAGE_ERRORS.length > 0;
+      return {
+        hostnameDevices: failed ? null : 7,
+        ipDevices: failed ? null : 16,
+        totalDevices: failed ? null : 17,
+        errors: COVERAGE_ERRORS,
+      };
     },
   };
 }
@@ -228,6 +256,26 @@ function installStubs(React) {
     '../../../../lib/engines/indicatorWatchlistData': fake(
       path.join(REPO, '.d.data.js'), dataStub()
     ),
+    // ⛔ A DELEGATING RBAC STUB, BECAUSE THE READ-ONLY SHAPE OF THIS PAGE IS
+    // UNREACHABLE FROM ANY REAL ROLE. Both `view_log_search` and
+    // `manage_devices` belong to `admin` and `super_admin` alike and `operator`
+    // holds neither, so no session produces `canWrite === false` here — which is
+    // why the suite below used to assert that arm by rendering the COMPONENT
+    // directly, and said so. That proves the component honours the prop; it
+    // cannot see whether the PAGE supplies it, so `canWrite={true}` as a literal
+    // would have passed.
+    // ⛔ WITH `WRITE_OVERRIDE === null` IT IS THE REAL FUNCTION, so the RBAC
+    // suite above still runs against the shipping matrix, and only
+    // `MANAGE_DEVICES` is overridable — the READ gate is never faked.
+    '../../../../lib/rbac': fake(path.join(REPO, '.d.rbac.js'), {
+      ...REAL_RBAC,
+      can: (session, capability) => {
+        if (WRITE_OVERRIDE !== null && capability === REAL_RBAC.MANAGE_DEVICES) {
+          return WRITE_OVERRIDE;
+        }
+        return REAL_RBAC.can(session, capability);
+      },
+    }),
   };
   const origResolve = Module._resolveFilename;
   Module._resolveFilename = function (req, ...rest) {
@@ -268,12 +316,28 @@ function serialised(fn) {
   return run;
 }
 
-async function render({ session = ADMIN, lookup = 'found', seriesOk = true, id = ID } = {}) {
+async function render({
+  session = ADMIN,
+  lookup = 'found',
+  seriesOk = true,
+  id = ID,
+  coverageErrors = [],
+  write = null,
+  row = null,
+} = {}) {
   assert.equal(loadError, null, `the page did not load: ${loadError && loadError.message}`);
   return serialised(async () => {
     SESSION = session;
     LOOKUP = lookup;
     SERIES_OK = seriesOk;
+    // ⛔ RESET EVERY TIME. These live in module scope exactly as the session
+    // does, and node:test runs the async subtests of different suites
+    // CONCURRENTLY — a leak hands an unrelated suite a page whose write
+    // affordances or coverage read were forced, which is a confident, plausible,
+    // wrong failure.
+    COVERAGE_ERRORS = coverageErrors;
+    WRITE_OVERRIDE = write;
+    ROW_OVERRIDE = row;
     READS.length = 0;
     const markup = renderToStaticMarkup(await Page({ params: { id } }));
     return { markup, text: textOf(markup), reads: READS.slice() };
@@ -425,13 +489,24 @@ describe('⛔ the detail body renders every section it was handed', () => {
     const { text } = await render();
     assert.match(text, /Disable/, 'an admin holds manage_devices and must see the actions');
 
-    // ⛔ A READER WITH `view_log_search` AND WITHOUT `manage_devices` CANNOT BE
-    // CONSTRUCTED FROM THIS PRODUCT'S THREE ROLES — both capabilities belong to
-    // `admin` and `super_admin` alike — so this arm is asserted by passing
-    // `canWrite` directly to the component, which is the only way to reach it.
-    // A gate that cannot be exercised is a gate nobody has tested.
+    // ⛔ THIS ARM USED TO BE ASSERTED AGAINST THE COMPONENT, AND SAID SO. A
+    // reader with `view_log_search` and without `manage_devices` cannot be
+    // constructed from this product's three roles, so the only way to reach the
+    // read-only shape was to pass `canWrite: false` to `IndicatorDetail`
+    // directly — which proves the COMPONENT honours the prop and can say nothing
+    // about whether the PAGE supplies it. `canWrite={true}` as a literal passed.
+    // It is now rendered THROUGH THE PAGE with the capability overridden; the
+    // component-level render is kept below as the second half, because the two
+    // assert different things.
+    const { markup } = await render({ write: false });
+    assert.doesNotMatch(markup, />Disable</,
+      'the actions rendered for a reader without manage_devices, THROUGH THE PAGE — '
+      + 'the page is not passing its own capability check through');
+    assert.doesNotMatch(markup, />Delete</,
+      'the delete button rendered for a reader without manage_devices');
+
     const Detail = require('../components/indicators/IndicatorDetail').default;
-    const markup = renderToStaticMarkup(React.createElement(Detail, {
+    const direct = renderToStaticMarkup(React.createElement(Detail, {
       indicator: { ...indicatorRow(), expiry: null, deleteVerdict: null },
       series: null,
       byFirewall: null,
@@ -442,10 +517,95 @@ describe('⛔ the detail body renders every section it was handed', () => {
       absenceClaim: null,
       canWrite: false,
     }));
-    assert.doesNotMatch(markup, />Disable</,
-      'the actions rendered for a reader without manage_devices');
-    assert.doesNotMatch(markup, />Delete</,
-      'the delete button rendered for a reader without manage_devices');
+    assert.doesNotMatch(direct, />Disable</,
+      'the component itself ignored canWrite: false');
+    assert.doesNotMatch(direct, />Delete</);
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // ⛔ THE DELETE VERDICT'S HAND-OFF, WHICH WAS PINNED BY NOTHING.
+  //
+  // The page resolves `deleteRefusal()` per render and `IndicatorDetail` honours
+  // whatever verdict it is given — both halves tested, neither able to see the
+  // wire between them. Dropping it leaves a destructive control armed over
+  // recorded evidence that cannot be rebuilt once the raw logs expire.
+  // ───────────────────────────────────────────────────────────────────────────
+  describe('⛔ the page hands the detail body its delete verdict', () => {
+    it('⛔ recorded evidence REFUSES the delete, with the engine\'s own sentence', async () => {
+      const { markup, text } = await render({ row: { hitRows: 9, hitCount: 5511 } });
+      assert.match(markup, /<button[^>]*disabled[^>]*>Delete<\/button>/,
+        'the Delete button was ENABLED over 9 rows of recorded evidence');
+      const ENGINE = require('../lib/engines/indicatorWatchlist');
+      assert.ok(text.includes(ENGINE.deleteRefusal({ hitRows: 9, hitMatches: 5511 }).reason),
+        'the sentence on screen is not the engine\'s own, so the button and the route '
+        + 'can give an operator two different reasons for one refusal');
+
+      // ⛔ AND THE TWO FIGURES ARE THE RIGHT WAY ROUND, WHICH THEY WERE NOT.
+      // `hitRows` is the grain-row count the FK refuses on; `hitCount` is the SUM
+      // of matches. The page passed only the second, under `deleteRefusal`'s
+      // legacy `hitCount` alias for the FIRST — so production's 9 rows carrying
+      // 5,511 matches rendered as "5511 rows of recorded evidence". The gate was
+      // always right and only the figure was wrong, which is exactly why no
+      // assertion about `allowed` could see it.
+      assert.match(text, /9 rows of recorded evidence/,
+        'the exact row count is not the figure on screen');
+      assert.match(text, /recording 5511 matches/,
+        'the match count is missing, and it is what makes the refusal persuasive');
+      assert.doesNotMatch(text, /5511 rows/,
+        'the match sum is printed as a row count, three orders of magnitude out');
+    });
+
+    it('⛔ a MEASURED ZERO permits it — the verdict is not a blanket refusal', async () => {
+      const { markup } = await render({ row: { hitRows: 0, hitCount: 0 } });
+      assert.match(markup, />Delete</, 'the Delete control is missing entirely');
+      assert.doesNotMatch(markup, /<button[^>]*disabled[^>]*>Delete<\/button>/,
+        'an indicator with a measured zero recorded matches could not be deleted — a '
+        + 'verdict that always refuses is indistinguishable from no verdict at all');
+    });
+
+    it('⛔ COULD NOT MEASURE: an unreadable count refuses, with its OWN sentence', async () => {
+      const { markup, text } = await render({ row: { hitRows: null, hitCount: null } });
+      assert.match(markup, /<button[^>]*disabled[^>]*>Delete<\/button>/,
+        '"we cannot tell how much evidence this holds" is not a reason to destroy it');
+      assert.match(text, /could not count the matches/,
+        'the unreadable-count refusal has its own sentence — it sends the operator to '
+        + 'retry, where the recorded-evidence refusal sends them to disable instead');
+    });
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // ⛔ THE COVERAGE READ'S FAILURE, ON THE SCREEN WHERE IT MATTERS MOST.
+  // ───────────────────────────────────────────────────────────────────────────
+  describe('⛔ a failed coverage read is bannered here too', () => {
+    it('⛔ the reason is named on screen', async () => {
+      const { text } = await render({ coverageErrors: [COVERAGE_ERROR] });
+      assert.ok(text.includes(COVERAGE_ERROR),
+        'this is the screen where "no match recorded" is read about ONE indicator, and '
+        + 'the coverage figures are the only thing standing between that and an '
+        + 'all-clear. A failed coverage query rendered as two em-dashes and nothing else');
+      assert.match(text, /unknown share of the fleet/,
+        'the banner did not say what an unreadable coverage figure costs');
+      assert.match(text, /coverage not measured/,
+        'the panel must still state the gap in place as well as in the banner');
+      assert.doesNotMatch(text, /reaches 0 of/,
+        'an unread coverage figure rendered as zero, a fabricated measurement');
+    });
+
+    it('⛔ a read that cannot say whether it failed is not a clean read', async () => {
+      const { text } = await render({ coverageErrors: 'no-channel' });
+      assert.match(text, /could not be read/,
+        'a coverage result with no errors channel was read as healthy — reading a '
+        + 'missing field as a clean bill of health is the hit_count DEFAULT 0 bug in '
+        + 'another column');
+    });
+
+    it('⛔ a healthy coverage read banners nothing', async () => {
+      const { text } = await render();
+      assert.doesNotMatch(text, /unknown share of the fleet/,
+        'a banner over a healthy read is one an operator learns to ignore');
+      assert.match(text, /reaches 7 of 17 firewalls/);
+      assert.match(text, /reaches 16 of 17 firewalls/);
+    });
   });
 
   it('⛔ the page title is the indicator, and the breadcrumb is not a heading', async () => {

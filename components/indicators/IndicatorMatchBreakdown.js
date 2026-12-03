@@ -92,8 +92,10 @@ const LABEL_STYLE = {
   fontSize: 'var(--text-sm)',
   color: 'var(--text-primary)',
   overflowWrap: 'break-word',
-  // A name, a bar and a figure per row: the bar drops UNDER the name where the
-  // list is narrow rather than the name being compressed to nothing.
+  // The name shares a line with the figure and grows to push it flush right.
+  // ⛔ AN EXPLICIT BASIS WITH `minWidth: 0`, so the name's own LENGTH never
+  // enters the layout — see BAR_CELL_STYLE for why that property is the
+  // difference between a chart and a picture of one.
   flex: '1 1 150px',
   minWidth: 0,
 };
@@ -106,6 +108,66 @@ const FIGURE_STYLE = {
   textAlign: 'right',
   whiteSpace: 'nowrap',
 };
+
+/**
+ * ⛔ THE BAR TRACK IS A WHOLE LINE OF ITS OWN, AND THAT IS NOT A STYLE CHOICE —
+ * IT IS THE ONLY SHAPE IN WHICH THE BARS OF ONE AXIS SHARE A SCALE.
+ *
+ * A bar encodes its value as a LENGTH, which is a claim only against a track
+ * every bar in the group shares. Until v2.244.2 the three cells sat on one
+ * wrapping line as `label | bar | figure`, and the figure's basis was
+ * `0 1 auto` — ITS OWN TEXT. So a row whose figure ran long pushed the figure
+ * onto a second line and handed its bar the whole first line, while a row whose
+ * figure fitted left its bar a narrow remainder. Every bar is drawn as a
+ * PERCENTAGE of its own track, so two tracks of different widths means two
+ * different scales and the lengths no longer compare.
+ *
+ * ⛔ MEASURED IN CHROMIUM against the real globals.css and the real IBM Plex
+ * faces, production's 2026-12-02 rows (src_ip 14 / url_hostname 1 / dst_ip 0),
+ * at a 1,152px card — the field axis:
+ *
+ *                      before                 after
+ *     tracks      295.3 / 143.8 / 295.3   535 / 535 / 535
+ *     bars drawn   272.8px vs 9.9px        495.7px vs 37.3px
+ *     drawn ratio      27.6 : 1               13.3 : 1
+ *     true ratio       14   : 1               14   : 1
+ *
+ * (13.3 rather than 14.0 is `barWidth`'s rounding to a whole percent — 93 ÷ 7 —
+ * which is a stated, uniform quantisation of the SCALE rather than a different
+ * scale per row, and the one place the sliver floor earns its keep.)
+ *
+ * ⛔ AND THE FIREWALL AXIS WAS EVEN AT THAT SAME WIDTH (295.3 × 3), so ONE of
+ * the two breakdowns on one screen was honest and the other was not — and which
+ * one moved with the container, because the whole thing turned on where a line
+ * happened to wrap. Measured across ten card widths, the tracks were unequal at
+ * 620, 760, 1152, 1400 and 1540 and even at the rest.
+ *
+ * ⛔ `flex-basis: 100%` IS THE FIX RATHER THAN A WIDER EXPLICIT BASIS, because
+ * 100% of the row cannot share a line with anything — a second item would need
+ * the line to be wider than itself. So the track is the row's content box, for
+ * every row, at every container width, whatever any label or figure says. There
+ * is no number to tune and no width at which it stops holding. A fixed px basis
+ * on the FIGURE would also have equalised the tracks, and was rejected on a
+ * measurement: it leaves the bar ~155px of a 535px row, so the chart would have
+ * become correct and half as legible.
+ *
+ * ⛔ IT COSTS NO HEIGHT — IT SAVES SOME, which was measured rather than
+ * assumed, because "a full-width bar makes every row taller" is the obvious
+ * objection and it is wrong here. The figure ALREADY wrapped to its own line on
+ * most rows at most widths, so the row was two lines before and is two lines
+ * now: at a 1,152px card a row went 91px -> 73.3px, and the whole breakdown
+ * 523px -> 471px.
+ */
+const BAR_CELL_STYLE = { flex: '1 1 100%', minWidth: 0 };
+
+/**
+ * ⛔ THE FIGURE KEEPS A CONTENT-DERIVED BASIS, AND THAT IS NOW SAFE RATHER THAN
+ * OVERLOOKED. It shares a line with the NAME, never with the bar, so its text
+ * can no longer reach the track: the worst it can do is wrap itself under the
+ * name, which costs a line and distorts nothing. It grows so that `textAlign:
+ * right` has space to work against on a line of its own.
+ */
+const FIGURE_CELL_STYLE = { ...FIGURE_STYLE, flex: '1 1 auto' };
 
 const SUB_STYLE = {
   fontSize: 'var(--text-xs)',
@@ -250,15 +312,19 @@ function AxisRow({ item, axis, total }) {
       style={{
         // ⛔ FLEX-WRAP, NOT A MEDIA QUERY AND NOT `auto-fit`. app/globals.css
         // owns every width breakpoint in this product and an inline style
-        // cannot carry one; `auto-fit` on a three-track row orphans a track at
-        // some width, which is the defect KpiRow exists to prevent. Wrapping on
-        // the tracks' own minimum widths needs no threshold at all: at 390px
-        // the name takes its own line and the bar and the figure share the
-        // next, and at 1100px all three sit on one.
+        // cannot carry one; `auto-fit` on a row orphans a track at some width,
+        // which is the defect KpiRow exists to prevent. Wrapping on the tracks'
+        // own bases needs no threshold at all: the name and the figure share a
+        // line while both fit and stack when they do not, and the bar takes a
+        // line of its own at every width — see BAR_CELL_STYLE.
         display: 'flex',
         flexWrap: 'wrap',
         alignItems: 'center',
-        gap: 'var(--s3)',
+        columnGap: 'var(--s3)',
+        // ⛔ A TIGHTER GAP BETWEEN THE TWO LINES THAN BETWEEN THE CELLS ON ONE,
+        // so a bar reads as belonging to the name above it rather than floating
+        // between two rows. The row separator below is what divides the items.
+        rowGap: 'var(--s2)',
         padding: 'var(--s2) 0',
         borderBottom: '1px solid var(--border-light)',
       }}
@@ -274,10 +340,12 @@ function AxisRow({ item, axis, total }) {
           </span>
         ) : null}
       </span>
-      <span style={{ flex: '2 1 140px', minWidth: 0 }}>
-        <Bar item={item} />
-      </span>
-      <span style={{ ...FIGURE_STYLE, flex: '0 1 auto' }}>
+      {/* ⛔ THE FIGURE IS MARKED UP BEFORE THE BAR AND RENDERS BESIDE THE NAME.
+          Flex lines are filled in DOM order, so this is what puts the name and
+          the figure on one line and leaves the bar the next; with the bar
+          between them the name would take a line alone and the row would cost
+          three. The bar still reads under the name it belongs to. */}
+      <span style={FIGURE_CELL_STYLE}>
         {item.matches === null ? (
           <NotMeasured reason={COUNT_UNREADABLE_REASON} />
         ) : (
@@ -304,6 +372,9 @@ function AxisRow({ item, axis, total }) {
             measured zero
           </span>
         ) : null}
+      </span>
+      <span style={BAR_CELL_STYLE}>
+        <Bar item={item} />
       </span>
     </div>
   );
@@ -560,15 +631,24 @@ export const PARTITION_NOTE =
  * width; with n=2 it provably cannot, but a reader meeting `auto-fit` here would
  * have to reconstruct that exemption. Wrapping on a basis needs no exemption.
  *
- * ⛔ 380px IS MEASURED, NOT PICKED: it is the narrowest column at which the
- * TALLER of the two axes stops getting taller. In Chromium against the real
- * globals.css, the field axis (the worse case — longer labels and an extra
- * caption) renders 402px tall from 380px through 500px and then GROWS as it
- * narrows: 420px at 370, 480px at 300. The firewall axis's own knee is 350. Two
- * columns narrower than the worse-case knee would cost more height than standing
- * them abreast saves, which is the whole point of the change. Measured outcome
- * at a 1,152px card: 720px stacked -> 523px abreast, and they wrap back to full
- * width at a 790px container (2*380 + the 32px gutter = 792).
+ * ⛔ 380px WAS MEASURED, AND v2.244.2 MOVED THE THING IT WAS MEASURED AGAINST —
+ * SO THE DERIVATION IS RESTATED HERE RATHER THAN LEFT STANDING. It used to be
+ * "the narrowest column at which the TALLER of the two axes stops getting
+ * taller", which under the old three-cells-on-one-line row was 380 (field) and
+ * 350 (firewall). With the bar on a line of its own those knees moved: measured
+ * in Chromium against the real globals.css and the real IBM Plex faces, in 10px
+ * steps from 240 to 580, the field axis flattens at 400px (349px tall) and the
+ * firewall axis at 430px (330px tall).
+ *
+ * ⛔ THE BASIS WAS KEPT AT 380 ANYWAY, AND THAT IS A MEASUREMENT TOO, NOT
+ * INERTIA. The knee is a legibility floor, not the wrap criterion: what the
+ * wrap has to beat is STACKING, and abreast wins at every width where it
+ * applies — at an 850px card the pair is 541px abreast against 796px stacked,
+ * and at 1,152px 471px against 796px. Between 380 and 430 the columns are at
+ * most ~70px taller than their flattest, which is far cheaper than the 255px a
+ * stack costs. Raising the basis to 430 would buy those 70px by stacking at
+ * 850, which is the worse trade. They wrap back to full width at a 790px
+ * container (2*380 + the 32px gutter = 792).
  */
 const AXIS_COLUMN = { flex: '1 1 380px', minWidth: 0 };
 

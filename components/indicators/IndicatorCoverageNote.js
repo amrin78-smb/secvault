@@ -125,6 +125,86 @@ export const SEPARATE_NOTE =
   + 'and reach different firewalls.';
 
 /**
+ * ⛔ THE SENTENCE FOR A COVERAGE READ THAT FAILED, AND IT LIVES HERE BECAUSE THE
+ * PANEL OWNS THE CAVEAT AND BOTH PAGES OWN THE BANNER.
+ *
+ * `getHitCoverage` is the one read on either indicator page that reports its
+ * failure in an `errors` ARRAY rather than through `ok: false` or an `error`
+ * string — so the shape of every other banner test on those pages (`read.ok ===
+ * false`, `read.error`) sails straight past it. Both pages carried a comment
+ * claiming "EVERY READ ON THE PAGE IS IN HERE" and neither read this one, so a
+ * coverage query that timed out rendered as two "coverage not measured"
+ * em-dashes inside this panel and nothing anywhere saying a read had failed.
+ * That is this codebase's signature bug aimed at the panel that exists to bound
+ * every other figure on the screen.
+ *
+ * ⛔ ONE DEFINITION, TWO CALL SITES. `/indicators` and `/indicators/[id]` each
+ * compose their own banner, and two spellings of "the coverage read failed"
+ * would drift — the list page and the detail page would describe one fault in
+ * two ways to an operator who clicked from one to the other.
+ */
+export const COVERAGE_UNREADABLE_REASON =
+  'How much of the fleet either indicator matcher can see could not be read, so every '
+  + 'figure on this page covers an unknown share of the fleet.';
+
+/**
+ * The banner sentence(s) a `getHitCoverage` result owes, as an array to spread.
+ *
+ * ⛔ IT RETURNS AN ARRAY SO A CALLER CANNOT ACCIDENTALLY BANNER A FALSY VALUE AS
+ * A SENTENCE, and so the empty case is `[]` — spreading nothing — rather than a
+ * null the caller has to remember to test.
+ *
+ * ⛔ THREE OUTCOMES, AND THE MIDDLE ONE IS THE POINT:
+ *   · the read reported errors            -> banner, naming them;
+ *   · the read CANNOT report errors       -> banner, because a read that cannot
+ *     say whether it failed has not said it succeeded. `getHitCoverage` always
+ *     returns an `errors` array, so this fires only when something upstream
+ *     stopped honouring that contract — and the alternative is to read a missing
+ *     field as a clean bill of health, which is the `hit_count DEFAULT 0` bug in
+ *     a different column;
+ *   · `errors: []`                        -> nothing. A measured clean read.
+ *
+ * ⛔ A GETTER THAT THROWS IS AN UNREADABLE RESULT, not a crash on a page. Same
+ * contract as the engine's own `readProp`, and for the same reason: these
+ * objects come back from a data layer this function does not own.
+ *
+ * ⛔ A NON-ARRAY `errors` IS NOT IGNORED. A bare string is reported verbatim
+ * (one error, awkwardly shaped), and anything else is reported as unreadable —
+ * never silently dropped, which would turn a contract change into silence on the
+ * one panel whose job is to say what cannot be seen.
+ */
+export function coverageErrors(read) {
+  if (read === null || read === undefined || typeof read !== 'object') {
+    return [`${COVERAGE_UNREADABLE_REASON} The coverage read did not reach the page at all.`];
+  }
+  let raw;
+  try {
+    raw = read.errors;
+  } catch {
+    return [`${COVERAGE_UNREADABLE_REASON} The coverage read could not be inspected.`];
+  }
+  if (typeof raw === 'string') {
+    const one = raw.trim();
+    return one === '' ? [] : [`${COVERAGE_UNREADABLE_REASON} ${one}`];
+  }
+  if (!Array.isArray(raw)) {
+    return [`${COVERAGE_UNREADABLE_REASON} The coverage read reported neither figures nor a reason.`];
+  }
+  const named = raw
+    .filter((e) => typeof e === 'string' && e.trim() !== '')
+    .map((e) => e.trim());
+  if (named.length === 0) {
+    // ⛔ A NON-EMPTY ARRAY OF UNNAMEABLE ENTRIES IS STILL A FAILURE. Reporting
+    // `[]` here because nothing in it was a usable string would discard the only
+    // evidence that the read went wrong.
+    return raw.length === 0
+      ? []
+      : [`${COVERAGE_UNREADABLE_REASON} The reason could not be read.`];
+  }
+  return [`${COVERAGE_UNREADABLE_REASON} ${named.join('; ')}`];
+}
+
+/**
  * Is one axis's figure a measurement, or an absence of one?
  *
  * ⛔ IT DECIDES ON THE NUMBERS AND FAILS TOWARD "WE DO NOT KNOW". An explicitly

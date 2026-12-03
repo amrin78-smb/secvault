@@ -1267,6 +1267,46 @@ mutations you thought of; it says nothing about the assertion you never wrote.**
 
 ---
 
+## Row 87 — two delete-path findings the row 86 work turned up (opened 2026-12-03)
+
+Neither is in row 86. Both were found while closing 86f, both are in a DELETE
+path, and neither was fixed, because each is a production change to irreversible
+code rather than the guard the sweep was adding.
+
+**a. `app/(dashboard)/devices/page.js`'s `deleteDeviceAction` still runs
+`DELETE FROM devices` INLINE**, bypassing the staged engine that exists precisely
+because that statement cannot succeed on a device with syslog history. CLAUDE.md
+records the measurement: 2026-09-09, deleting a device with history rewrote
+**3,352,437 `syslog_events` rows across 47 GB of partitions, took four minutes,
+blocked log ingestion the whole time** (the collector needs a `KEY SHARE` lock on
+the very `devices` row the delete holds exclusively) and then **failed with a
+23505 it could never avoid**. `lib/engines/deviceDeletion.js` was built to replace
+exactly this, and the `/devices/[id]` path was migrated to it; the fleet-list
+Server Action was not. ⛔ Its SCOPE guard is correct and was verified — this is
+about the delete MECHANISM, not authorisation. ⛔ So on today's production this
+action cannot delete any firewall that has ever sent syslog, and the operator sees
+a four-minute hang, a stalled collector and a foreign-key error. Fix is to enqueue
+a `device_delete` job as the other page now does; left out of v2.244.2 deliberately
+rather than widening a security change into a delete-path rewrite.
+
+**b. The `indicator_hits` fold inside `runDeviceDeleteJob` is a SINGLE UNBOUNDED
+STATEMENT, and the comment above it says otherwise.** Row 86j recorded the
+comment as the defect ("credits `rollupBatchSize` with covering the fold");
+confirmed 2026-12-03 by reading the statement, **the fold itself is the defect and
+the comment is merely how it stayed hidden**. `DEFAULTS.rollupBatchSize` is 5000
+and nothing applies it here: the `WITH collided AS (UPDATE … RETURNING s.id)
+DELETE … WHERE id IN (SELECT id FROM collided)` runs once, unbounded, INSIDE the
+transaction and AFTER the `FOR UPDATE` on the `devices` row — so it holds the lock
+the collector needs for as long as it takes. ⛔ The comment's sizing claim
+("hundreds to tens of thousands of rows per device") is TRUE today and names its
+own expiry, which is why this is latent: the whole hostname axis is ~4 MB/day on
+this fleet. ⛔ **The proposed `cidr` indicator type is what detonates it** —
+measured at ~5.4M rows/day on `dst_ip` (roadmap row 75), so one device's share of
+one expiring day already exceeds the comment's bound by orders of magnitude, in a
+single statement holding an exclusive lock against an ingest running at ~900
+events/sec. ⛔ **Do not ship `cidr` before batching this**, and the comment must
+stop implying a batch class it is not in.
+
 ## Row 86 — what the v2.244.1 sweep FOUND and did NOT fix (opened 2026-12-03)
 
 The sweep reviewed 2026-11-30..2026-12-02 with six parallel reviewers and fixed
@@ -1274,7 +1314,25 @@ six defects (see `.ai-codex/lib.md`, v2.244.1). These were measured, confirmed,
 and deliberately left — each needs work beyond a bug fix, and leaving them
 recorded is the point.
 
-**a. The route layer's runtime behaviour is pinned by source text only.** Every
+⛔ **STATUS, 2026-12-03 (v2.244.2): a, f, g, h, i CLOSED; j CLOSED EXCEPT ONE
+SUB-ITEM; b, c, d, e STILL OPEN.** Closed by behaviour, not by source scan, each
+mutation-verified — including the two that survived first time and were acted on
+rather than waived (a file-granularity scan matching a page's own render copy of
+`canSeeDevice`; a `height:0` with no unit, which React emits for a zero-valued
+length, reading as *no bar* to a `(\d+)px` reader).
+⛔ **ONE DEFECT WAS FOUND BY THE ACT OF PINNING ANOTHER** and is recorded here
+because the lesson is about the test, not the code: both indicator pages passed
+only `{hitCount}` to `deleteRefusal`, which takes that key as a legacy ALIAS for
+`hitRows`, so **the MATCH SUM was printed as a ROW COUNT** in the one sentence
+standing between an operator and unrebuildable evidence. The GATE was never wrong
+(a non-zero sum implies non-zero rows), which is exactly why no assertion about
+`allowed` could see it. Measured 2026-12-02 it read "5511 rows" for 9 rows holding
+5,511 matches; **re-measured 2026-12-03 the fleet holds 10 rows / 17 matches**, so
+the magnitude is dated and the defect was not — it returns as matches accumulate
+per row.
+⛔ **Per-item status is marked inline below. Do not read an unmarked item as open.**
+
+**a. ✅ CLOSED v2.244.2 — The route layer's runtime behaviour is pinned by source text only.** Every
 one of these mutations leaves `npm test` GREEN: deleting one `!` at
 `app/api/indicators/route.js:195` serves the whole fleet's `src_user`/`src_ip`/
 `dst_ip`/hostname rows to any signed-in account WITHOUT `view_log_search` and
@@ -1288,7 +1346,7 @@ excuse — that the ESM routes cannot be required from a CommonJS test — is fa
 an SWC hook with `next-auth` stubbed.** That is the pattern to copy. **Highest
 value item in this row.**
 
-**b. `services/collector.js`'s 157-line indicator hook is pinned by nothing.**
+**b. ⚠ STILL OPEN — `services/collector.js`'s 157-line indicator hook is pinned by nothing.**
 No test references `refreshIndicators`, `indicatorIndex` or the hook;
 `moduleLoad.test.js` lists the file parse-only because it binds sockets at load.
 Three decisions ship wrong data if broken: the `skip` set at `:497` (mutate to
@@ -1300,7 +1358,7 @@ is replayed, re-inserting every event — the ~900x amplification); and the
 per-record `try` at `:509`. Needs the module made loadable under test, which is
 a production refactor.
 
-**c. `indicatorsLoadedAt` is written to log lines and nothing else.** Its comment
+**c. ⚠ STILL OPEN — `indicatorsLoadedAt` is written to log lines and nothing else.** Its comment
 claims "this is where the distinction is kept" for the Phase 3 surface, but no
 reader exists anywhere in `services/`, `lib/`, `app/` or `components/`. So if
 the collector starts while the database is unreachable, the index stays empty,
@@ -1309,7 +1367,7 @@ matched at ingest — the watchlist inert with every surface green, which is the
 shape this feature's whole design is written against. It needs a row in
 `syslog_ingest_stats` or `syslog_listener_state` and a read on the surface.
 
-**d. `tests/stripComments.js`'s line pass deletes real code**, and its header
+**d. ⚠ STILL OPEN — `tests/stripComments.js`'s line pass deletes real code**, and its header
 claims the only residual hazard is over-scanning, "never a false pass". Measured
 over the repo against `acorn`'s true comment ranges, it eats the open-redirect
 guard in `lib/returnPath.js`, the `//`-rejection in `lib/savedViews.js` and the
@@ -1321,13 +1379,13 @@ most of them make, removed code is a FALSE PASS. Needs a state-tracking scanner
 refusal on any line it cannot classify. The PowerShell half has the same
 whole-line-only narrowness row 79 fixed for SQL.
 
-**e. `tests/scanFloor.js` does not enforce its own header.** It asserts nothing
+**e. ⚠ STILL OPEN — `tests/scanFloor.js` does not enforce its own header.** It asserts nothing
 about `skippedNames`, so dropping the naming loop is GREEN; it accepts
 `minCovered: 0`, which reinstates the vacuous state the header condemns; and a
 `skippedNames` passed as a string is iterated per character and reported as four
 skips.
 
-**f. A THIRD device-delete path has arrived unguarded.**
+**f. ✅ CLOSED v2.244.2 — A THIRD device-delete path has arrived unguarded.**
 `app/(dashboard)/devices/[id]/page.js:67` enqueues a `device_delete` job without
 `scopesEmptiedByDeviceDeletion`, and nothing in `deviceDeletion.js`,
 `backgroundJobs.js` or `engine-worker.js` calls it either — so the job path is
@@ -1339,21 +1397,21 @@ which is why it was invisible. Latent only because no account is scoped today.
 ⛔ The fix must also replace that hardcoded list with a derivation, or a fourth
 path will be invisible the same way.
 
-**g. Two chart magnitudes and four page→component wirings are pinned by
-nothing.** `IndicatorMatchBreakdown.js:215` (`barWidth(item.share)` → every bar
+**g. ✅ CLOSED v2.244.2 — Two chart magnitudes and four page→component wirings are
+pinned by nothing.** `IndicatorMatchBreakdown.js:215` (`barWidth(item.share)` → every bar
 full width while the % labels stay correct) and `IndicatorMatchTrend.js:513`
 (`barHeight(row.matches, max)` → the wrong magnitude on the one chart whose
 subject is match volume) both stay GREEN under mutation, as do the `canWrite`
 and `deleteVerdict` hand-offs on both pages.
 
-**h. Measured in a browser: the breakdown's bars sit on tracks of different
-widths.** `AxisRow`'s figure cell takes its flex basis from its TEXT, so a row
+**h. ✅ CLOSED v2.244.2 — Measured in a browser: the breakdown's bars sit on tracks
+of different widths.** `AxisRow`'s figure cell takes its flex basis from its TEXT, so a row
 with a long sentence wraps and hands its bar the whole line. At a 1,152px card
 the production field axis drew a 14:1 data ratio as **27.8:1** (tracks 301/144/140
 px), and on the same screen the firewall axis came out even — one of two
 breakdowns honest, the other not, and it moves with the container width.
 
-**i. The coverage caveat became tab-local in v2.244.0.** `IndicatorCoverageNote`
+**i. ✅ CLOSED v2.244.2 — The coverage caveat became tab-local in v2.244.0.** `IndicatorCoverageNote`
 renders only on Overview, while the Matches tab's `ABSENCE_CLAIM` ends "Read the
 hostname and address coverage figures **beside this**" — and there are none
 beside it. `IndicatorSources.js:265` has the same dangling pointer one tab over.
@@ -1363,7 +1421,9 @@ nothing on screen saying so; and `getHitCoverage().errors` is never read by
 either page, so a coverage read failure is never bannered, under a comment
 claiming every read on the page is.
 
-**j. Smaller, named**: `fleetBoundary` reads unreadable armed counts as "nothing
+**j. ✅ MOSTLY CLOSED v2.244.2 — `fleetBoundary` and the `staleNote` claim are fixed;
+the `smoke.js`/`altMarkers` and `indicator_hits` fold items remain, and the fold one
+is CONFIRMED WORSE THAN RECORDED (see row 87). Smaller, named**: `fleetBoundary` reads unreadable armed counts as "nothing
 was ever on the watchlist" and renders a confident absence claim;
 `scripts/smoke.js` skips the discovered `/indicators/[id]` route in silence when
 `SMOKE_USER` lacks `view_log_search`, and `assertUsableMarkers` does not inspect

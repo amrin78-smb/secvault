@@ -46,6 +46,9 @@ const {
   deleteDeviceRow,
   describeSummary,
   runDeviceDeleteJob,
+  deviceDeleteScopeRefusal,
+  SCOPE_BLOCK_LAST_DEVICE,
+  SCOPE_BLOCK_UNREADABLE,
 } = require('../lib/engines/deviceDeletion');
 
 const DEVICE = '710506de-d602-459e-8fa1-40b7a318dcd4';
@@ -59,11 +62,26 @@ const JOB = { id: 'job-1', device_id: DEVICE };
 // Every statement (including the dedicated-client ones) is appended to
 // `pool.statements` in order, which is what the ordering assertions read.
 
-function makePool(respond) {
+// ⛔ STAGE 0's DEVICE-SCOPE READ IS ANSWERED CENTRALLY, defaulting to "no
+// account would be left unscoped". Every pool factory below predates that
+// stage and several answer any unrecognised statement with a non-empty row set
+// (see `emptyPool`'s trailing `rows: [{ n: '0' }]`), which the real guard would
+// correctly read as "an account WOULD be emptied" and refuse — so without this
+// the whole suite would exercise the refusal path and nothing else. The
+// statement is still recorded in `statements`, which is what lets the ordering
+// assertions prove it runs BEFORE anything destructive.
+//
+// `scopeRows` / `scopeFails` are how the refusal and the unreadable-check
+// paths are reached deliberately.
+function makePool(respond, { scopeRows = [], scopeFails = false } = {}) {
   const statements = [];
   const query = async (sql, params) => {
     const text = String(sql);
     statements.push({ sql: text, params: params || [] });
+    if (/FROM user_device_scopes/i.test(text)) {
+      if (scopeFails) throw new Error('connection terminated unexpectedly');
+      return { rowCount: scopeRows.length, rows: scopeRows };
+    }
     const result = respond ? respond(text, params || [], statements.length - 1) : undefined;
     if (result === undefined) return { rowCount: 0, rows: [] };
     return { rowCount: 0, rows: [], ...result };
@@ -95,12 +113,148 @@ const countMatching = (pool, re) => sqlsOf(pool).filter((s) => re.test(s)).lengt
 // A pool where the device exists but every child population is already drained
 // — the cheapest happy path, and also the shape of a re-run after a previous
 // attempt got as far as clearing the syslog history.
-const emptyPool = () =>
+const emptyPool = (scopeOpts) =>
   makePool((sql) => {
     if (/FOR UPDATE/i.test(sql)) return { rowCount: 1, rows: [{ id: DEVICE }] };
     if (/^DELETE FROM devices/i.test(sql.trim())) return { rowCount: 1, rows: [] };
     return { rowCount: 0, rows: [{ n: '0' }] };
+  }, scopeOpts);
+
+// --------------------------------------------------------------------------
+// ⛔ STAGE 0 — a delete that would WIDEN somebody's access is refused
+// --------------------------------------------------------------------------
+//
+// `user_device_scopes.device_id` is ON DELETE CASCADE and zero rows for an
+// account means UNSCOPED — the whole fleet. Deleting the last firewall in a
+// scoped account's scope therefore PROMOTES it to everything.
+//
+// Two of the three delete paths checked for this; the device detail page's
+// `enqueueDeleteAction` did not, and neither did anything downstream — this
+// engine, backgroundJobs.js or engine-worker.js — so that path was unguarded
+// end to end. These tests exercise the REAL verdict function with a stub pool
+// rather than scanning source for the call, because an inverted guard and a
+// comment naming the identifier both satisfy a scan.
+describe('⛔ stage 0 — the delete is refused when it would widen an account', () => {
+  it('proceeds when no account would be left with an empty scope', async () => {
+    const got = await deviceDeleteScopeRefusal(emptyPool(), DEVICE);
+    assert.deepEqual(got, { ok: true });
   });
+
+  it('refuses and NAMES the accounts that would be emptied', async () => {
+    const got = await deviceDeleteScopeRefusal(
+      emptyPool({ scopeRows: [{ username: 'contractor' }, { username: 'vn-team' }] }),
+      DEVICE,
+      { deviceName: 'TSR_EKC' }
+    );
+    assert.equal(got.ok, false);
+    assert.equal(got.reason, SCOPE_BLOCK_LAST_DEVICE);
+    assert.deepEqual(got.accounts, ['contractor', 'vn-team']);
+    // The operator's next move is to fix a named account's scope, so the
+    // sentence has to name it — "forbidden" reads as a broken button.
+    assert.match(got.message, /contractor/);
+    assert.match(got.message, /vn-team/);
+    assert.match(got.message, /TSR_EKC/);
+    // And it must state the consequence, not just the refusal: an empty scope
+    // meaning "every firewall" is the counter-intuitive half.
+    assert.match(got.message, /EVERY firewall/i);
+  });
+
+  it('⛔ REFUSES when the check cannot be read — never falls open', async () => {
+    const got = await deviceDeleteScopeRefusal(emptyPool({ scopeFails: true }), DEVICE);
+    assert.equal(got.ok, false);
+    assert.equal(got.reason, SCOPE_BLOCK_UNREADABLE);
+    // ⛔ A DISTINCT reason from the emptying case. "We could not check" and
+    // "this would empty an account" send an operator to different places: one
+    // is retried, the other is fixed first.
+    assert.notEqual(got.reason, SCOPE_BLOCK_LAST_DEVICE);
+  });
+
+  it('⛔ never throws, whatever the pool does', async () => {
+    // A throw here would reach the framework's generic error boundary on the
+    // page and an unexplained job failure in the worker. Every caller must get
+    // a verdict it can render.
+    for (const pool of [
+      { query: async () => { throw new Error('ECONNRESET'); } },
+      { query: async () => ({}) },
+      { query: async () => ({ rows: null }) },
+      { query: async () => null,
+      },
+    ]) {
+      const got = await deviceDeleteScopeRefusal(pool, DEVICE);
+      assert.equal(got.ok, false, 'an unreadable answer must refuse');
+    }
+  });
+
+  it('⛔ a malformed answer is UNREADABLE, not "nobody is affected"', async () => {
+    // ⛔ THE OUTCOME, NOT WHICH ARM PRODUCES IT. A length test on a non-array
+    // is `undefined > 0`, i.e. false, so a malformed answer would PASS a bare
+    // length check. In the shipping code this input actually reaches the
+    // `catch` (the shared query ends in `rows.map(...)`, which throws on a
+    // string) rather than the `!Array.isArray` branch beside it — that branch
+    // is a measured equivalent mutant and says so in its own comment. What
+    // must hold either way is that the delete does not proceed.
+    const got = await deviceDeleteScopeRefusal({ query: async () => ({ rows: 'oops' }) }, DEVICE);
+    assert.equal(got.ok, false);
+    assert.equal(got.reason, SCOPE_BLOCK_UNREADABLE);
+  });
+
+  it('asks the ONE shared question, not a second copy of it', async () => {
+    // The derivation test in deviceScopeEnforcement.test.js accepts a delete
+    // path that calls this helper instead of the query directly; this is what
+    // closes that hop — the helper really does route through
+    // lib/deviceScope.js's own statement, including the clause that makes
+    // shrinking a scope from three firewalls to two legal.
+    const pool = emptyPool();
+    await deviceDeleteScopeRefusal(pool, DEVICE);
+    const scopeReads = pool.statements.filter((s) => /FROM user_device_scopes/i.test(s.sql));
+    assert.equal(scopeReads.length, 1);
+    assert.match(scopeReads[0].sql, /NOT EXISTS/i);
+    assert.match(scopeReads[0].sql, /other\.device_id <> \$1/);
+    assert.equal(scopeReads[0].params[0], DEVICE);
+  });
+
+  it('⛔ the JOB refuses too, and BEFORE anything irreversible has run', async () => {
+    const pool = emptyPool({ scopeRows: [{ username: 'contractor' }] });
+    await assert.rejects(
+      () => runDeviceDeleteJob(pool, JOB, { eventPauseMs: 0 }),
+      (err) => {
+        assert.ok(err instanceof DeviceDeleteError);
+        assert.equal(err.stage, 'device_scope');
+        assert.match(err.message, /contractor/);
+        assert.match(err.message, /Nothing was deleted/i);
+        return true;
+      }
+    );
+    // ⛔ THE POSITION IS THE SAFETY. Stages 1 and 2 permanently delete the
+    // rollups and unlink the raw events, so a refusal after either would leave
+    // a half-deleted firewall to protest a scope problem.
+    const mutating = pool.statements.filter((s) => /^(DELETE|UPDATE|WITH|BEGIN)/i.test(s.sql.trim()));
+    assert.deepEqual(mutating, [], `stage 0 must refuse before any mutation: ${JSON.stringify(mutating)}`);
+    assert.equal(countMatching(pool, /DELETE FROM devices/i), 0);
+  });
+
+  it('⛔ the JOB fails CLOSED when the check cannot be read', async () => {
+    const pool = emptyPool({ scopeFails: true });
+    await assert.rejects(
+      () => runDeviceDeleteJob(pool, JOB, { eventPauseMs: 0 }),
+      (err) => {
+        assert.equal(err.stage, 'device_scope');
+        assert.match(err.message, /could not check/i);
+        return true;
+      }
+    );
+    assert.equal(countMatching(pool, /DELETE FROM devices/i), 0);
+  });
+
+  it('the scope read is the FIRST statement of a job that proceeds', async () => {
+    const pool = emptyPool();
+    await runDeviceDeleteJob(pool, JOB, { eventPauseMs: 0 });
+    const scope = firstIndex(pool, /FROM user_device_scopes/i);
+    const rollup = firstIndex(pool, /DELETE FROM syslog_rollup_hourly/i);
+    assert.ok(scope >= 0, 'the job must make the check at all');
+    assert.ok(scope < rollup, `scope check at ${scope} must precede stage 1 at ${rollup}`);
+  });
+});
 
 // --------------------------------------------------------------------------
 describe('the order of the three stages', () => {

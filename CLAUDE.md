@@ -2733,6 +2733,30 @@ a VISIBLE, COUNTED, HUELESS band, never a collapsed footer and never the tail of
 firewall nothing can be collected from contributes no CVEs, no failing checks and no rule findings,
 which makes it look like the healthiest device on the fleet everywhere else in this product.
 
+⛔ **AND `rule_cleanup` WAS GRADING ITS BEST INPUT RATHER THAN ITS OWN CLAIM (fixed v2.244.2).**
+It reported `evidence: 'measured'` unconditionally, so a STALE-RULESET item sat in `scheduled` —
+which this engine defines as real, CONFIRMED, not urgent — while its own two other fields said the
+opposite on the same screen: `action` "a change request raised now cannot be verified", `done`
+"nothing here can be confirmed until a rules pull succeeds". The item's claim is "these N rules exist
+on this firewall and should be removed", and on a stale ruleset the SUBJECT of that claim is unread.
+It is now `unmeasured` → `verify`, which is exactly what its own `action` asks for: restore
+collection, then re-run. ⛔ **`urgency` is UNCHANGED at `soon`**, so the item still cannot reach
+`act_now` under either grade — the band moved between two bands `notification_dispatch` already
+ignores, so no `work_act_now` row is resolved or re-raised. ⛔ **The `key` is byte-identical in both
+branches and a test pins that**, because a changed `natural_key` would make reconcile clear the old
+alert as RESOLVED and raise the next as fresh. ⛔ **The FRESH branch was deliberately NOT demoted**:
+`shadow`/`redundant` consult no traffic but ARE a real computation over a rulebase SecVault actually
+read, so fresh shadow-only stays `measured` — pinned from that end too, so the fix cannot drift into
+"no hit counts means unmeasured".
+⛔ **ITS STALE SENTENCE ALSO CLAIMED CURRENCY FOR EVIDENCE IT DID NOT HAVE.** "The hit counts are
+current; the rulebase they were matched against is not" was unconditional, and only `unused` rests
+on a MEASURED zero hit count — `shadow` and `redundant` are derived from rule ordering and overlap,
+from no traffic at all. Live on this fleet: **TSR-TL has 2 shadowed rules and 0 unused ones**, so the
+sentence asserted hit-count currency about a set with no hit counts in it. The `why` field one line
+below had ALREADY been made conditional for exactly this reason, with the reason written out; this
+was the same sentence pattern, missed. The `unused === 0` branch is not silence — the honest
+statement there is stronger: nothing in the item rests on current data.
+
 ⛔ **A SHORT QUEUE MUST NEVER READ AS A CLEAN ONE.** Two separate mechanisms, both pinned by tests:
 1. Every source is isolated; a throw reports `{ok:false, error}` and is banner'd. It must never
    contribute zero items silently — the page would look best when least trustworthy. (Caught
@@ -3330,7 +3354,38 @@ fails an ordinary deletion with a foreign-key error naming an internal table. Th
 Server Action, which does its own `DELETE`); it REFUSES and names the accounts rather than repairing
 a scope it cannot guess, and it **THROWS rather than returning `[]`** on a failed read, because
 `[]` here means "go ahead". Only the EMPTYING case is refused — shrinking three firewalls to two is
-correct. A THIRD delete path would need the same call, and a test asserts both existing ones make it.
+correct.
+
+⛔ **THE THIRD DELETE PATH ARRIVED, UNGUARDED END TO END, AND THIS SENTENCE PREDICTED IT IN THESE
+WORDS (fixed v2.244.2).** It read "A THIRD delete path would need the same call, and a test asserts
+both existing ones make it" — and the test asserted it by HARDCODING THE TWO FILENAMES, so the
+`/devices/[id]` Manage-tab delete, which enqueues a `device_delete` job rather than running its own
+`DELETE`, was invisible to it. Nothing downstream checked either: not `deviceDeletion.js`, not
+`backgroundJobs.js`, not `engine-worker.js`. ⛔ **A PREDICTION IN PROSE IS NOT A GUARD** — the
+sentence was right, was read, and still could not fail a build, which is this file's own
+guard-that-cannot-fire pattern aimed at its own prediction. The filename list is now DERIVED by
+scanning for the delete and enqueue shapes, so a FOURTH path fails the build; `scripts/` is excluded
+as a directory with a stated reason (a script needs a shell on the host, strictly more access than
+any SecVault account confers — the same argument `lib/mfa-reset.js` already carries) rather than by
+naming a file, which would reinstate the hardcoded list.
+⛔ **BOTH THE ENQUEUE AND THE EXECUTOR CHECK, AND THE EXECUTOR'S POSITION IS THE SAFETY.** They are
+separated in time — a queued job waits for the worker's tick, and much longer across a deploy — so a
+scope granted in that gap is invisible to the enqueue-time answer, and the executor is where the
+CASCADE actually fires. It refuses at **stage 0, before stage 1**, because stages 1 and 2 permanently
+delete the rollups and unlink the raw events: refusing after either would leave a half-deleted
+firewall in order to protest a scope problem, which is worse than the widening.
+⛔ **ONE SHARED VERDICT AND ONE SHARED SENTENCE** (`deviceDeleteScopeRefusal`), never a third copy of
+the query — and it NEVER THROWS, unlike the helper beneath it, because a throw from a Server Action
+lands in the framework's generic error boundary and a throw in the worker is an unexplained job
+failure. ⛔ **The same fix closed a second hole in that one function**: it took `deviceId` from the
+FORM BODY and never re-resolved it, so a scoped admin could queue the delete of a firewall never
+granted to them. Both other paths re-check; what does the security work is that the identity comes
+from the SESSION and the target is re-resolved server-side, never that the form was rendered with
+the right value. ⛔ **Residual, stated rather than closed**: a scope granted DURING the delete still
+slips through, and an `if (false)` neutralisation of the page's own refusal branch is invisible to
+every available guard, because a Server Action cannot be required into `npm test` and the smoke
+sweep has no scoped account to sign in as. The VERDICT is behaviourally tested; the page's branch is
+source-order only, and the test says so rather than implying coverage it lacks.
 
 ⛔ **AN ACCOUNT THAT CAN MANAGE USERS MAY NOT BE SCOPED (v2.174.0).** `/api/users/[id]/device-scope`
 is itself a `blocked` surface, so a Super Admin who scoped themselves — or scoped the last other one

@@ -5105,6 +5105,55 @@ the tokenizer is NOT the loose key=value grammar the other vendors share.
   Protection), and Log — whose catalogued content is all `config` yet which is **observed on 5 web
   site hits**, so mapping it would file browsing as configuration changes.
 
+### v2.244.2 — closing row 86: the guards the v2.244.1 sweep could not write in time (2026-12-03)
+
+Five of the ten defects row 86 recorded, fixed and pinned by BEHAVIOUR. Every new
+assertion was mutation-verified; two mutations survived first time and both were
+acted on rather than waived.
+
+**`lib/engines/deviceDeletion.js`** — NEW `deviceDeleteScopeRefusal(pool, deviceId, {deviceName})`
+→ `{ok, reason, message, accounts}`. The ONE shared verdict and the ONE shared
+sentence for "would deleting this firewall widen somebody's access", used by the
+`/devices/[id]` enqueue AND by `runDeviceDeleteJob`'s new stage 0. Routes through
+`lib/deviceScope.js`'s own query — never a second copy. ⛔ **It NEVER THROWS**,
+unlike `scopesEmptiedByDeviceDeletion` beneath it, because a throw from a Server
+Action lands in the framework's generic error boundary and a throw in the worker is
+an unexplained job failure; a failed read refuses with its own distinct reason
+instead. New exports beside it: `SCOPE_BLOCK_LAST_DEVICE`, `SCOPE_BLOCK_UNREADABLE`.
+⛔ The `!Array.isArray` arm is a **measured equivalent mutant** and is labelled as
+one in the code (the `isInRange` convention): the shared query ends in `rows.map()`,
+so every malformed shape reaches the `catch` anyway.
+
+**`lib/engines/workQueueData.js`** — `gatherRuleCleanup`'s `evidence` is now
+`x.rules_stale ? 'unmeasured' : 'measured'` (was unconditional `'measured'`), so a
+stale-ruleset item bands `verify` rather than `scheduled`. `urgency` and `key` are
+UNCHANGED and both are pinned — see CLAUDE.md's Work Queue section for why that
+matters to the dispatcher. The stale sentence's hit-count-currency clause is now
+conditional on `Number(x.unused) > 0`.
+
+**`components/indicators/IndicatorCoverageNote.js`** — NEW exports
+`coverageErrors(read)` → `string[]` and `COVERAGE_UNREADABLE_REASON`. One definition
+of "did the coverage read fail", shared by both indicator pages, which previously
+never consulted `getHitCoverage().errors` at all. ⛔ An **absent** `errors` key is
+read as UNKNOWN and bannered, never as a clean bill of health — so every
+`getHitCoverage` stub must now carry `errors: []`. The component's RENDER is
+byte-identical.
+
+**`components/indicators/IndicatorSources.js`** — `sourceLink(row)` now emits
+`?tab=watchlist&source=…`. It dropped `tab`, so every sources drill-down landed on
+Overview with a filter applied and no chip, note or table on screen saying so.
+
+**`components/indicators/IndicatorMatchBreakdown.js`** — `BAR_CELL_STYLE` is
+`{flex: '1 1 100%', minWidth: 0}` and the figure is marked up before the bar. Eight
+lines of code; the rest of the diff is the measurement. `AXIS_COLUMN`'s 380px
+derivation was INVALIDATED by this change and was re-measured rather than left
+standing (the knees moved to 400/430); the value is kept at 380 on a restated
+justification.
+
+**No change: `components/indicators/IndicatorMatchTrend.js`.** `barHeight(row.matches, max)`
+was already correct; what was missing was any assertion that the rendered column
+used it. Not touched for the sake of touching it.
+
 ### v2.244.1 — the bug sweep over the indicator watchlist (2026-12-03)
 
 A sweep of everything landed between 2026-11-30 and 2026-12-02. Six defects, each

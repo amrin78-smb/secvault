@@ -23,7 +23,7 @@ import DeviceActions from '../../../../components/devices/DeviceActions';
 import EditDeviceModal from '../../../../components/devices/EditDeviceModal';
 import { summarizeAdminAccounts } from '../../../../lib/engines/adminAccountSummary';
 import { enqueueJob, getJob, getLiveJobForDevice } from '../../../../lib/engines/backgroundJobs';
-import { estimateDeleteImpact } from '../../../../lib/engines/deviceDeletion';
+import { estimateDeleteImpact, deviceDeleteScopeRefusal } from '../../../../lib/engines/deviceDeletion';
 import { detectSnmpConfig, looksConfigured } from '../../../../lib/engines/snmpConfigDetection';
 import OverviewCveCard from '../../../../components/devices/OverviewCveCard';
 import OverviewExposureCard from '../../../../components/devices/OverviewExposureCard';
@@ -71,6 +71,45 @@ async function enqueueDeleteAction(formData) {
   if (!isAdmin(session)) {
     redirect(`/devices/${id}?error=forbidden`);
   }
+
+  // ⛔ THE DEVICE ID COMES FROM THE FORM BODY, SO IT IS NOT TRUSTED. A Server
+  // Action is reached by POSTing to the page's own URL — middleware allows
+  // that, because this page is classified 'aware' — and the body can name ANY
+  // device id. The page's own render re-checks `params.id`; this action never
+  // re-checked the body, so a scoped admin could queue the delete of a
+  // firewall it was never granted. The same re-check both other delete paths
+  // make (app/(dashboard)/devices/page.js and the DELETE route), for the same
+  // reason: what does the security work is that the identity comes from the
+  // SESSION and the target is re-resolved server-side, never that the form was
+  // rendered with the right value.
+  const scope = await loadScopeForSession(session, pool);
+  if (!canSeeDevice(scope, id)) {
+    redirect(`/devices/${id}?error=forbidden`);
+  }
+
+  // ⛔ DELETING A FIREWALL CAN SILENTLY WIDEN SOMEBODY ELSE'S ACCESS, and this
+  // path had NO check at all — not here, and not in the engine, backgroundJobs
+  // or engine-worker downstream, so it was unguarded end to end while the two
+  // older delete paths were covered. `user_device_scopes.device_id` is ON
+  // DELETE CASCADE and zero rows means UNSCOPED, so removing the last firewall
+  // in an account's scope hands that account every remaining firewall.
+  //
+  // ⛔ ONE SHARED VERDICT, never a third copy of the query or of the sentence:
+  // `deviceDeleteScopeRefusal` is the same call the executor makes (see its
+  // own comment for why both check). ⛔ IT REFUSES ON A FAILED READ — a delete
+  // is irreversible, so "we could not tell" must not proceed — and it never
+  // throws, so this cannot land in the framework's generic error boundary.
+  //
+  // ⛔ ONLY THE EMPTYING CASE IS REFUSED. Shrinking a scope from three
+  // firewalls to two is correct and goes through.
+  const scopeVerdict = await deviceDeleteScopeRefusal(pool, id);
+  if (!scopeVerdict.ok) {
+    // Reuses the existing `deleteError` channel, which the Manage tab renders
+    // under the heading "Delete not queued" — true of both refusals, and the
+    // message already names the accounts to fix.
+    redirect(`/devices/${id}?tab=manage&deleteError=${encodeURIComponent(scopeVerdict.message)}`);
+  }
+
   let jobId = null;
   let failure = null;
   try {

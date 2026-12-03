@@ -47,8 +47,16 @@ const read = (p) => fs.readFileSync(path.join(REPO, p), 'utf8');
 // Strip comments before any wiring assertion. ⛔ A positive assertion that
 // reads raw source is satisfied by a COMMENT containing the same words, which
 // is how three deleted authorization gates once passed a green suite.
+//
+// ⛔ DELEGATED TO THE ONE SHARED STRIPPER rather than rolled here. This file
+// used to carry its own copy; the order of the two passes is load-bearing (a
+// `/*` inside a `//` comment opens a phantom block that eats real code) and
+// `tests/stripComments.js` is where that reasoning lives. A second copy is a
+// second thing to get wrong — see tests/stripOrder.test.js.
+const { stripComments } = require('./stripComments');
+
 function code(src) {
-  return src.replace(/(^|[^:])\/\/.*$/gm, '$1').replace(/\/\*[\s\S]*?\*\//g, '');
+  return stripComments(src);
 }
 
 // A blocked page and an aware one, taken from the live register rather than
@@ -397,11 +405,215 @@ describe('⛔ scopesEmptiedByDeviceDeletion — deleting a firewall can WIDEN ac
     assert.match(sql, /other\.device_id <> \$1/);
   });
 
-  it('⛔ both delete paths call it — a third one would silently reopen this', () => {
-    for (const f of ['app/api/devices/[id]/route.js', 'app/(dashboard)/devices/page.js']) {
-      assert.match(code(read(f)), /scopesEmptiedByDeviceDeletion\(/,
-        `${f} deletes a device and must check first`);
+  // ── ⛔ EVERY DELETE PATH IS DERIVED, NEVER LISTED ──────────────────────
+  //
+  // ⛔ THIS ASSERTION USED TO BE A HARDCODED TWO-ELEMENT ARRAY — exactly the two
+  // paths that happened to exist when it was written — under a title claiming
+  // "a third one would silently reopen this". A third one DID: the device
+  // detail page's `enqueueDeleteAction` enqueues a `device_delete` job with no
+  // check, and nothing downstream (lib/engines/deviceDeletion.js,
+  // lib/engines/backgroundJobs.js, services/engine-worker.js) checked either,
+  // so that path was unguarded END TO END. CLAUDE.md had predicted it in those
+  // words. The list could not see it, because a list only ever knows what its
+  // author knew — which is the same defect as a floor that sits below the real
+  // figure, one abstraction up.
+  //
+  // So the population is SCANNED. A fourth path fails the build on the day it
+  // is written, whichever of the two shapes it takes.
+  // ⛔ THE POPULATION IS THE CODE A SESSION CAN REACH, plus the engine and the
+  // worker it dispatches to. `scripts/` is deliberately OUT, and that is a
+  // boundary with a reason rather than a waiver of a particular file: a script
+  // is run from a shell on the host, which is strictly more access than any
+  // SecVault account confers (the argument lib/mfa-reset.js already rests on),
+  // and there is no session whose scope could be widened by it. Measured: the
+  // only `scripts/` match today is seedMockFleet.js's `DELETE FROM devices
+  // WHERE name LIKE 'MOCK-%'` against a database that must declare itself a
+  // test one. ⛔ Naming that FILE instead would reinstate the hardcoded list
+  // this test exists to remove.
+  const SOURCE_DIRS = Object.freeze(['app', 'lib', 'services']);
+
+  // TWO ways to delete a firewall, and both must be covered. Enumerating only
+  // the first is how the detail page slipped through: it issues no DELETE of
+  // its own, it queues the job that does.
+  const INLINE_DELETE = /\bDELETE\s+FROM\s+devices\b/i;
+  const ENQUEUE_DELETE = /jobType\s*:\s*['"]device_delete['"]/;
+  // ⛔ `jobType:` is the enqueueJob OPTION KEY, so it matches only enqueue
+  // sites. A looser scan for the string `'device_delete'` would also match
+  // services/engine-worker.js's JOB_QUEUE_TYPES and job_type DISPATCH, which
+  // delete nothing and would have to be exempted — and an exemption list is
+  // the hardcoded list coming back in through a side door.
+
+  // The guard, by either route: the query itself, or the engine's shared
+  // verdict. ⛔ The hop through `deviceDeleteScopeRefusal` is closed by
+  // tests/deviceDeletion.test.js ("asks the ONE shared question"), which
+  // proves that helper really issues lib/deviceScope.js's own statement
+  // including the clause that keeps a three-to-two shrink legal.
+  //
+  // ⛔ A CALL, NEVER A DEFINITION. `deviceDeleteScopeRefusal` is DEFINED in
+  // lib/engines/deviceDeletion.js, which is itself one of the delete paths — so
+  // a bare `/deviceDeleteScopeRefusal\(/` is satisfied by that file's own
+  // `async function deviceDeleteScopeRefusal(` and the executor could drop the
+  // call while still reading as guarded. Measured by mutation: it did. The same
+  // shape as a `useFocusTrap` check passing on a file that imports it and never
+  // calls it.
+  const GUARDED = /(?<!function\s)\b(?:scopesEmptiedByDeviceDeletion|deviceDeleteScopeRefusal)\s*\(/;
+
+  // ⛔ A FLOOR, NOT THE UNIVERSE. The scan decides who must be guarded; these
+  // four only prove the scan is not matching nothing. A derivation that
+  // silently finds zero files passes vacuously and says "every delete path is
+  // guarded" about a population of none — the shape tests/stripOrder.test.js
+  // calls out and tests/deviceScopeCoverage.test.js learned the hard way.
+  const KNOWN_DELETE_PATHS = Object.freeze([
+    'app/(dashboard)/devices/[id]/page.js', // detail-page Server Action — enqueues (was unguarded)
+    'app/(dashboard)/devices/page.js', // fleet-list Server Action — inline DELETE
+    'app/api/devices/[id]/route.js', // DELETE verb — enqueues
+    'lib/engines/deviceDeletion.js', // the executor — the DELETE that fires the CASCADE
+  ]);
+
+  function walk(dir, out = []) {
+    let entries;
+    try {
+      entries = fs.readdirSync(path.join(REPO, dir), { withFileTypes: true });
+    } catch {
+      return out;
     }
+    for (const e of entries) {
+      if (e.name === 'node_modules' || e.name === '.next') continue;
+      const rel = `${dir}/${e.name}`;
+      if (e.isDirectory()) walk(rel, out);
+      else if (e.name.endsWith('.js')) out.push(rel);
+    }
+    return out;
+  }
+
+  function deletePaths() {
+    const out = [];
+    for (const dir of SOURCE_DIRS) {
+      for (const rel of walk(dir)) {
+        const src = code(read(rel));
+        const inline = INLINE_DELETE.test(src);
+        const enqueue = ENQUEUE_DELETE.test(src);
+        if (inline || enqueue) out.push({ file: rel, inline, enqueue, guarded: GUARDED.test(src) });
+      }
+    }
+    return out.sort((a, b) => a.file.localeCompare(b.file));
+  }
+
+  it('⛔ the scan finds every delete path it is supposed to', () => {
+    const found = deletePaths().map((p) => p.file);
+    for (const f of KNOWN_DELETE_PATHS) {
+      assert.ok(found.includes(f), `the scan lost a known delete path: ${f} (found: ${found.join(', ')})`);
+    }
+    // Belt on the same braces: a regex that stopped matching anything would
+    // satisfy the guard below with nothing to guard.
+    assert.ok(found.length >= KNOWN_DELETE_PATHS.length,
+      `the derivation found ${found.length} delete paths — it has gone vacuous`);
+  });
+
+  it('⛔ EVERY derived delete path checks first — a fourth one fails this build', () => {
+    const unguarded = deletePaths().filter((p) => !p.guarded);
+    assert.deepEqual(
+      unguarded.map((p) => p.file),
+      [],
+      'a file that deletes a firewall, or queues its deletion, without calling '
+        + 'scopesEmptiedByDeviceDeletion()/deviceDeleteScopeRefusal() first. Zero scope rows '
+        + 'means UNSCOPED in SecVault, so deleting the last firewall in an account\'s scope '
+        + 'hands it the WHOLE FLEET:\n  '
+        + unguarded.map((p) => `${p.file} (${p.inline ? 'inline DELETE' : ''}${p.inline && p.enqueue ? ' + ' : ''}${p.enqueue ? 'enqueues device_delete' : ''})`).join('\n  ')
+    );
+  });
+
+  it('⛔ the guard pattern is not satisfied by a DEFINITION of the guard', () => {
+    // Pinning the fix above, because it was a live hole in this very test.
+    assert.ok(!GUARDED.test('async function deviceDeleteScopeRefusal(pool, deviceId) {'));
+    assert.ok(!GUARDED.test('async function scopesEmptiedByDeviceDeletion(pool, deviceId) {'));
+    assert.ok(GUARDED.test('const v = await deviceDeleteScopeRefusal(pool, id);'));
+    assert.ok(GUARDED.test('  emptied = await scopesEmptiedByDeviceDeletion(pool, id);'));
+  });
+
+  // ⛔ FILE GRANULARITY IS NOT ENOUGH FOR THE TWO ASSERTIONS BELOW, AND THAT
+  // WAS MEASURED. `app/(dashboard)/devices/[id]/page.js` calls `canSeeDevice()`
+  // in its own RENDER as well as in the Server Action, so deleting the action's
+  // copy left the file still matching and the guard stayed GREEN over the hole.
+  // So the scan is narrowed to the text between the enclosing function's header
+  // and its first destructive statement — "did THIS function check before it
+  // acted", not "does this file mention the check somewhere".
+  const FN_HEADER = /(?:async\s+)?\bfunction\s+\w+\s*\([^)]*\)\s*\{/g;
+  const DESTRUCTIVE = [/\benqueueJob\s*\(/, /\bDELETE\s+FROM\s+devices\b/i];
+
+  // Everything the deleting function does before it deletes. Narrower than the
+  // real function body on purpose: a nested declaration would shrink the slice,
+  // which can only produce a false FAILURE somebody investigates, never a
+  // false pass.
+  function preActSlices(file) {
+    const src = code(read(file));
+    const out = [];
+    for (const re of DESTRUCTIVE) {
+      const act = src.search(re);
+      if (act < 0) continue;
+      let start = 0;
+      FN_HEADER.lastIndex = 0;
+      for (let m = FN_HEADER.exec(src); m; m = FN_HEADER.exec(src)) {
+        if (m.index >= act) break;
+        start = m.index;
+      }
+      out.push(src.slice(start, act));
+    }
+    return out;
+  }
+
+  it('⛔ every REQUEST-REACHABLE delete path re-resolves the target it was handed', () => {
+    // A Server Action is reached by POSTing to the page's own URL and the body
+    // can name ANY device id; a route handler's `params.id` is equally
+    // untrusted. The detail page's action checked neither, so a scoped admin
+    // could queue the delete of a firewall it was never granted — the same
+    // function as the defect above, one guard over.
+    //
+    // ⛔ SCOPED TO `app/`, DERIVED NOT LISTED: lib/engines/deviceDeletion.js
+    // runs in the engine worker with no session at all, so it has no identity
+    // to resolve the device against. The question "is this caller allowed to
+    // name this device" only exists where a request does the naming.
+    const unchecked = [];
+    for (const p of deletePaths().filter((f) => f.file.startsWith('app/'))) {
+      for (const slice of preActSlices(p.file)) {
+        if (!/\bcanSeeDevice\s*\(/.test(slice)) unchecked.push(p.file);
+      }
+    }
+    assert.deepEqual(unchecked, [],
+      'a request-reachable delete path that never re-checks the device id it was handed');
+  });
+
+  it('⛔ the check comes BEFORE the act, not beside it', () => {
+    // A guard that runs after the job is queued is a guard that cannot fire.
+    //
+    // ⛔ THIS IS A SOURCE-ORDER ASSERTION AND IS THE WEAKEST THING IN THIS
+    // FILE — stated rather than dressed up. A Server Action cannot be required
+    // into this suite (JSX + ESM + next/navigation, and `npm test` has no
+    // transform), so the page's own branch is reachable only this way. The
+    // VERDICT it branches on IS tested by behaviour, in
+    // tests/deviceDeletion.test.js. What stays invisible here is a branch
+    // somebody neutralises in place (`if (false)`), and the smoke sweep could
+    // not see it either: there is no scoped account on this fleet to sign in
+    // as.
+    const offenders = [];
+    for (const p of deletePaths().filter((f) => f.file.startsWith('app/'))) {
+      const slices = preActSlices(p.file);
+      assert.ok(slices.length > 0, `${p.file} matched the scan but has no destructive statement`);
+      for (const slice of slices) {
+        if (!GUARDED.test(slice)) offenders.push(p.file);
+      }
+    }
+    assert.deepEqual(offenders, [],
+      `the scope check must sit between the function header and the deletion:\n  ${offenders.join('\n  ')}`);
+  });
+
+  it('⛔ both SHAPES are represented, so neither half of the scan is dead', () => {
+    // If every delete path happened to be an inline DELETE, ENQUEUE_DELETE
+    // could be broken and nothing would notice until a fourth path arrived
+    // that only enqueues — which is precisely what the detail page was.
+    const found = deletePaths();
+    assert.ok(found.some((p) => p.inline), 'INLINE_DELETE matches nothing any more');
+    assert.ok(found.some((p) => p.enqueue), 'ENQUEUE_DELETE matches nothing any more');
   });
 });
 
