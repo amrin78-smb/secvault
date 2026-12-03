@@ -120,6 +120,52 @@ describe('⛔ the shared stripper survives the trigger that broke eleven tests',
       'the wrong order loses it, which is the bug being pinned');
   });
 
+  // ⛔ AND THE OTHER HALF OF THE OLD IMPLEMENTATION — ITS LINE PASS — DELETED
+  // CODE IN BOTH ORDERS, so swapping the two regexes never fixed it and no test
+  // in this repo ever looked. `(^|[^:])\/\/.*$` treats `//` as a comment opener
+  // inside a STRING, and the three files below are guards whose body IS the
+  // string `'//'`. Measured 2026-12-03 against a parser's own comment ranges:
+  // **3,564 characters of real code across 63 of the 909 repo files.**
+  //
+  // ⛔ THE DEMONSTRATION LIVES HERE RATHER THAN IN `stripCommentsTruth.test.js`
+  // for one mechanical reason: reproducing the old stripper requires writing its
+  // regexes as source text, and this is the only test file EXEMPT from the order
+  // assertion above — anywhere else the reproduction would itself be reported as
+  // a wrong-order stripper. Correctness of the shared implementation is asserted
+  // against two real parsers in that file; what is asserted here is the
+  // DIFFERENCE, so the fix is pinned by what it changed and not only by what it
+  // now agrees with.
+  it('⛔ the shared stripper keeps the security checks the LINE pass ate', () => {
+    const CONTROLS = [
+      ['lib/returnPath.js', "//') || v.startsWith('/\\\\')) return '/';"],
+      ['lib/savedViews.js', "//') || v.includes(':')) return null;"],
+      ['lib/consoleUrl.js', '//.test(raw)) {'],
+    ];
+    for (const [file, deleted] of CONTROLS) {
+      const raw = fs.readFileSync(path.join(ROOT, file), 'utf8');
+      assert.ok(raw.includes(deleted),
+        `${file} no longer contains the construct this control is about — re-point it at `
+        + 'the new spelling rather than deleting it');
+      // The OLD line pass, reproduced, in BOTH orders, to show the order was
+      // never the variable here.
+      const lineFirst = raw
+        .replace(/(^|[^:])\/\/.*$/gm, '$1')
+        .replace(/\/\*[\s\S]*?\*\//g, '');
+      const blockFirst = raw
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/(^|[^:])\/\/.*$/gm, '$1');
+      assert.ok(!lineFirst.includes(deleted),
+        `${file}: the old line-first stripper should have lost this — if it no longer `
+        + 'does, this control has stopped demonstrating anything');
+      assert.ok(!blockFirst.includes(deleted),
+        `${file}: and the block-first order lost it too, which is why swapping the two `
+        + 'regexes was never the fix');
+      assert.ok(stripComments(raw).includes(deleted),
+        `${file}: the shared stripper must keep it. A scan asserting this file does NOT `
+        + 'contain something was reading a file with its security check cut out.');
+    }
+  });
+
   it('it still removes what a scan must not see', () => {
     const src = [
       '// this comment says misconfigured and =cmd|calc',
@@ -605,8 +651,14 @@ describe('⛔ the order assertion reports how much of the directory it can judge
 });
 
 describe('⛔ tests/scanFloor.js reports and floors what it is handed', () => {
+  // ⛔ `skippedNames` IS PART OF THE BASE CASE SINCE 2026-12-03, and it had to
+  // become so: `assertScanFloor` now refuses a non-zero skip count with nothing
+  // named (roadmap row 86e, hole 1). Before that it was absent here, which is
+  // how the self-test of the naming mechanism managed never to pass a name in
+  // the shape every other assertion was built on.
   const base = {
     label: 'probe', unit: 'thing', covered: 10, skipped: 2,
+    skippedNames: ['probe_reason_a', 'probe_reason_b'],
     minCovered: 10, minCoveredShare: 0.8, maxSkipped: 2,
   };
   const stub = () => { const seen = []; return { seen, diagnostic: (s) => seen.push(s) }; };
@@ -669,5 +721,95 @@ describe('⛔ tests/scanFloor.js reports and floors what it is handed', () => {
     assert.doesNotThrow(() => assertScanFloor(t,
       { ...base, maxSkipped: null, skipped: 999, minCoveredShare: 0 }));
     assert.match(t.seen[0], /skip ceiling none \(stated\)/);
+  });
+
+  // ── ⛔ THE THREE WAYS THIS MECHANISM DID NOT ENFORCE ITS OWN HEADER ──────
+  //
+  // Roadmap row 86e. Each of the three was measured GREEN before the fix, and
+  // each is the shape `tests/scanFloor.js`'s own header spends paragraphs
+  // condemning. They are asserted here rather than in a new file because this
+  // is where the mechanism's self-test already lives, and splitting it would
+  // give two places to look for "is this behaviour pinned".
+
+  it('⛔ a non-zero skip count with NOTHING NAMED is refused', () => {
+    // ⛔ THE HEADER SAID "a count alone cannot say WHICH statements or WHICH
+    // files stopped being covered" AND NOTHING ENFORCED IT. Measured by
+    // mutation: deleting `skippedNames` from this file's own coverage call left
+    // the whole suite GREEN while the TAP output carried a bare skip count.
+    const { skippedNames, ...unnamed } = base;
+    assert.throws(() => assertScanFloor(stub(), unnamed), /named none of them/);
+    assert.throws(() => assertScanFloor(stub(), { ...base, skippedNames: [] }),
+      /named none of them/);
+
+    // ⛔ ONE NAME PER SKIP IS NOT REQUIRED, and that is deliberate:
+    // tests/sqlColumns.test.js aggregates 89 skips into 4 reason strings, and
+    // demanding 89 would force it to print a page of duplicates or give up
+    // naming anything. Two names for 999 skips is accepted.
+    assert.doesNotThrow(() => assertScanFloor(stub(), {
+      ...base, skipped: 999, maxSkipped: null, minCoveredShare: 0,
+    }));
+
+    // ⛔ AND ZERO SKIPS NEEDS NO NAMES. Requiring them there would be a guard
+    // that fires on a scan with nothing to report, which is how a guard gets
+    // waived.
+    assert.doesNotThrow(() => assertScanFloor(stub(), {
+      ...base, skipped: 0, skippedNames: [], maxSkipped: 0,
+    }));
+
+    // ⛔ THE BOUNDS STILL OWN THE MESSAGE when both are wrong — see the
+    // ordering note in tests/scanFloor.js. A coverage regression is the fact to
+    // report; unnamed skips are a standing contract gap in the caller.
+    assert.throws(() => assertScanFloor(stub(), { ...unnamed, covered: 9 }),
+      /down from a measured floor of 10/);
+  });
+
+  it('⛔ `minCovered: 0` is refused — a floor of zero is not a floor', () => {
+    // ⛔ IT WAS ACCEPTED, which reinstates exactly the vacuous state the
+    // mechanism's first section is named after: with minCovered 0 and a share
+    // floor of 0, a scan judging NOTHING passes.
+    assert.throws(() => assertScanFloor(stub(), { ...base, minCovered: 0 }),
+      /minCovered must be at least 1/);
+    assert.throws(() => assertScanFloor(stub(), { ...base, minCovered: -5 }),
+      /minCovered must be at least 1/);
+    // Proof that it was vacuous rather than merely untidy: under a zero floor
+    // AND a zero share floor, a scan that judged nothing at all passed.
+    assert.throws(() => assertScanFloor(stub(), {
+      ...base, covered: 0, skipped: 0, skippedNames: [],
+      minCovered: 0, minCoveredShare: 0, maxSkipped: null,
+    }), /minCovered must be at least 1/);
+    // ⛔ A SHARE FLOOR OF 0 IS STILL ALLOWED, because with minCovered >= 1 the
+    // absolute count is doing real work and the tests above need to isolate one
+    // bound at a time. An IMPOSSIBLE share floor is refused instead: above 1 it
+    // fails every run, and a guard that cries wolf gets waived.
+    assert.doesNotThrow(() => assertScanFloor(stub(), { ...base, minCoveredShare: 0 }));
+    assert.throws(() => assertScanFloor(stub(), { ...base, minCoveredShare: 1.5 }),
+      /fraction in \[0, 1\]/);
+  });
+
+  it('⛔ `skippedNames` as a STRING is refused, not iterated per character', () => {
+    // ⛔ `for (const n of 'unknown_table')` YIELDS THIRTEEN NAMES. The report
+    // then printed thirteen one-letter skip lines, which reads as a long list of
+    // findings nobody can act on — and strings and arrays are both iterable, so
+    // `for...of` cannot tell which the caller meant.
+    assert.throws(() => assertScanFloor(stub(), { ...base, skippedNames: 'unknown_table' }),
+      /skippedNames must be an ARRAY/);
+    assert.throws(() => assertScanFloor(stub(), { ...base, skippedNames: [1, 2] }),
+      /every skipped name must be a string/);
+
+    // The outcome, not the mechanism: a correct array prints one line per name.
+    const t = stub();
+    assertScanFloor(t, { ...base, skippedNames: ['alpha', 'beta'] });
+    const nameLines = t.seen.filter((l) => l.includes('SKIPPED:'));
+    assert.equal(nameLines.length, 2, 'two names, two lines — not ten letters');
+  });
+
+  it('⛔ a count that is not a count is refused', () => {
+    // ⛔ A NEGATIVE `skipped` MAKES `total` SMALLER THAN `covered`, so the
+    // report claimed a share ABOVE 100% — measured: covered 10, skipped -5
+    // printed "200.0% covered" and cleared every bound.
+    assert.throws(() => assertScanFloor(stub(), { ...base, skipped: -5, maxSkipped: null }),
+      /skipped must be a non-negative integer/);
+    assert.throws(() => assertScanFloor(stub(), { ...base, covered: 10.5 }),
+      /covered must be a non-negative integer/);
   });
 });

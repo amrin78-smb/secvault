@@ -83,6 +83,47 @@
 // is the shape of guard this repo has repeatedly watched pass over an inverted
 // one. `tests/stripOrder.test.js` drives this function with a stub `t`, reads
 // the lines back, and goes RED when the print is removed.
+//
+// ── ⛔ THREE WAYS THIS MECHANISM DID NOT ENFORCE ITS OWN HEADER ────────────
+//
+// Found 2026-12-03 (roadmap row 86e). Every one of them is the shape the header
+// above spends forty lines condemning, inside the mechanism written to end it.
+//
+// ⛔ 1. `skippedNames` WAS OPTIONAL AND UNASSERTED, so a caller could report
+// "89 SKIPPED" and name NONE of them and this function said nothing. The header
+// four paragraphs up: "The naming is not decoration: a count alone cannot say
+// WHICH statements or WHICH files stopped being covered." That was a statement
+// about the caller with nothing behind it — a requirement in prose, which is
+// this repo's guard-that-cannot-fire pattern. Measured by mutation: deleting
+// `skippedNames` from `tests/stripOrder.test.js`'s call left the suite GREEN,
+// and the TAP output then carried a skip count over an unnamed set.
+// **A non-zero skip count now REQUIRES at least one name.** Not one name PER
+// skip: `tests/sqlColumns.test.js` legitimately aggregates 89 skips into 4
+// reason lines, and demanding 89 strings would force it to print a page of
+// duplicates or stop naming anything.
+//
+// ⛔ 2. `minCovered: 0` WAS ACCEPTED, which reinstates exactly the vacuous state
+// this file exists to refuse — "a conservative scanner with no floor can skip
+// 100% of its subject and still pass" is the title of its own first section, and
+// a floor of zero IS no floor. It is refused now, and so is a share floor above
+// 1, which no scan can ever satisfy and would fail every run until someone
+// waived the whole guard. A share floor of **0 is still allowed**, because with
+// `minCovered >= 1` enforced the absolute count is doing real work;
+// `tests/stripOrder.test.js` passes `minCoveredShare: 0` deliberately to isolate
+// one bound under test.
+//
+// ⛔ 3. A `skippedNames` PASSED AS A STRING WAS ITERATED PER CHARACTER. `for
+// (const n of 'abcd')` yields four names, so `skippedNames: 'unknown_table'`
+// printed THIRTEEN skip lines of one letter each and the report read as a long
+// list of findings nobody could act on. Strings are iterable and arrays are
+// iterable, and `for...of` cannot tell the caller which one they meant — so the
+// type is checked rather than trusted.
+//
+// ⛔ THE BOUNDS ARE ASSERTED BEFORE THE NAMING, DELIBERATELY. A failed bound is
+// a MEASURED REGRESSION — something stopped being covered — while unnamed skips
+// are a standing contract gap in the caller. When both are wrong the regression
+// is the one to report first, and the naming complaint is still printed on the
+// next run.
 
 const assert = require('node:assert/strict');
 
@@ -97,8 +138,10 @@ const assert = require('node:assert/strict');
  * @param {string}   o.unit             what is being counted ('SQL statement')
  * @param {number}   o.covered          subjects the scan actually judged
  * @param {number}   o.skipped          subjects it declined to judge
- * @param {string[]} [o.skippedNames]   named, because a count cannot say which
- * @param {number}   o.minCovered       measured floor on the absolute count
+ * @param {string[]} [o.skippedNames]   named, because a count cannot say which.
+ *   REQUIRED (non-empty, and an array of strings) whenever `skipped > 0`.
+ * @param {number}   o.minCovered       measured floor on the absolute count,
+ *   at least 1 — see hole 2 in the header for why 0 is refused
  * @param {number}   o.minCoveredShare  measured floor on covered/(total)
  * @param {number|null} o.maxSkipped     measured ceiling on the skip count, or an
  *   explicit `null` to state that this scan's subject grows with skips it cannot
@@ -120,6 +163,38 @@ function assertScanFloor(t, o) {
 
   for (const [k, v] of Object.entries({ covered, skipped, minCovered, minCoveredShare })) {
     assert.ok(Number.isFinite(v), `${label}: ${k} must be a finite number, got ${v}`);
+  }
+
+  // ⛔ COUNTS ARE WHOLE AND NON-NEGATIVE. `Number.isFinite` admits -5 and 1.5.
+  // A negative `skipped` makes `total` smaller than `covered` and so reports a
+  // share ABOVE 100%, and a fractional count clears every bound below while
+  // describing nothing countable. A count that is not a count is a malformed
+  // call, not a measurement.
+  for (const [k, v] of Object.entries({ covered, skipped })) {
+    assert.ok(Number.isInteger(v) && v >= 0,
+      `${label}: ${k} must be a non-negative integer, got ${v}`);
+  }
+
+  // ⛔ HOLE 2 (see the header): a floor of 0 is no floor, and it reinstates the
+  // vacuous pass this whole mechanism exists to refuse.
+  assert.ok(minCovered >= 1,
+    `${label}: minCovered must be at least 1, got ${minCovered}. A floor of 0 is `
+    + 'not a floor — it is the state this mechanism exists to refuse, where a scan '
+    + 'can skip 100% of its subject and still pass. Measure what the scan actually '
+    + 'judges on a clean tree and put THAT number here.');
+  assert.ok(minCoveredShare >= 0 && minCoveredShare <= 1,
+    `${label}: minCoveredShare is a fraction in [0, 1], got ${minCoveredShare}. `
+    + 'Above 1 it can never be satisfied, which fails every run until somebody '
+    + 'waives the guard entirely.');
+
+  // ⛔ HOLE 3 (see the header): a string is iterable, so `for...of` over
+  // `skippedNames: 'unknown_table'` prints thirteen one-letter "names".
+  assert.ok(Array.isArray(skippedNames),
+    `${label}: skippedNames must be an ARRAY of strings, got ${typeof skippedNames}. `
+    + 'A bare string is iterable, so it would be reported one character per skip.');
+  for (const nm of skippedNames) {
+    assert.equal(typeof nm, 'string',
+      `${label}: every skipped name must be a string, got ${typeof nm}`);
   }
 
   const total = covered + skipped;
@@ -160,6 +235,19 @@ function assertScanFloor(t, o) {
       + 'Something new arrived that this scan cannot judge, so it is being tolerated by '
       + 'accident rather than by design — the state the guard was written to end. Bring it '
       + 'inside the scan, or raise the ceiling in the SAME commit with the reason.');
+  }
+
+  // ⛔ HOLE 1 (see the header): a skip count with nothing named. Asserted LAST
+  // so a genuine coverage regression above owns the failure message; see the
+  // ordering note in the header.
+  if (skipped > 0) {
+    assert.ok(skippedNames.length > 0,
+      `${label} skipped ${skipped} ${unit}(s) and named none of them. A count alone `
+      + 'cannot say WHICH subjects stopped being covered, which is the whole reason this '
+      + 'mechanism prints names — and it is the difference between a reader being able to '
+      + 'check the residual and having to take the classifier\'s word for it. Pass '
+      + 'skippedNames; aggregated reason strings are fine and are what '
+      + 'tests/sqlColumns.test.js does, one name per skip is not required.');
   }
 
   return { covered, skipped, total, share, lines };

@@ -1267,6 +1267,38 @@ mutations you thought of; it says nothing about the assertion you never wrote.**
 
 ---
 
+## Row 88 — `tests/dataDirAcl.test.js` can be satisfied by prose (opened 2026-12-03)
+
+Found while closing row 86d, measured, and **deliberately not fixed in that
+commit**. It is the only `ps: true` caller of `tests/stripComments.js`, and the
+`ps` path is **whole-line only** — the same narrowness row 79 fixed for SQL and
+row 86d has now fixed for JS. So a TRAILING `# …` comment's prose can satisfy one
+of that test's POSITIVE assertions (`'/inheritance:r'`, `EXPLICIT ACEs`,
+`/remove:g`), which is the trap `tests/emptyState.test.js` and
+`tests/deviceScopeCoverage.test.js` both already record in their own histories.
+
+⛔ **LATENT, AND THAT IS MEASURED, NOT ASSUMED.** Across all eight
+`installer/*.ps1`: 2,220 comment ranges, of which **exactly three are trailing** —
+two in `Backup-SecVault.ps1`, one in `Restore-SecVault.ps1`. This test scans
+`SecVault-Acl.ps1`, `Install-SecVault.ps1` and `Update-SecVault.ps1`, **none of
+which has a trailing comment at all**, and none of its asserted strings appears in
+those three. Re-confirmed independently 2026-12-03: 0 / 0 / 0.
+
+⛔ **THE FIX IS TO RE-POINT IT AT THE NEW `psInline`, IN ITS OWN COMMIT, WITH EVERY
+ASSERTION RE-VERIFIED — AND THAT NEEDS A WINDOWS RUN.** `ps`'s output is the exact
+text those assertions were measured against, and this guard protects the ACL on the
+directory holding `CREDENTIAL_KEY`, which decrypts every row of
+`device_credentials`. CLAUDE.md's own rule is that `pwsh` 7 on the Linux dev box is
+NOT authoritative for PowerShell 5.1 and the real run happens on the Windows
+staging server, so this cannot be closed from here. Weakening a guard over
+`CREDENTIAL_KEY` to accommodate a refactor is the wrong trade; so is leaving the
+narrowness unrecorded.
+
+⛔ `psInline` therefore ships **with a direct behavioural test and no caller** — the
+same shape `stripOrder.test.js` uses to drive `usesSharedStripper` against synthetic
+source. It is string- and here-string-aware rather than a wider `#` regex, because
+a wider regex would delete `$v.IndexOf('#')` out of an installer script.
+
 ## Row 87 — two delete-path findings the row 86 work turned up (opened 2026-12-03)
 
 Neither is in row 86. Both were found while closing 86f, both are in a DELETE
@@ -1314,8 +1346,9 @@ six defects (see `.ai-codex/lib.md`, v2.244.1). These were measured, confirmed,
 and deliberately left — each needs work beyond a bug fix, and leaving them
 recorded is the point.
 
-⛔ **STATUS, 2026-12-03 (v2.244.2): a, f, g, h, i CLOSED; j CLOSED EXCEPT ONE
-SUB-ITEM; b, c, d, e STILL OPEN.** Closed by behaviour, not by source scan, each
+⛔ **STATUS, 2026-12-03: a, d, e, f, g, h, i CLOSED (v2.244.2 for the product
+half, a test-only follow-up for d and e); j CLOSED EXCEPT ONE SUB-ITEM; ONLY b AND
+c REMAIN, and both need a production change rather than a guard.** Closed by behaviour, not by source scan, each
 mutation-verified — including the two that survived first time and were acted on
 rather than waived (a file-granularity scan matching a page's own render copy of
 `canSeeDevice`; a `height:0` with no unit, which React emits for a zero-valued
@@ -1367,7 +1400,31 @@ matched at ingest — the watchlist inert with every surface green, which is the
 shape this feature's whole design is written against. It needs a row in
 `syslog_ingest_stats` or `syslog_listener_state` and a read on the surface.
 
-**d. ⚠ STILL OPEN — `tests/stripComments.js`'s line pass deletes real code**, and its header
+**d. ✅ CLOSED 2026-12-03 — `tests/stripComments.js`'s line pass deletes real code**
+⛔ **MEASURED BEFORE AND AFTER: 3,564 characters of real code deleted across 63 of
+909 files, now 0 across 0.** The three named controls, with the exact text the old
+stripper ate: `lib/returnPath.js:51` lost `//') || v.startsWith('/\\')) return '/';`
+— the open-redirect guard's BODY; `lib/savedViews.js:38` lost
+`//') || v.includes(':')) return null;`; `lib/consoleUrl.js:89` lost `//.test(raw)) {`.
+⛔ **In all three the guarded code IS the string `'//'`**, so such a guard's own
+source is indistinguishable from a comment to a regex that does not track strings —
+which is why this class of guard is the one it damages. ⛔ **A SECOND, DIFFERENTLY
+SHAPED VICTIM nobody had named**: `lib/reports/vulnerabilityPosture.js` tags its four
+queries with SQL markers INSIDE template literals (`/* vp:devices */` and three more),
+which are real code to any JS parser and to any scan that looks a query up by its
+marker; the BLOCK regex deleted all four, and `scripts/dbCheck.js` lost 186 characters
+of its own nested-block-comment parser the same way. ⛔ **NO GUARD'S VERDICT MOVED**,
+measured rather than assumed: all 63 dependents were run under both strippers and
+996 TAP lines diffed, with the only difference being the new control test, which
+correctly fails under the old one. So the over-stripping was latent in all 63 — the
+same conclusion the old header reached for the block-first order, now extended to the
+line pass. ⛔ **The replacement is a state-tracking lexer validated against TWO
+vendored parsers** (`next/dist/compiled/babel/parser`, JSX-capable, 909/909 repo files;
+`next/dist/compiled/acorn`, 658/909, no JSX) — no devDependency — with parity proven
+over 10,154 node_modules files and 13,108 mutated repo variants. Cost 30 ms → 152 ms
+over the whole repo, recorded in the header so nobody optimises it back.
+⛔ **The false sentence is corrected**: the old header claimed the residual hazard
+"OVER-scans … never a false pass", and THAT SENTENCE IS WHY NOBODY CHECKED., and its header
 claims the only residual hazard is over-scanning, "never a false pass". Measured
 over the repo against `acorn`'s true comment ranges, it eats the open-redirect
 guard in `lib/returnPath.js`, the `//`-rejection in `lib/savedViews.js` and the
@@ -1379,7 +1436,7 @@ most of them make, removed code is a FALSE PASS. Needs a state-tracking scanner
 refusal on any line it cannot classify. The PowerShell half has the same
 whole-line-only narrowness row 79 fixed for SQL.
 
-**e. ⚠ STILL OPEN — `tests/scanFloor.js` does not enforce its own header.** It asserts nothing
+**e. ✅ CLOSED 2026-12-03 — `tests/scanFloor.js` does not enforce its own header.** It asserts nothing
 about `skippedNames`, so dropping the naming loop is GREEN; it accepts
 `minCovered: 0`, which reinstates the vacuous state the header condemns; and a
 `skippedNames` passed as a string is iterated per character and reported as four
