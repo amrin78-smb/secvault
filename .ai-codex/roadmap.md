@@ -1305,7 +1305,9 @@ Neither is in row 86. Both were found while closing 86f, both are in a DELETE
 path, and neither was fixed, because each is a production change to irreversible
 code rather than the guard the sweep was adding.
 
-**a. `app/(dashboard)/devices/page.js`'s `deleteDeviceAction` still runs
+⛔ **STATUS, 2026-12-03: a CLOSED (v2.244.3); b STILL OPEN and it gates `cidr`.**
+
+**a. ✅ CLOSED v2.244.3 — `app/(dashboard)/devices/page.js`'s `deleteDeviceAction` ran
 `DELETE FROM devices` INLINE**, bypassing the staged engine that exists precisely
 because that statement cannot succeed on a device with syslog history. CLAUDE.md
 records the measurement: 2026-09-09, deleting a device with history rewrote
@@ -1320,6 +1322,40 @@ action cannot delete any firewall that has ever sent syslog, and the operator se
 a four-minute hang, a stalled collector and a foreign-key error. Fix is to enqueue
 a `device_delete` job as the other page now does; left out of v2.244.2 deliberately
 rather than widening a security change into a delete-path rewrite.
+⛔ **FIXED BY ENQUEUEING, AND VERIFIED BY DOING IT RATHER THAN BY READING IT.** Driven in a real
+browser against the local `secvault_mock` fleet (8 devices, server on 3099, no engine worker
+running so the queued job could not execute): pressing Delete on **MOCK-FGT-Branch-01, which holds
+2,029 `syslog_events` rows** — i.e. exactly the shape the old statement could never finish — queued
+`device_delete` with `requested_by` taken from the SESSION and `detail` naming the firewall resolved
+server-side, redirected to `/devices/dfe75860…?tab=manage&deleteJob=…`, and the Manage tab rendered
+*"Delete queued · Waiting for the engine worker"* with the second Delete already reading
+*"Delete in progress…"*. Measured afterwards: the device still present, **all 2,029 syslog rows
+intact**, `progress_current`/`progress_total` **NULL rather than 0**. A second submit returned the
+SAME job id and left `background_jobs` at one row, so the partial unique index did the deduplication
+rather than a racy app-level read.
+⛔ **THE REDIRECT TARGET IS PART OF THE FIX, NOT A DETAIL.** Nothing is deleted in the request any
+more, so returning to a list where the row is unchanged reads as *"the delete did nothing"* — which
+is the misreading that produced the 2026-09-09 double-click in the first place. It lands on the
+Manage tab because the job panel, the progress counts and the `deleteError` channel are already
+there; no second job surface was built on the fleet list.
+⛔ **TWO NEW OUTCOMES, BECAUSE THE NEW TARGET CREATED THEM.** The device is now re-resolved
+server-side after the scope guards — not for security, which the guards already did, but because an
+id naming nothing would send the operator to a page that cannot render. `delete_gone` (the row
+vanished between render and submit) is **info-toned, not a failure**: the firewall is absent, which
+is what was asked for, and the only thing worth saying is that this click queued no job.
+`delete_lookup_failed` is warn-toned and worded apart from the scope refusals — those name an access
+problem the operator can fix, this one says SecVault failed and to retry.
+⛔ **THE SCOPE GUARDS WERE NOT TOUCHED**, and that was re-proven on the new shape: with the
+mechanism changed from inline DELETE to enqueue, `tests/deviceScopeEnforcement.test.js`'s DERIVED
+scan still classifies the file (now via `ENQUEUE_DELETE`), and dropping either
+`scopesEmptiedByDeviceDeletion` or the `canSeeDevice` re-check from the action goes **RED** (2 and 1
+failures). That is the derivation earning its keep — the hardcoded list it replaced named this file
+*as an inline DELETE* and would have lost it the moment it stopped being one.
+⛔ **AND THE WRONG COMMENT IS CORRECTED IN PLACE RATHER THAN DELETED.** The page's NOTE block said
+delete was "a single fast DB delete, not a network call to a firewall", which is why three months of
+readers left it alone; the sibling page had already corrected the same sentence with the same
+measurement. Gates: 9,630/9,630 `npm test`, clean `npm run build`, **41/41 pages** in the local
+smoke sweep.
 
 **b. The `indicator_hits` fold inside `runDeviceDeleteJob` is a SINGLE UNBOUNDED
 STATEMENT, and the comment above it says otherwise.** Row 86j recorded the

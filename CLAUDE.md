@@ -3350,8 +3350,10 @@ LAST firewall in an account's scope does not narrow that account to nothing — 
 remaining firewall, with no error and nothing on screen. An administrator retiring one device would
 have granted an outside contractor the rest of the estate. ⛔ `ON DELETE RESTRICT` is NOT the fix: it
 fails an ordinary deletion with a foreign-key error naming an internal table. The guard is
-`scopesEmptiedByDeviceDeletion()`, called by BOTH delete paths (the API route and the `/devices`
-Server Action, which does its own `DELETE`); it REFUSES and names the accounts rather than repairing
+`scopesEmptiedByDeviceDeletion()`, called by every delete path — ⛔ **and this read "BOTH delete
+paths (the API route and the `/devices` Server Action, which does its own `DELETE`)" until v2.244.3,
+by which point there were THREE and the only one still deleting inline was the executor.** It
+REFUSES and names the accounts rather than repairing
 a scope it cannot guess, and it **THROWS rather than returning `[]`** on a failed read, because
 `[]` here means "go ahead". Only the EMPTYING case is refused — shrinking three firewalls to two is
 correct.
@@ -3386,6 +3388,23 @@ slips through, and an `if (false)` neutralisation of the page's own refusal bran
 every available guard, because a Server Action cannot be required into `npm test` and the smoke
 sweep has no scoped account to sign in as. The VERDICT is behaviourally tested; the page's branch is
 source-order only, and the test says so rather than implying coverage it lacks.
+
+⛔ **AND THE FLEET-LIST ACTION WAS STILL DELETING INLINE UNTIL v2.244.3 — THREE MONTHS AFTER THE
+ENGINE BUILT TO REPLACE IT SHIPPED (v2.94.0), AND ONE RELEASE AFTER THE SCOPE WORK ABOVE TOUCHED
+THE SAME FUNCTION.** The two defects look unrelated — one is authorisation, one is a `pool.query` —
+so migrating `/devices/[id]` and leaving `/devices` alone read as a deliberately narrow change.
+⛔ **WHAT KEPT IT ALIVE WAS A COMMENT.** The fleet page's own NOTE block said delete was "a single
+fast DB delete, not a network call to a firewall", so each reader concluded there was nothing to
+move; the identical sentence one file over had ALREADY been corrected, with the measurement, when
+`/devices/[id]` was migrated. On production this action therefore could not delete ANY firewall that
+had ever sent syslog — four minutes of hang, a stalled collector, then a 23505 — and the operator's
+only clue was that it kept failing. ⛔ **`DELETE FROM devices` NOW EXISTS IN EXACTLY ONE PLACE**
+(`lib/engines/deviceDeletion.js`), which is also why
+`tests/deviceScopeEnforcement.test.js` asserts that BOTH its shapes are still represented: with the
+last inline caller gone from `app/`, an `INLINE_DELETE` that silently stopped matching anything
+would leave half its derivation dead and nothing would say so. ⛔ **A WRONG COMMENT OUTLIVES THE
+CODE IT DESCRIBES**, so it is corrected in place rather than deleted — the same call the sibling
+page made about the same sentence.
 
 ⛔ **AN ACCOUNT THAT CAN MANAGE USERS MAY NOT BE SCOPED (v2.174.0).** `/api/users/[id]/device-scope`
 is itself a `blocked` surface, so a Super Admin who scoped themselves — or scoped the last other one

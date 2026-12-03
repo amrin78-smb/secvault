@@ -11,6 +11,7 @@ import {
 } from '../../../lib/deviceScope';
 import { authOptions } from '../../api/auth/[...nextauth]/route';
 import { isAdmin } from '../../../lib/rbac';
+import { enqueueJob } from '../../../lib/engines/backgroundJobs';
 import { pool } from '../../../lib/db';
 import Table from '../../../components/ui/Table';
 import Badge from '../../../components/ui/Badge';
@@ -48,9 +49,19 @@ export const dynamic = 'force-dynamic';
 //     fields can only be changed via the PUT API directly, not from this UI) --
 //     the link was dead/misleading, not a real affordance.
 //   - Delete -> still a plain <Link href="?confirmDelete=<id>"> query-param flip
-//     + the shared Modal component + a Confirm <form> Server Action -- a single
-//     fast DB delete, not a network call to a firewall, so the blocking-
-//     navigation cost that motivated the above change doesn't apply to it.
+//     + the shared Modal component + a Confirm <form> Server Action, which now
+//     only ENQUEUES. ⛔ The sentence that used to sit here -- "a single fast DB
+//     delete, not a network call to a firewall, so the blocking-navigation cost
+//     doesn't apply to it" -- was FACTUALLY WRONG, and is corrected rather than
+//     deleted because believing it is why this path kept its inline DELETE for
+//     three months after the detail page gave its own up. Measured live
+//     2026-09-09: deleting a device with syslog history rewrote 3,352,437
+//     `syslog_events` rows across 47 GB of partitions, took four minutes,
+//     blocked log ingestion throughout (the collector needs a KEY SHARE lock on
+//     the very `devices` row the delete holds exclusively) and then FAILED with
+//     a 23505 it could never avoid. lib/engines/deviceDeletion.js does the work
+//     in the engine worker, in small committed batches, and is the ONLY place
+//     `DELETE FROM devices` is now issued.
 // ────────────────────────────────────────────────────────────────────────
 
 async function deleteDeviceAction(formData) {
@@ -74,14 +85,18 @@ async function deleteDeviceAction(formData) {
   // refuses. Same shape as the saved-views rule: what does the security work is
   // that the identity comes from the SESSION and the target is re-checked
   // server-side, never that the form was rendered with the right value.
-  const session2 = await getServerSession(authOptions);
-  const scope = await loadScopeForSession(session2, pool);
+  const scope = await loadScopeForSession(session, pool);
   if (!canSeeDevice(scope, id)) {
     redirect('/devices?error=forbidden');
   }
 
-  // ⛔ THE SAME GUARD THE API ROUTE APPLIES, because this path does its own
-  // DELETE rather than calling that route. `user_device_scopes.device_id` is ON
+  // ⛔ THE SAME GUARD THE API ROUTE APPLIES, because this path reaches the
+  // engine directly rather than calling that route. (It used to say "because
+  // this path does its own DELETE", which stopped being true when the inline
+  // DELETE became an enqueue -- the guard is still needed for the same reason,
+  // and BOTH ends check: a scope granted between the enqueue and the worker's
+  // tick is invisible to this answer, which is why deviceDeletion.js re-asks at
+  // stage 0.) `user_device_scopes.device_id` is ON
   // DELETE CASCADE and zero rows means UNSCOPED, so removing the last firewall
   // in an account's scope hands that account the whole fleet. One shared helper
   // rather than a second copy of the query: two implementations of "would this
@@ -100,9 +115,68 @@ async function deleteDeviceAction(formData) {
     redirect(`/devices?error=scope_last_device&accounts=${encodeURIComponent(emptied.join(', '))}`);
   }
 
-  await pool.query('DELETE FROM devices WHERE id = $1', [id]);
+  // ⛔ RESOLVED SERVER-SIDE, AND NOT FOR SECURITY -- the two guards above
+  // already did that work. It is here because the redirect below now lands on
+  // the DEVICE, so an id naming nothing would send the operator to a page that
+  // cannot render, and because the job's `detail` should name the firewall the
+  // way the DELETE route's does rather than echo a name out of the form body.
+  //
+  // ⛔ NO redirect() INSIDE THE try. next/navigation signals a redirect by
+  // THROWING, so a redirect in the try body lands in this catch and would be
+  // reported as a failed lookup -- or, worse, fall through to the enqueue. The
+  // read is the only thing guarded; the verdict is taken after it.
+  let rows;
+  try {
+    ({ rows } = await pool.query('SELECT name FROM devices WHERE id = $1', [id]));
+  } catch {
+    redirect('/devices?error=delete_lookup_failed');
+  }
+  if (rows.length === 0) {
+    redirect('/devices?error=delete_gone');
+  }
+  const name = rows[0].name;
+
+  // ⛔ ENQUEUE, NEVER DELETE FROM HERE. See the NOTE at the top of this file
+  // for the measurement; `lib/engines/backgroundJobs.js`'s own header carries it
+  // too. Deduplication is the partial unique index uq_background_jobs_live, not
+  // a check here: an app-level "is one already running?" read is racy by
+  // construction, and on 2026-09-09 an operator clicked Delete twice and queued
+  // two doomed deletes. enqueueJob hands back the INCUMBENT job in that case,
+  // which is why `created` is not consulted -- either way there is exactly one
+  // job and the operator is sent to watch it.
+  let jobId = null;
+  let failure = null;
+  try {
+    const { job } = await enqueueJob(pool, {
+      jobType: 'device_delete',
+      deviceId: id,
+      requestedBy: (session && session.user && (session.user.name || session.user.email)) || null,
+      detail: `Queued: delete ${name}`,
+    });
+    jobId = job ? job.id : null;
+    if (!jobId) {
+      failure = 'Could not queue the delete, and could not find an existing one. Nothing was deleted.';
+    }
+  } catch (err) {
+    failure =
+      err && err.code === '42P01'
+        ? 'The background job queue (background_jobs) does not exist on this server yet — run lib/migrate.js. Nothing was deleted.'
+        : `Could not queue the delete: ${err.message}`;
+  }
+
   revalidatePath('/devices');
-  redirect('/devices');
+
+  // ⛔ LAND ON THE DEVICE, NOT BACK ON THIS LIST. Nothing has been deleted
+  // yet, and the firewall is still in the inventory -- returning to a list where
+  // its row is unchanged reads as "the delete did nothing", which is the exact
+  // misreading that produced the double-click above. The Manage tab already
+  // renders the job panel, the progress counts and the `deleteError` channel
+  // under its own "Delete not queued" heading, so this reuses the one truthful
+  // surface rather than growing a second one here.
+  if (failure) {
+    redirect(`/devices/${id}?tab=manage&deleteError=${encodeURIComponent(failure)}`);
+  }
+  redirect(`/devices/${id}?tab=manage&deleteJob=${jobId}`);
 }
 
 function formatDateTime(value) {
@@ -441,6 +515,43 @@ export default async function DevicesPage({ searchParams }) {
         </div>
       )}
 
+      {/* ⛔ "Already gone" is NOT a failure and is not toned as one. The
+          firewall is absent, which is what the operator asked for; the only
+          thing worth saying is that THIS click queued nothing, so nobody waits
+          for a job that does not exist. */}
+      {searchParams?.error === 'delete_gone' && (
+        <div
+          style={{
+            padding: '10px 14px',
+            borderRadius: 'var(--radius-sm)',
+            background: 'var(--tint-info)',
+            color: 'var(--tint-info-fg)',
+            fontSize: 'var(--text-base)',
+          }}
+        >
+          Nothing was queued — that firewall is no longer in the inventory. It was most likely
+          deleted already, in another tab or by another operator.
+        </div>
+      )}
+
+      {/* ⛔ A READ WE COULD NOT TAKE IS ITS OWN OUTCOME, never folded into the
+          scope refusals above: those name an access problem the operator can
+          fix, this one says SecVault failed and the next step is to retry. */}
+      {searchParams?.error === 'delete_lookup_failed' && (
+        <div
+          style={{
+            padding: '10px 14px',
+            borderRadius: 'var(--radius-sm)',
+            background: 'var(--tint-warn)',
+            color: 'var(--tint-warn-fg)',
+            fontSize: 'var(--text-base)',
+          }}
+        >
+          Nothing was queued. SecVault could not read that firewall&apos;s record, and a deletion
+          cannot be undone. Try again; if it keeps happening, report it.
+        </div>
+      )}
+
       {/* ⛔ SEVEN STAT TILES BECAME A ONE-ROW STRIP. The tiles wrapped 6+1 at
           1440 and pushed the firewall table to roughly y=760 — one visible row
           on a 900px viewport, on the page whose job is listing firewalls. No
@@ -666,6 +777,18 @@ export default async function DevicesPage({ searchParams }) {
               <p style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)' }}>
                 Delete <span style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{confirmDevice.name}</span>?
                 This removes all associated versions, rules, credentials, and CVE assessments.
+              </p>
+              {/* ⛔ THE COPY HAD TO CHANGE WITH THE MECHANISM. Clicking Delete
+                  no longer deletes anything in this request -- it queues a job --
+                  and a modal still promising removal would make the unchanged row
+                  on this list read as a failure. The scale is deliberately NOT
+                  estimated here: estimateDeleteImpact() is a per-device read and
+                  this is a fleet table, so the informed-consent figures live on
+                  the Manage tab this takes the operator to. */}
+              <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
+                The delete runs in the engine worker, not in this page: it is queued immediately and
+                this firewall stays listed until it finishes. Log ingestion keeps running throughout.
+                You will land on its Manage tab, where the job and its progress are shown.
               </p>
               <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                 <form action={deleteDeviceAction}>

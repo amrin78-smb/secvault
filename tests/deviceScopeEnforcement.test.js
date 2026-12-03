@@ -465,7 +465,7 @@ describe('⛔ scopesEmptiedByDeviceDeletion — deleting a firewall can WIDEN ac
   // calls out and tests/deviceScopeCoverage.test.js learned the hard way.
   const KNOWN_DELETE_PATHS = Object.freeze([
     'app/(dashboard)/devices/[id]/page.js', // detail-page Server Action — enqueues (was unguarded)
-    'app/(dashboard)/devices/page.js', // fleet-list Server Action — inline DELETE
+    'app/(dashboard)/devices/page.js', // fleet-list Server Action — enqueues (was the last inline DELETE)
     'app/api/devices/[id]/route.js', // DELETE verb — enqueues
     'lib/engines/deviceDeletion.js', // the executor — the DELETE that fires the CASCADE
   ]);
