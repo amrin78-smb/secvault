@@ -241,6 +241,19 @@ function dataStub() {
     },
     getHitTotals: async () => { record('getHitTotals'); return SCENARIO.hitTotals; },
 
+    // ⛔ THE READ ROW 86c ADDED, defaulting to a HEALTHY, RECENTLY-LOADED
+    // watchlist. Every scenario in this file predates it and is about the list,
+    // the tiles or the sources panel; defaulting it to `never_loaded` would put
+    // a red "nothing is being matched at ingest" banner on all of them, so a
+    // test about the table would be asserting over a page reporting an
+    // unrelated outage. The verdict's own arms are exercised against the pure
+    // function in the row 86c block, where every state including `unknown` can
+    // be reached without a page.
+    getIndicatorIngestState: async () => {
+      record('getIndicatorIngestState');
+      return SCENARIO.ingestState;
+    },
+
     // ⛔ THE FOUR READS v2.243.0 ADDED, AND THEIR DEFAULT IS A MEASURED
     // EMPTY RATHER THAN A FAILED READ. Every scenario in this file predates the
     // charts and is about the list, the tiles or the sources panel; defaulting
@@ -448,6 +461,12 @@ async function renderPage(session, scenario, searchParams, opts) {
     // the thing this file's own gate comment records getting wrong first.
     WRITE_OVERRIDE = opts && opts.write !== undefined ? opts.write : null;
     SCENARIO = {
+      // A watchlist the collector read a minute ago — the ordinary state, and
+      // the one that renders no ingest banner at all.
+      ingestState: {
+        ok: true,
+        row: { state: 'loaded', armed: 3, loaded_at: new Date(Date.now() - 60000).toISOString() },
+      },
       indicators: { ok: true, rows: [], error: null, total: 0, truncated: false,
         limit: 25, offset: 0 },
       hits: { ok: true, rows: [], error: null },
@@ -3028,5 +3047,279 @@ describe('⛔ the hit list says its figures describe the rows listed', () => {
     })));
     assert.match(t, /cut short at 2 rows/);
     assert.match(t, /more recorded matches than are shown/);
+  });
+});
+
+// --------------------------------------------------------------------------
+// ⛔ Is the watchlist armed AT INGEST? (roadmap row 86c)
+// --------------------------------------------------------------------------
+//
+// `services/collector.js` has always tracked `indicatorsLoadedAt`, and its own
+// comment claimed "this is where the distinction is kept" for this surface.
+// It reached LOG LINES ONLY — no reader existed in services/, lib/, app/ or
+// components/ — so a collector that started against an unreachable database
+// matched NOTHING while this page reported every row as armed. The collector
+// skips its whole per-event hook while the index is empty, so the watchlist was
+// inert with every surface green: the shape this feature is written against.
+describe('⛔ the ingest verdict — listed is not the same as armed', () => {
+  const {
+    INGEST_STATES,
+    INGEST_STALE_AFTER_MS,
+    indicatorIngestVerdict,
+  } = require('../lib/engines/indicatorWatchlist');
+
+  const NOW = new Date('2026-12-04T12:00:00Z');
+  const ago = (ms) => new Date(NOW.getTime() - ms).toISOString();
+
+  it('NO ROW is unknown — neither matching nor inert', () => {
+    const v = indicatorIngestVerdict(null, { now: NOW });
+    assert.equal(v.state, INGEST_STATES.UNKNOWN);
+    assert.equal(v.armed, null);
+    // ⛔ TRI-STATE. `false` would claim the watchlist is inert and `true` would
+    // claim it is working; the honest answer is that nobody has said.
+    assert.equal(v.matching, null);
+    assert.match(v.message, /cannot tell/i);
+    assert.match(v.message, /not the same as/i);
+  });
+
+  it('a row whose loaded_at is NULL means NEVER read, and nothing is matched', () => {
+    const v = indicatorIngestVerdict({ state: 'never_loaded', armed: null, loaded_at: null }, { now: NOW });
+    assert.equal(v.state, INGEST_STATES.NEVER_LOADED);
+    assert.equal(v.matching, false);
+    assert.equal(v.armed, null);
+    assert.match(v.message, /NEVER read/);
+  });
+
+  it('⛔ an armed count is NULL until a load succeeded, never 0', () => {
+    // ⛔ THE TRAP THIS COLUMN IS NULLABLE FOR. `Number(null)` is 0 and 0 is
+    // finite, so a bare isFinite guard turns "we have never read the list" into
+    // the confident, actionable, wrong "the watchlist is empty" — the
+    // maxDevices trap, on the one figure this banner exists to qualify.
+    const never = indicatorIngestVerdict({ state: 'never_loaded', armed: 0, loaded_at: null }, { now: NOW });
+    assert.equal(never.armed, null, 'armed must not survive an absent load');
+
+    const loaded = indicatorIngestVerdict(
+      { state: 'loaded', armed: 0, loaded_at: ago(1000) }, { now: NOW }
+    );
+    // ⛔ And the converse: once a load HAS succeeded, 0 is a MEASURED zero and
+    // must be reported as one. Collapsing both to null loses that.
+    assert.equal(loaded.armed, 0);
+    assert.equal(loaded.state, INGEST_STATES.MATCHING);
+  });
+
+  it('a failed REFRESH still matches — only currency is at risk', () => {
+    // ⛔ THE NON-OBVIOUS DIRECTION, asserted because the alarming reading is
+    // the wrong one: refreshIndicators keeps its previous index on a failure
+    // rather than blanking it, so matching continues.
+    const v = indicatorIngestVerdict(
+      { state: 'refresh_failed', armed: 1266, loaded_at: ago(5 * 60 * 1000) }, { now: NOW }
+    );
+    assert.equal(v.state, INGEST_STATES.REFRESH_FAILED);
+    assert.equal(v.matching, true);
+    assert.equal(v.armed, 1266);
+    assert.match(v.message, /still matching/i);
+  });
+
+  it('a load older than the stated window is stale, and still matching', () => {
+    const v = indicatorIngestVerdict(
+      { state: 'loaded', armed: 5, loaded_at: ago(INGEST_STALE_AFTER_MS + 1000) }, { now: NOW }
+    );
+    assert.equal(v.state, INGEST_STATES.STALE);
+    assert.equal(v.matching, true);
+  });
+
+  it('a load just inside the window is matching, and says nothing', () => {
+    const v = indicatorIngestVerdict(
+      { state: 'loaded', armed: 5, loaded_at: ago(INGEST_STALE_AFTER_MS - 1000) }, { now: NOW }
+    );
+    assert.equal(v.state, INGEST_STATES.MATCHING);
+    assert.equal(v.message, null, 'a healthy watchlist renders no banner at all');
+  });
+
+  it('a load stamped in the FUTURE is not stale', () => {
+    // A clock disagreement between the collector host and this one. It cannot
+    // be stale, and inventing a staleness claim from it would be a fabricated
+    // measurement — the same call vpn_sessions makes on a negative duration.
+    const v = indicatorIngestVerdict(
+      { state: 'loaded', armed: 5, loaded_at: new Date(NOW.getTime() + 600000).toISOString() },
+      { now: NOW }
+    );
+    assert.equal(v.state, INGEST_STATES.MATCHING);
+  });
+
+  it('an unparseable loaded_at is NEVER LOADED, not fresh', () => {
+    const v = indicatorIngestVerdict({ state: 'loaded', armed: 5, loaded_at: 'not a date' }, { now: NOW });
+    assert.equal(v.state, INGEST_STATES.NEVER_LOADED);
+    assert.equal(v.armed, null);
+  });
+});
+
+describe('⛔ the ingest-state read fails to {ok:false}, never to a row', () => {
+  const { getIndicatorIngestState } = require('../lib/engines/indicatorWatchlistData');
+
+  it('an unreadable table is our failure, not an absent record', async () => {
+    // ⛔ Returning `{row: null}` here would render as `unknown` — "the collector
+    // has not told us" — when the truth is "we could not ask". Different
+    // sentences, different first steps.
+    const pool = { query: async () => { throw new Error('connection terminated unexpectedly'); } };
+    const out = await getIndicatorIngestState(pool);
+    assert.equal(out.ok, false);
+    assert.equal(out.row, null);
+    assert.match(out.error, /connection terminated/);
+  });
+
+  it('a table that has not been migrated yet is unknown, not a failure', async () => {
+    // A server mid-upgrade has no table and no row, which IS `unknown`. A red
+    // banner on every load for that would be crying wolf.
+    const err = new Error('relation "syslog_indicator_state" does not exist');
+    err.code = '42P01';
+    const pool = { query: async () => { throw err; } };
+    const out = await getIndicatorIngestState(pool);
+    assert.equal(out.ok, true);
+    assert.equal(out.row, null);
+    assert.equal(out.pending, true);
+  });
+
+  it('returns the newest row, ordered by recorded_at then id', async () => {
+    const seen = [];
+    const pool = {
+      query: async (sql) => {
+        seen.push(sql);
+        return { rows: [{ state: 'loaded', armed: 3, loaded_at: '2026-12-04T11:00:00Z' }] };
+      },
+    };
+    const out = await getIndicatorIngestState(pool);
+    assert.equal(out.ok, true);
+    assert.equal(out.row.armed, 3);
+    // ⛔ `id DESC` as the tiebreak: two rows can share recorded_at to the
+    // microsecond on a fast transition, and "newest" has to be deterministic.
+    assert.match(seen[0], /ORDER BY recorded_at DESC, id DESC/);
+    assert.match(seen[0], /LIMIT 1/);
+  });
+});
+
+// --------------------------------------------------------------------------
+// ⛔ The ingest banner RENDERS — asserted by rendering, not by scanning
+// --------------------------------------------------------------------------
+//
+// The verdict's arms are pinned against the pure function above. What that
+// cannot see is whether the page CONSULTS it: this repo has twice watched a
+// source scan pass over an inverted guard, and `getThreatCoverage` was once
+// awaited into a variable no widget referenced. So these render the page.
+describe('⛔ an inert watchlist cannot read as an armed one', () => {
+  const never = { ok: true, row: { state: 'never_loaded', armed: null, loaded_at: null } };
+  const refreshFailed = {
+    ok: true,
+    row: { state: 'refresh_failed', armed: 1266, loaded_at: new Date(Date.now() - 300000).toISOString() },
+  };
+
+  it('says nothing when the collector loaded the list recently', async () => {
+    const t = textOf((await renderPage(ADMIN, {})).markup);
+    assert.doesNotMatch(t, /being matched at ingest/i,
+      'a healthy watchlist must render no ingest banner at all');
+    assert.doesNotMatch(t, /cannot tell whether the collector/i);
+  });
+
+  it('⛔ says so when the collector has NEVER read the list', async () => {
+    const t = textOf((await renderPage(ADMIN, { ingestState: never })).markup);
+    assert.match(t, /NEVER read this watchlist/,
+      'the page must contradict its own "armed" sentence when nothing is matched');
+    assert.match(t, /listed but inert/);
+  });
+
+  it('a failed refresh says currency is at risk, not that matching stopped', async () => {
+    const t = textOf((await renderPage(ADMIN, { ingestState: refreshFailed })).markup);
+    assert.match(t, /still matching against the list it last read/i);
+    // ⛔ It must NOT claim nothing is being matched — the collector keeps its
+    // previous index, and the alarming reading is the wrong one here.
+    assert.doesNotMatch(t, /listed but inert/);
+  });
+
+  it('no record at all is hueless and claims neither state', async () => {
+    const t = textOf((await renderPage(ADMIN, { ingestState: { ok: true, row: null } })).markup);
+    assert.match(t, /cannot tell whether the collector/i);
+    assert.doesNotMatch(t, /listed but inert/);
+  });
+
+  it('⛔ our own failed read is its own sentence, not "unknown"', async () => {
+    const t = textOf((await renderPage(ADMIN, {
+      ingestState: { ok: false, row: null, error: 'connection terminated' },
+    })).markup);
+    assert.match(t, /could not read whether the collector/i);
+    // "the collector has not told us" and "we could not ask" send a reader to
+    // different places, so the two sentences may not be the same one.
+    assert.doesNotMatch(t, /cannot tell whether the collector has loaded/i);
+  });
+
+  it('⛔ the banner is never behind a <details>', async () => {
+    // v2.244.0's rule: a failure, gap or absence claim is always rendered, not
+    // one click away. A caveat nobody opens is a caveat nobody reads.
+    const { markup } = await renderPage(ADMIN, { ingestState: never });
+    const m = String(markup);
+    const at = m.indexOf('NEVER read this watchlist');
+    assert.ok(at > 0, 'the sentence rendered');
+    const before = m.slice(0, at);
+    const opens = (before.match(/<details/g) || []).length;
+    const closes = (before.match(/<\/details>/g) || []).length;
+    assert.equal(opens, closes, 'the ingest banner must not sit inside a disclosure');
+  });
+
+  it('the read happens on every allowed render', async () => {
+    const { calls } = await renderPage(ADMIN, {});
+    assert.ok(calls.includes('getIndicatorIngestState'),
+      `the page never asked whether the watchlist is armed; it called ${calls.join(', ')}`);
+  });
+});
+
+// ⛔ The guard that IS reachable on the armed count, pinned after a mutation
+// round showed the one beside it could not fire. The column is nullable, so a
+// row can carry a real `loaded_at` and no count — and `Number(null)` is 0.
+describe('⛔ a recorded-but-absent armed count stays absent', () => {
+  const { indicatorIngestVerdict, INGEST_STATES } = require('../lib/engines/indicatorWatchlist');
+
+  it('armed stays NULL when the column is null on a loaded row', () => {
+    const v = indicatorIngestVerdict(
+      { state: 'loaded', armed: null, loaded_at: new Date().toISOString() }, { now: new Date() }
+    );
+    assert.equal(v.state, INGEST_STATES.MATCHING);
+    assert.equal(v.armed, null, '0 here would assert an empty watchlist nobody measured');
+  });
+
+  it('and when the column is missing altogether', () => {
+    const v = indicatorIngestVerdict(
+      { state: 'loaded', loaded_at: new Date().toISOString() }, { now: new Date() }
+    );
+    assert.equal(v.armed, null);
+  });
+});
+
+// ⛔ RESIDUAL, STATED RATHER THAN IMPLIED: `recordIndicatorState` in
+// services/collector.js is NOT behaviourally covered here. That module binds
+// sockets at load — tests/moduleLoad.test.js lists it parse-only — so the write
+// side of this signal is reachable only by making the collector loadable under
+// test, which is roadmap row 86b and a production refactor of the ingest hot
+// path. What IS covered is every arm of the verdict and the page's use of it.
+
+// ⛔ The module never reads the clock, so "how recently" is unanswerable when
+// no moment is handed in — and the tempting degrade (skip the stale branch,
+// fall through to `matching`) would report a month-old load as current.
+describe('⛔ no clock handed in claims neither freshness nor staleness', () => {
+  const { indicatorIngestVerdict, INGEST_STATES } = require('../lib/engines/indicatorWatchlist');
+
+  it('a loaded row with no `now` is unknown, not matching', () => {
+    const v = indicatorIngestVerdict(
+      { state: 'loaded', armed: 7, loaded_at: '2026-01-01T00:00:00Z' }, {}
+    );
+    assert.equal(v.state, INGEST_STATES.UNKNOWN);
+    assert.equal(v.matching, null);
+    assert.equal(v.ageMs, null);
+    // The count it DID record is still reported — that part needed no clock.
+    assert.equal(v.armed, 7);
+  });
+
+  it('but never-loaded needs no clock and still says nothing is matched', () => {
+    const v = indicatorIngestVerdict({ state: 'never_loaded', armed: null, loaded_at: null }, {});
+    assert.equal(v.state, INGEST_STATES.NEVER_LOADED);
+    assert.equal(v.matching, false);
   });
 });

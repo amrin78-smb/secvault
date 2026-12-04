@@ -4750,6 +4750,17 @@ costs nothing (see `gotchas.md`):
 schtasks /create /tn "SecVaultUpdate" /tr "powershell.exe -NonInteractive -ExecutionPolicy Bypass -File \"<repoRoot>\installer\Update-SecVault.ps1\"" /sc once /st 00:00 /f /ru SYSTEM
 schtasks /run /tn "SecVaultUpdate"
 ```
+⛔ **`/st 00:00` IS SAFE EVEN WHEN CREATED LATE IN THE DAY, AND THAT IS MEASURED
+RATHER THAN ASSUMED (2026-12-04).** The obvious worry is that a one-time trigger
+whose time has already passed rolls forward to the NEXT midnight and fires a
+SECOND, unattended deploy hours later. It does not. Probed on production at
+**11:33 local** with a no-op `/tr`: schtasks prints
+`WARNING: Task may not run because /ST is earlier than current time.` and the
+task is created with **`NextRunTime` EMPTY** — the trigger is spent, so only the
+explicit `/run` (or `Start-ScheduledTask`) ever executes it. ⛔ A session
+reasoned the opposite way round first and nearly wrote the inverse warning into
+this file; the probe is two lines and settles it, which is the whole argument for
+measuring a claim before recording it as a rule.
 Returns `{started:true}` immediately. The progress UI polls `GET /api/health` every 2s through a
 `starting → down → back_up` state machine (a probe must be observed failing before success counts
 as "recovered"; 3 consecutive healthy probes required), then compares `current_commit` to declare

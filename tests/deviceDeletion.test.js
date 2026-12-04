@@ -425,11 +425,25 @@ describe('every syslog rollup is covered, and the list cannot silently drift', (
   it('the rollup is DELETED and the hit table is FOLDED, never the other way round', async () => {
     const pool = emptyPool();
     await runDeviceDeleteJob(pool, JOB, { eventPauseMs: 0 });
-    const fold = pool.statements.find((st) =>
-      new RegExp(`UPDATE ${FOLDING_HIT_TABLE}`, 'i').test(st.sql)
-    );
-    assert.ok(fold, `expected a fold statement against ${FOLDING_HIT_TABLE}`);
-    assert.deepEqual(fold.params, [DEVICE]);
+
+    // ⛔ THERE ARE TWO FOLD STATEMENTS SINCE v2.244.4 (roadmap row 87b) and
+    // this test used to `find` the first thing matching `UPDATE indicator_hits`
+    // — which silently became the stage 1b PRE-FOLD, so the assertions below
+    // stopped describing the statement they were written for. Both are named,
+    // and BOTH must carry the merge semantics: either one degraded into a
+    // delete destroys the same evidence.
+    const preFold = pool.statements.find((st) => /^\s*WITH src AS/.test(st.sql));
+    const mopUp = pool.statements.find((st) => /^\s*WITH collided AS/.test(st.sql));
+    assert.ok(preFold, 'expected the bounded stage 1b pre-fold');
+    assert.ok(mopUp, 'expected the stage 3 in-transaction mop-up fold');
+    for (const st of [preFold, mopUp]) {
+      assert.match(st.sql, new RegExp(`UPDATE ${FOLDING_HIT_TABLE}`, 'i'));
+    }
+    // The mop-up is scoped by device alone; the pre-fold also carries its
+    // keyset cursor and its LIMIT, which is what makes it bounded.
+    assert.deepEqual(mopUp.params, [DEVICE]);
+    assert.equal(preFold.params.length, 3, 'device, cursor, batch size');
+    assert.equal(preFold.params[0], DEVICE);
 
     // ⛔ THE REGRESSION THIS EXISTS TO CATCH: somebody "simplifying" the fold
     // into the same DELETE the rollup gets. That would build clean, pass every
@@ -442,18 +456,29 @@ describe('every syslog rollup is covered, and the list cannot silently drift', (
         `${FOLDING_HIT_TABLE} must never be deleted wholesale by device_id — fold it`
       );
     }
-    // It merges rather than overwrites, and matches NULL src_ips.
-    assert.match(fold.sql, /hit_count\s*=\s*t\.hit_count\s*\+\s*s\.hit_count/i);
-    assert.match(fold.sql, /LEAST\(/i);
-    assert.match(fold.sql, /GREATEST\(/i);
-    assert.match(fold.sql, /src_ip\s+IS NOT DISTINCT FROM\s+s\.src_ip/i);
+    // Both merge rather than overwrite, and both match NULL src_ips.
+    for (const st of [preFold, mopUp]) {
+      // ⛔ THE TARGET IS THE ALREADY-UNATTRIBUTED ROW, AND THIS SURVIVED A
+      // MUTATION ROUND UNPINNED on the mop-up. Without it the fold merges this
+      // device's hits into whatever row shares the grain — ANOTHER FIREWALL'S
+      // — which corrupts the evidence of both instead of preserving either.
+      assert.match(st.sql, /t\.device_id IS NULL/);
+      assert.match(st.sql, /hit_count\s*=\s*t\.hit_count\s*\+\s*s\.hit_count/i);
+      assert.match(st.sql, /LEAST\(/i);
+      assert.match(st.sql, /GREATEST\(/i);
+      assert.match(st.sql, /src_ip\s+IS NOT DISTINCT FROM\s+s\.src_ip/i);
+    }
   });
 
   it('folds BEFORE the device row goes, inside the same transaction', async () => {
     const pool = emptyPool();
     await runDeviceDeleteJob(pool, JOB, { eventPauseMs: 0 });
     const sqls = pool.statements.map((st) => st.sql);
-    const foldAt = sqls.findIndex((q) => new RegExp(`UPDATE ${FOLDING_HIT_TABLE}`, 'i').test(q));
+    // ⛔ THE MOP-UP specifically. A bare `UPDATE indicator_hits` match now
+    // finds the stage 1b pre-fold, which runs BEFORE the lock by design — so
+    // the unqualified search inverted this test's meaning rather than failing
+    // it honestly. The pre-fold's own ordering is asserted in the row 87b block.
+    const foldAt = sqls.findIndex((q) => /^\s*WITH collided AS/.test(q));
     const lockAt = sqls.findIndex((q) => /SELECT id FROM devices WHERE id = \$1 FOR UPDATE/i.test(q));
     const delAt = sqls.findIndex((q) => /DELETE FROM devices WHERE id = \$1/i.test(q));
     assert.ok(lockAt >= 0 && foldAt > lockAt, 'the fold must follow the FOR UPDATE lock');
@@ -798,5 +823,161 @@ describe('⛔ the unlink cap is sized against the measured fleet', () => {
       path.join(__dirname, '..', 'lib', 'engines', 'deviceDeletion.js'), 'utf8');
     assert.match(src, /1,127,384,476/, 'the measurement the cap rests on must be stated');
     assert.match(src, /56,370 batches/, 'and the arithmetic that turns it into a cap');
+  });
+});
+
+// --------------------------------------------------------------------------
+// ⛔ Stage 1b — the indicator-hit fold is BOUNDED (roadmap row 87b)
+// --------------------------------------------------------------------------
+//
+// The fold used to be ONE UNBOUNDED STATEMENT inside stage 3's transaction,
+// after the `FOR UPDATE` — so it held the exclusive `devices` row lock, which
+// is the lock the collector needs a FOR KEY SHARE on to insert ANY event for
+// ANY device, for however long the fold took. `DEFAULTS.rollupBatchSize` was
+// 5000 and nothing applied it here; the comment above it CLAIMED this table was
+// in that batch class, which is how it stayed hidden.
+//
+// The bulk is now folded at stage 1b, in bounded batches, before the lock is
+// taken. Stage 3 keeps the fold as its MOP-UP, still unbounded and still in the
+// transaction, because that statement is the guarantee the 23505 cannot happen.
+describe('⛔ the indicator-hit fold is bounded, and stops on rows SCANNED', () => {
+  const { foldIndicatorHits, MIN_UUID } = require('../lib/engines/deviceDeletion');
+
+  const uuidFor = (n) => `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`;
+  const preFold = /^\s*WITH src AS/;
+
+  // A table of `batches` full batches followed by one short one. ⛔ `folded` is
+  // deliberately 0 on every batch: most hit rows do NOT collide, so a loop that
+  // terminated on rows FOLDED would stop after the first batch with the rest of
+  // the table untouched.
+  const foldPool = (fullBatches, { foldedPerBatch = 0, lastScanned = 7, nullCursorAt = null } = {}) => {
+    let seen = 0;
+    return makePool((sql) => {
+      if (!preFold.test(sql)) return { rowCount: 0, rows: [{ n: '0' }] };
+      seen += 1;
+      const isFull = seen <= fullBatches;
+      const scanned = isFull ? 5000 : lastScanned;
+      const maxId = nullCursorAt === seen ? null : uuidFor(seen);
+      return { rowCount: 0, rows: [{ scanned: String(scanned), max_id: maxId, folded: String(foldedPerBatch) }] };
+    });
+  };
+
+  it('keeps going while batches come back FULL even when nothing folds', async () => {
+    // ⛔ THE REGRESSION TEST FOR THE WHOLE SHAPE. deleteRollupRows' own
+    // `n < batchSize` early return, copied here, returns after batch 1.
+    const pool = foldPool(3, { foldedPerBatch: 0 });
+    const out = await foldIndicatorHits(pool, DEVICE, 5000, 100);
+    assert.equal(countMatching(pool, preFold), 4, 'three full batches plus the short one');
+    assert.equal(out.scanned, 15007);
+    assert.equal(out.folded, 0, 'nothing collided, and that is a measured zero');
+  });
+
+  it('folds what collides and reports it apart from what it scanned', async () => {
+    const pool = foldPool(2, { foldedPerBatch: 12, lastScanned: 3 });
+    const out = await foldIndicatorHits(pool, DEVICE, 5000, 100);
+    assert.equal(out.scanned, 10003);
+    assert.equal(out.folded, 36, 'three batches each folding 12');
+  });
+
+  it('an empty first batch ends the loop without advancing a cursor', async () => {
+    const pool = makePool((sql) =>
+      preFold.test(sql)
+        ? { rowCount: 0, rows: [{ scanned: '0', max_id: null, folded: '0' }] }
+        : { rowCount: 0, rows: [{ n: '0' }] }
+    );
+    const out = await foldIndicatorHits(pool, DEVICE, 5000, 100);
+    assert.deepEqual(out, { folded: 0, scanned: 0 });
+    assert.equal(countMatching(pool, preFold), 1);
+  });
+
+  it('the cursor starts at the lowest UUID and advances past each batch', async () => {
+    const pool = foldPool(2);
+    await foldIndicatorHits(pool, DEVICE, 5000, 100);
+    const cursors = pool.statements.filter((s) => preFold.test(s.sql)).map((s) => s.params[1]);
+    assert.deepEqual(cursors, [MIN_UUID, uuidFor(1), uuidFor(2)]);
+    // ⛔ A keyset, not a bare LIMIT: folded rows are deleted and non-colliding
+    // ones are not, so a plain LIMIT would re-read the survivors for ever.
+    assert.match(sqlsOf(pool).find((s) => preFold.test(s)), /id > \$2/);
+  });
+
+  it('a FULL batch that reports no cursor is refused, never re-read', async () => {
+    const pool = foldPool(5, { nullCursorAt: 1 });
+    await assert.rejects(
+      () => foldIndicatorHits(pool, DEVICE, 5000, 100),
+      /no cursor/
+    );
+    assert.equal(countMatching(pool, preFold), 1, 'it stopped rather than spinning');
+  });
+
+  it('the cap throws rather than looping against production', async () => {
+    const pool = foldPool(Infinity);
+    await assert.rejects(
+      () => foldIndicatorHits(pool, DEVICE, 5000, 4),
+      /after 4 iterations/
+    );
+    assert.equal(countMatching(pool, preFold), 4);
+  });
+
+  it('⛔ keeps IS NOT DISTINCT FROM on src_ip, and the full grain', async () => {
+    // src_ip is nullable and the unique key is NULLS NOT DISTINCT, so two NULL
+    // src_ips DO collide — `=` would silently miss exactly the rows this
+    // statement exists to find, which is the half that destroys evidence.
+    const pool = foldPool(0);
+    await foldIndicatorHits(pool, DEVICE, 5000, 100);
+    const sql = sqlsOf(pool).find((s) => preFold.test(s));
+    assert.match(sql, /t\.src_ip IS NOT DISTINCT FROM s\.src_ip/);
+    assert.doesNotMatch(sql, /t\.src_ip\s*=\s*s\.src_ip/);
+    for (const col of ['indicator_id', 'matched_field', 'observed_value', 'hit_date']) {
+      assert.match(sql, new RegExp(`t\\.${col}\\s*=\\s*s\\.${col}`), `grain column ${col}`);
+    }
+    // The target is the already-unattributed row, never another device's.
+    assert.match(sql, /t\.device_id IS NULL/);
+  });
+
+  it('⛔ runs BEFORE the device row is locked', async () => {
+    const pool = emptyPool();
+    await runDeviceDeleteJob(pool, JOB);
+    const fold = firstIndex(pool, preFold);
+    const lock = firstIndex(pool, /FOR UPDATE/i);
+    assert.ok(fold >= 0, 'stage 1b ran');
+    assert.ok(lock >= 0, 'stage 3 ran');
+    assert.ok(fold < lock, `the pre-fold (${fold}) must precede the lock (${lock})`);
+  });
+
+  it('⛔ stage 3 keeps an UNBOUNDED fold inside the transaction', async () => {
+    // A bounded guarantee is not a guarantee. If this ever grows a LIMIT, the
+    // 23505 goes back to being unlikely rather than impossible.
+    const pool = emptyPool();
+    await runDeviceDeleteJob(pool, JOB);
+    const mop = sqlsOf(pool).find((s) => /^\s*WITH collided AS/.test(s));
+    assert.ok(mop, 'the stage 3 mop-up fold is still issued');
+    assert.doesNotMatch(mop, /LIMIT/i, 'the mop-up must stay unbounded');
+    const mopAt = firstIndex(pool, /^\s*WITH collided AS/);
+    assert.ok(firstIndex(pool, /FOR UPDATE/i) < mopAt, 'and still after the lock');
+  });
+
+  it('⛔ "folded none" and "never got there" are different in the summary', () => {
+    assert.match(describeSummary({ hitsFolded: null, rollupRowsDeleted: 0, eventsUnlinked: 0 }),
+      /indicator hits: not reached/);
+    assert.match(describeSummary({ hitsFolded: 0, rollupRowsDeleted: 0, eventsUnlinked: 0 }),
+      /0 indicator hits folded \(kept\)/);
+    // Never "deleted": a folded row's counts survive on the unattributed row.
+    assert.doesNotMatch(describeSummary({ hitsFolded: 4, rollupRowsDeleted: 0, eventsUnlinked: 0 }),
+      /indicator hits .*deleted/);
+  });
+
+  it('records the fold, and what the mop-up still had to do', async () => {
+    const pool = makePool((sql) => {
+      if (/FOR UPDATE/i.test(sql)) return { rowCount: 1, rows: [{ id: DEVICE }] };
+      if (/^\s*WITH collided AS/.test(sql)) return { rowCount: 2, rows: [] };
+      if (preFold.test(sql)) return { rowCount: 0, rows: [{ scanned: '9', max_id: null, folded: '5' }] };
+      if (/^DELETE FROM devices/i.test(sql.trim())) return { rowCount: 1, rows: [] };
+      return { rowCount: 0, rows: [{ n: '0' }] };
+    });
+    const summary = await runDeviceDeleteJob(pool, JOB);
+    assert.equal(summary.hitsFolded, 5);
+    assert.equal(summary.hitsScanned, 9);
+    // ⛔ deleteDeviceRow has always returned this and nothing read it.
+    assert.equal(summary.moppedUpHitRows, 2);
   });
 });

@@ -2158,7 +2158,20 @@ CLAMPS a too-small setting UPWARD — a safety floor, not a tuning knob, same ca
 makes. `formatIndicatorHitRetentionSummary(summary)` reports what was KEPT and by which protection
 beside what was deleted, so engine.log distinguishes retention from data loss.
 
-## lib/engines/indicatorWatchlist.js   (indicator watchlist Phase 3, added 2026-12-01, v2.241.0; query resolution + the source collapse in v2.242.0; the match series and the two axes in v2.243.0)
+## lib/engines/indicatorWatchlist.js   (indicator watchlist Phase 3, added 2026-12-01, v2.241.0; query resolution + the source collapse in v2.242.0; the match series and the two axes in v2.243.0; the ingest verdict in v2.244.4)
+
+⛔ **`indicatorIngestVerdict(row, {now, staleAfterMs})` — IS ANY OF THIS ARMED AT INGEST?**
+(roadmap row 86c, v2.244.4.) Everything else in this module counts what is IN the watchlist; this
+reads the collector's own `syslog_indicator_state` record of whether it ever managed to READ the
+list. `INGEST_STATES` = `matching` / `stale` / `never_loaded` / `refresh_failed` / `unknown`;
+`INGEST_STALE_AFTER_MS` is 1h, a STATED CADENCE (twelve missed 5-minute refreshes) and labelled as
+one. ⛔ `refresh_failed` reports `matching: true` — the collector keeps its previous index rather
+than blanking it, so what is at risk is CURRENCY, and the alarming reading is the wrong one.
+⛔ `armed` is NULL whenever the column is, never `Number(null)`'s 0. ⛔ A load stamped in the
+FUTURE cannot be stale and reads as matching; no clock-skew state is claimed, because a skewed
+stamp does not change whether the list is armed. ⛔ The `loadedOk &&` clause that used to guard the
+armed count was an EQUIVALENT MUTANT — measured, the `!loadedOk` branch returns first — and was
+removed rather than kept, because a clause that cannot fire reads as protection and is not any.
 
 PURE — no pool, no `Date.now()` it is not handed. The judgement layer for `/indicators`, split from
 the plumbing for the reason `segmentation.js` and `applicationView.js` are: the judgement is the
@@ -2363,7 +2376,16 @@ REFUSED — `{false && staleNote && …}` still contains the identifier — so
 `tests/indicatorsPageWindow.test.js` renders the page WITH a query string, against a stub that
 HONOURS the window it is handed. It is the only test in the repo that does either.
 
-## lib/engines/indicatorWatchlistData.js   (indicator watchlist Phase 3, added 2026-12-01, v2.241.0; filters, exact totals and two new reads in v2.242.0; six visualisation reads in v2.243.0)
+## lib/engines/indicatorWatchlistData.js   (indicator watchlist Phase 3, added 2026-12-01, v2.241.0; filters, exact totals and two new reads in v2.242.0; six visualisation reads in v2.243.0; the ingest-state read in v2.244.4)
+
+⛔ **`getIndicatorIngestState(pool)` (v2.244.4)** — the newest `syslog_indicator_state` row,
+`ORDER BY recorded_at DESC, id DESC LIMIT 1` (the id tiebreak because two rows can share
+`recorded_at` to the microsecond on a fast transition and "newest" has to be deterministic).
+⛔ It fails to `{ok:false, error}` and NEVER to a null row: an unreadable table rendered as "no
+record" would print `unknown` — right for an absent row, wrong for our own failure, and the page
+words the two apart. ⛔ **`42P01` is NOT an error here**: a server that has not run `migrate.js`
+since this table shipped has no table and no row, which IS `unknown`, and a red banner for an
+install merely mid-upgrade is crying wolf.
 
 The reads and writes, **`pool` always FIRST** — ⛔ this line said "always LAST" and was simply wrong
 about every signature in the file; it is `listIndicators(pool, opts)` and has been since it was
@@ -3566,7 +3588,27 @@ unique index on `background_jobs`.
 ⛔ **Test Connectivity stays SYNCHRONOUS** — one probe, not a three-capability collection. Do not
 "consistently" background it; the latency it has is the latency it should have.
 
-## `lib/engines/deviceDeletion.js` (added 2026-09-09, v2.94.0)
+## `lib/engines/deviceDeletion.js` (added 2026-09-09, v2.94.0; the fold bounded in v2.244.4)
+
+⛔ **STAGE 1b — `foldIndicatorHits()` (roadmap row 87b, v2.244.4).** The `indicator_hits` fold
+used to be ONE UNBOUNDED STATEMENT inside stage 3's transaction, after the `FOR UPDATE` — so it
+held the exclusive `devices` row lock, the one the collector needs a `FOR KEY SHARE` on to insert
+ANY event for ANY device, for however long it took. `DEFAULTS.rollupBatchSize` is 5000 and nothing
+applied it; the comment above that constant CLAIMED this table was in its batch class, which is how
+it stayed hidden. ⛔ **The bulk is now folded BEFORE the lock**, in bounded batches, exactly as
+`ROLLUP_TABLES` already are; stage 3 keeps the fold as its MOP-UP, still unbounded and still inside
+the transaction, because that statement is the GUARANTEE the 23505 cannot happen and a bounded
+guarantee is not one. ⛔ **It may RACE, deliberately** — a hit inserted after a batch passed over
+it is left for the mop-up; making this half race-free means taking the lock here, the thing being
+avoided. ⛔ **THE LOOP TERMINATES ON ROWS SCANNED, NEVER ROWS FOLDED.** Most of a batch does not
+collide, so `deleteRollupRows`' own `n < batchSize` early return (copied here, the obvious edit)
+folds the first batch and declares itself finished with the rest of the table untouched; the
+statement reports `scanned` alongside `folded` and only `scanned` decides. ⛔ **A KEYSET CURSOR on
+`id`, not a bare LIMIT**: folded rows are deleted and non-colliding ones are not, so a plain LIMIT
+re-reads the survivors for ever. `indicator_hits.id` is a **UUID**, not the `BIGSERIAL` every rollup
+carries, so `MIN_UUID` is the starting sentinel. ⛔ `summary.moppedUpHitRows` finally records what
+`deleteDeviceRow` has always returned and nothing ever read — a large value means stage 1b is
+racing more than expected, which is only visible because it is now recorded.
 
 `runDeviceDeleteJob(pool, job, { onProgress })` → summary; throws `DeviceDeleteError`. Executed by
 the engine worker's job queue. ⛔ It never calls `finishJob` — the worker claimed the job, so the

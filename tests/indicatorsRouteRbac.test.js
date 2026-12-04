@@ -161,6 +161,15 @@ function dataStub() {
     getIndicatorCounts: noteAndReturn('getIndicatorCounts', {
       total: 0, enabled: 0, expired: 0, armed: 0,
     }),
+    // ⛔ THE READ ROW 86c ADDED (v2.244.4), defaulting to a HEALTHY,
+    // recently-loaded watchlist. Every scenario in this file predates it;
+    // defaulting it to `never_loaded` would put a red "nothing is being matched
+    // at ingest" banner on all of them, so a test about something else would be
+    // asserting over a page reporting an unrelated outage.
+    getIndicatorIngestState: async () => ({
+      ok: true,
+      row: { state: 'loaded', armed: 3, loaded_at: new Date(Date.now() - 60000).toISOString() },
+    }),
     getHitTotals: noteAndReturn('getHitTotals', {
       hitRows: 0, totalMatches: 0, distinctIndicators: 0,
       distinctFirewalls: 0, unattributed: 0, error: null,

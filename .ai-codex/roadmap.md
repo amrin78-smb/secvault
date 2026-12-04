@@ -1305,7 +1305,8 @@ Neither is in row 86. Both were found while closing 86f, both are in a DELETE
 path, and neither was fixed, because each is a production change to irreversible
 code rather than the guard the sweep was adding.
 
-⛔ **STATUS, 2026-12-03: a CLOSED (v2.244.3); b STILL OPEN and it gates `cidr`.**
+⛔ **STATUS, 2026-12-04: BOTH CLOSED — a in v2.244.3, b in v2.244.4. `cidr`
+(row 75) is no longer blocked by the lock hazard.**
 
 **a. ✅ CLOSED v2.244.3 — `app/(dashboard)/devices/page.js`'s `deleteDeviceAction` ran
 `DELETE FROM devices` INLINE**, bypassing the staged engine that exists precisely
@@ -1357,8 +1358,8 @@ readers left it alone; the sibling page had already corrected the same sentence 
 measurement. Gates: 9,630/9,630 `npm test`, clean `npm run build`, **41/41 pages** in the local
 smoke sweep.
 
-**b. The `indicator_hits` fold inside `runDeviceDeleteJob` is a SINGLE UNBOUNDED
-STATEMENT, and the comment above it says otherwise.** Row 86j recorded the
+**b. ✅ CLOSED v2.244.4 — the `indicator_hits` fold inside `runDeviceDeleteJob` was a
+SINGLE UNBOUNDED STATEMENT, and the comment above it said otherwise.** Row 86j recorded the
 comment as the defect ("credits `rollupBatchSize` with covering the fold");
 confirmed 2026-12-03 by reading the statement, **the fold itself is the defect and
 the comment is merely how it stayed hidden**. `DEFAULTS.rollupBatchSize` is 5000
@@ -1374,6 +1375,37 @@ one expiring day already exceeds the comment's bound by orders of magnitude, in 
 single statement holding an exclusive lock against an ingest running at ~900
 events/sec. ⛔ **Do not ship `cidr` before batching this**, and the comment must
 stop implying a batch class it is not in.
+⛔ **FIXED BY SPLITTING THE FOLD IN TWO, WHICH IS THE PATTERN THE FILE ALREADY USED.** The bulk
+is now folded at a new **stage 1b** (`foldIndicatorHits`) in bounded batches BEFORE the device lock
+is taken — the same division of labour `ROLLUP_TABLES` has always had ("emptying them in bounded
+batches BEFORE the device row goes is what keeps stage 3's exclusive lock short"). Stage 3 keeps
+its fold as the MOP-UP, **deliberately still unbounded and still inside the transaction**: that
+statement is the GUARANTEE the 23505 cannot happen, and a bounded guarantee is not one.
+⛔ **THE PRE-FOLD MAY RACE, AND THAT IS THE DESIGN RATHER THAN A TOLERANCE.** A hit inserted
+after a batch has passed over it is left for the mop-up; making this half race-free means taking
+the device lock here, which is the thing being avoided. What the mop-up still had to do is now
+RECORDED (`summary.moppedUpHitRows`) — `deleteDeviceRow` has always returned `hitsFolded` and
+**nothing ever read it**, so the one number that would show the pre-fold racing was computed and
+thrown away.
+⛔ **THE TERMINATION CONDITION WAS THE TRAP, AND IT IS WHAT THE TESTS HIT HARDEST.** Most of a
+batch does not collide, so copying `deleteRollupRows`' `n < batchSize` early return folds the first
+batch and declares itself finished with the rest of the table untouched. The statement reports
+`scanned` alongside `folded` and only `scanned` decides; mutating it to terminate on `folded` fails
+**5** tests. ⛔ And a keyset cursor rather than a bare `LIMIT`, because folded rows are deleted and
+non-colliding ones are not — a plain LIMIT re-reads the survivors for ever. `indicator_hits.id` is
+a **UUID**, not the `BIGSERIAL` the rollups carry, so the `ORDER BY id LIMIT` form could not be
+copied and `MIN_UUID` is the sentinel.
+⛔ **A MUTATION ROUND FOUND A HOLE THE FIX DID NOT CREATE.** Dropping `t.device_id IS NULL` from
+the **stage 3 mop-up** broke nothing — that statement's target guard had never been pinned, and
+without it a fold merges one firewall's hits into whatever row shares the grain, i.e. ANOTHER
+FIREWALL'S, corrupting the evidence of both instead of preserving either. Now asserted on BOTH
+folds. Eight mutations verified red in total.
+⛔ **The two pre-existing fold tests were disambiguated, not weakened.** Both did
+`find(/UPDATE indicator_hits/)`, which silently resolved to the new pre-fold — so their assertions
+stopped describing the statement they were written for, and one INVERTED (it asserts the fold
+follows the `FOR UPDATE`, which the pre-fold deliberately does not). Both now name which fold they
+mean, and the merge semantics are asserted on both, since either one degraded into a delete
+destroys the same evidence.
 
 ## Row 86 — what the v2.244.1 sweep FOUND and did NOT fix (opened 2026-12-03)
 
@@ -1382,9 +1414,10 @@ six defects (see `.ai-codex/lib.md`, v2.244.1). These were measured, confirmed,
 and deliberately left — each needs work beyond a bug fix, and leaving them
 recorded is the point.
 
-⛔ **STATUS, 2026-12-03: a, d, e, f, g, h, i CLOSED (v2.244.2 for the product
-half, a test-only follow-up for d and e); j CLOSED EXCEPT ONE SUB-ITEM; ONLY b AND
-c REMAIN, and both need a production change rather than a guard.** Closed by behaviour, not by source scan, each
+⛔ **STATUS, 2026-12-04: a, c, d, e, f, g, h, i CLOSED (v2.244.2 for most of the
+product half, c in v2.244.4); j CLOSED EXCEPT ONE SUB-ITEM; ONLY b REMAINS — the
+collector's 157-line indicator hook, which needs the module made loadable under
+test and is therefore a production refactor of the ingest hot path.** Closed by behaviour, not by source scan, each
 mutation-verified — including the two that survived first time and were acted on
 rather than waived (a file-granularity scan matching a page's own render copy of
 `canSeeDevice`; a `height:0` with no unit, which React emits for a zero-valued
@@ -1427,7 +1460,34 @@ is replayed, re-inserting every event — the ~900x amplification); and the
 per-record `try` at `:509`. Needs the module made loadable under test, which is
 a production refactor.
 
-**c. ⚠ STILL OPEN — `indicatorsLoadedAt` is written to log lines and nothing else.** Its comment
+**c. ✅ CLOSED v2.244.4 — `indicatorsLoadedAt` was written to log lines and nothing else.**
+⛔ **FIXED THE WAY `syslog_listener_state` ALREADY WAS, because it is the same blind spot one
+table over.** `syslog_indicator_state` (written by `recordIndicatorState()` on TRANSITION, not per
+5-minute refresh) + `getIndicatorIngestState()` + the pure `indicatorIngestVerdict()`, bannered on
+`/indicators` **directly beneath the "N armed" sentence it qualifies** — that is the claim it
+contradicts, so that is where it goes.
+⛔ **`armed` IS NULLABLE AND THAT IS THE WHOLE POINT.** Writing 0 before any load succeeded would
+assert "the watchlist is empty", a fabricated measurement of exactly the figure in doubt;
+`Number(null)` is 0 and 0 is finite, so a bare `isFinite` guard reintroduces it. Mutating it to
+`Number(row.armed)` fails 2 tests.
+⛔ **FIVE READ-TIME STATES, AND THREE OF THEM WOULD HAVE BEEN COLLAPSED BY A CARELESS FIX.**
+`refresh_failed` reports **`matching: true`** — the collector keeps its previous index rather than
+blanking it, so what is at risk is CURRENCY and the alarming reading is the wrong one. `unknown`
+(no row) is HUELESS and claims neither state. And an UNREADABLE table is its own sentence
+(`{ok:false}`), because "the collector has not told us" and "we could not ask" send a reader to
+different places. `42P01` is deliberately NOT an error: a server mid-upgrade has no table and no
+row, which IS `unknown`.
+⛔ **ONE CLAUSE WAS REMOVED RATHER THAN KEPT.** The `loadedOk &&` guarding the armed count was an
+EQUIVALENT MUTANT — measured, the `!loadedOk` branch returns first, so deleting it left the suite
+green. A clause that cannot fire reads as protection and is not any.
+⛔ **RESIDUAL, STATED RATHER THAN IMPLIED: the WRITE side is not behaviourally covered.**
+`services/collector.js` binds sockets at module load (`tests/moduleLoad.test.js` lists it
+parse-only), so `recordIndicatorState` is reachable only by making the collector loadable under
+test — which is row 86b. Every arm of the VERDICT and the page's use of it are covered by
+behaviour; the test file says so rather than implying more.
+⛔ **The original text of this item follows.**
+
+**c-as-found. `indicatorsLoadedAt` is written to log lines and nothing else.** Its comment
 claims "this is where the distinction is kept" for the Phase 3 surface, but no
 reader exists anywhere in `services/`, `lib/`, `app/` or `components/`. So if
 the collector starts while the database is unreachable, the index stays empty,

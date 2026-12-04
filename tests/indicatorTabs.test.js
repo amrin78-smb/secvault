@@ -414,6 +414,15 @@ function dataStub() {
       }
       return { total: CORPUS.length, enabled: CORPUS.length, expired: 0, armed: CORPUS.length };
     },
+    // ⛔ THE READ ROW 86c ADDED (v2.244.4), defaulting to a HEALTHY,
+    // recently-loaded watchlist. Every scenario in this file predates it;
+    // defaulting it to `never_loaded` would put a red "nothing is being matched
+    // at ingest" banner on all of them, so a test about something else would be
+    // asserting over a page reporting an unrelated outage.
+    getIndicatorIngestState: async () => ({
+      ok: true,
+      row: { state: 'loaded', armed: 3, loaded_at: new Date(Date.now() - 60000).toISOString() },
+    }),
     getHitTotals: async () => {
       rec('hitTotals');
       if (BROKEN === 'hitTotals') {

@@ -234,8 +234,20 @@ let deviceByIp = new Map();   // source_ip -> device_id, refreshed periodically
 // the second is a feature that is silently off. NULL means never loaded.
 // .ai-codex/indicator-watchlist-proposal.md requires the Phase 3 surface to
 // report these apart; this is where the distinction is kept.
+//
+// ⛔ AND FOR ITS WHOLE LIFE THAT LAST SENTENCE WAS FALSE (roadmap row 86c,
+// fixed v2.244.4). This variable reached LOG LINES and nothing else -- no
+// reader existed anywhere in services/, lib/, app/ or components/ -- so the
+// Phase 3 surface could not report the two apart, whatever this comment said.
+// A collector that starts while the database is unreachable leaves the index
+// empty, skips the per-event hook entirely, and `/indicators` goes on saying
+// "N armed" while nothing is matched at ingest. `recordIndicatorState` below
+// is the durable half, read by lib/engines/indicatorWatchlistData.js.
 let indicatorIndex = buildIndicatorIndex([]);
 let indicatorsLoadedAt = null;
+// The last state written, so a row is recorded on TRANSITION rather than on
+// every 5-minute refresh. `null` until the first write.
+let indicatorStateWritten = null;
 let spoolCorrupt = 0;     // spool records skipped for an unreadable timestamp
 // ⛔ AN UNREADABLE SPOOL DIRECTORY USED TO READ AS AN EMPTY ONE. Three
 // separate readdir calls swallowed their error and returned a value meaning
@@ -337,6 +349,44 @@ async function refreshDeviceMap() {
 // resolving to [] would switch the watchlist off with every signal still
 // green. That is the ldapRoles.loadMappings lesson; the throw is what lets
 // this function tell the two apart.
+/**
+ * Record whether the watchlist is actually armed, durably.
+ *
+ * ⛔ A LOG LINE IS NOT A HEALTH SIGNAL — the same argument that produced
+ * `syslog_listener_state`, applied to the same blind spot one table over.
+ *
+ * ⛔ `armed` STAYS NULL UNTIL A LOAD SUCCEEDS. Writing 0 would assert "the
+ * watchlist is empty", which is a fabricated measurement of precisely the thing
+ * in doubt, and it is the reading an operator would act on.
+ *
+ * ⛔ ON TRANSITION ONLY. The refresh runs every 5 minutes; a row per run is
+ * ~105,000 rows a year of identical facts. Staleness is derived at read time.
+ *
+ * ⛔ NEVER THROWS. Failing to record must not stop the collector matching;
+ * that would turn an accounting problem into the outage it exists to report.
+ */
+async function recordIndicatorState(state, detail) {
+  if (state === indicatorStateWritten) return;
+  try {
+    await pool.query(
+      `INSERT INTO syslog_indicator_state (state, armed, rejected, duplicates, loaded_at, detail)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [
+        state,
+        // ⛔ NULL, never 0, while nothing has ever loaded.
+        indicatorsLoadedAt ? indicatorIndex.size : null,
+        indicatorsLoadedAt ? (indicatorIndex.rejected || 0) : null,
+        indicatorsLoadedAt ? (indicatorIndex.duplicates || 0) : null,
+        indicatorsLoadedAt,
+        detail || null,
+      ]
+    );
+    indicatorStateWritten = state;
+  } catch (err) {
+    log(`WARN could not record indicator watchlist state: ${err.message}`);
+  }
+}
+
 async function refreshIndicators() {
   try {
     const rows = await loadIndicatorRows(pool, new Date());
@@ -371,12 +421,23 @@ async function refreshIndicators() {
         + `(${next.size} armed + ${next.rejected} rejected + ${next.duplicates} duplicate) `
         + '- the index is not reporting what it did with every row');
     }
+    const firstEver = !indicatorsLoadedAt;
     indicatorIndex = next;
     indicatorsLoadedAt = new Date();
+    await recordIndicatorState('loaded', firstEver ? 'startup' : 'recovered');
   } catch (err) {
     log('WARN indicator watchlist refresh failed, keeping previous '
       + `(${indicatorIndex.size} armed, last loaded `
       + `${indicatorsLoadedAt ? indicatorsLoadedAt.toISOString() : 'NEVER'}): ${err.message}`);
+    // ⛔ TWO STATES, NOT ONE. "We have never read the list" and "we read it
+    // once and this refresh failed" send an operator to different places: the
+    // first means nothing is being matched at all, the second means matching
+    // continues against a list that may be out of date. Collapsing them would
+    // reproduce the defect this table exists to close.
+    await recordIndicatorState(
+      indicatorsLoadedAt ? 'refresh_failed' : 'never_loaded',
+      err.message
+    );
   }
 }
 

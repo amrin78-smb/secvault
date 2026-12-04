@@ -2318,6 +2318,43 @@ CREATE TABLE IF NOT EXISTS syslog_listener_state (
 );
 CREATE INDEX IF NOT EXISTS idx_syslog_listener_state_time ON syslog_listener_state (recorded_at DESC);
 
+-- ⛔ THE SAME ARGUMENT AS THE TABLE ABOVE, FOR THE WATCHLIST (roadmap row 86c).
+-- `services/collector.js` has always tracked `indicatorsLoadedAt` and its own
+-- comment claimed "this is where the distinction is kept" for the Phase 3
+-- surface -- but it reached nothing except LOG LINES. No reader existed in
+-- services/, lib/, app/ or components/. So if the collector starts while the
+-- database is unreachable, the index stays empty, the per-event hook is skipped
+-- entirely, and `/indicators` goes on reporting "1,266 armed" while NOTHING is
+-- matched at ingest: the watchlist inert with every surface green, which is the
+-- exact shape that feature's whole design is written against.
+--
+-- ⛔ A LOG LINE IS NOT A HEALTH SIGNAL. Identical reasoning to
+-- syslog_listener_state, which exists because "we are listening and receiving
+-- nothing" and "we are not listening where they are sending" look the same from
+-- the inside.
+--
+-- ⛔ `armed` IS NULLABLE AND THAT IS THE POINT. Until a load SUCCEEDS there is
+-- no armed count, and writing 0 would assert "the watchlist is empty" -- a
+-- fabricated measurement of exactly the thing in doubt. NULL means NOT MEASURED;
+-- `loaded_at` NULL means the list has never been read at all.
+--
+-- ⛔ WRITTEN ON CHANGE, NOT EVERY CYCLE. refreshIndicators runs every 5
+-- minutes; a row per run would be ~105,000 rows a year of mostly identical
+-- facts. Every row here is therefore a real transition, and STALENESS is
+-- derived at READ time from `loaded_at` rather than stored -- the rule this
+-- codebase applies to every derived status.
+CREATE TABLE IF NOT EXISTS syslog_indicator_state (
+  id          BIGSERIAL PRIMARY KEY,
+  recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  state       TEXT NOT NULL,        -- loaded | never_loaded | refresh_failed
+  armed       INTEGER,              -- NULL = never successfully read (never 0)
+  rejected    INTEGER,              -- rows read but NOT armed
+  duplicates  INTEGER,              -- harmless duplicate spellings
+  loaded_at   TIMESTAMPTZ,          -- NULL = the list has NEVER been read
+  detail      TEXT                  -- 'startup' | 'recovered' | the error text
+);
+CREATE INDEX IF NOT EXISTS idx_syslog_indicator_state_time ON syslog_indicator_state (recorded_at DESC);
+
 -- ⛔ log_class: the event's kind, computed ONCE at ingest instead of being
 -- re-derived by every query. Added 2026-09-08 after measuring the alternative:
 -- the VPN and threat dashboards were matching `message LIKE '%subtype="vpn"%'`

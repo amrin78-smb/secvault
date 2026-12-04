@@ -384,6 +384,45 @@ Written by `recordIngestGap()` in `services/collector.js` AFTER connectivity and
 listeners bind, so it reads the PREVIOUS process's last flush rather than racing this one's.
 
 
+### syslog_indicator_state   (added 2026-12-04, v2.244.4, permanent)
+```
+id          BIGSERIAL PK
+recorded_at TIMESTAMPTZ NOT NULL DEFAULT now()
+state       TEXT NOT NULL   -- loaded | never_loaded | refresh_failed
+armed       INTEGER         -- NULL = never successfully read (NEVER 0)
+rejected    INTEGER         -- rows read but NOT armed
+duplicates  INTEGER         -- harmless duplicate spellings
+loaded_at   TIMESTAMPTZ     -- NULL = the list has NEVER been read
+detail      TEXT            -- 'startup' | 'recovered' | the error text
+```
+Indexes: `idx_syslog_indicator_state_time`. Written by `services/collector.js`'s
+`recordIndicatorState()` on TRANSITION, read by
+`lib/engines/indicatorWatchlistData.js`'s `getIndicatorIngestState()` and judged by
+`indicatorWatchlist.js`'s pure `indicatorIngestVerdict()`.
+
+⛔ **IS THE WATCHLIST ACTUALLY ARMED AT INGEST? Nothing could answer that** (roadmap row 86c).
+`services/collector.js` has tracked `indicatorsLoadedAt` since the watchlist shipped and its own
+comment claimed *"this is where the distinction is kept"* for the Phase 3 surface — but it reached
+**LOG LINES ONLY**, with no reader anywhere in `services/`, `lib/`, `app/` or `components/`. The
+collector SKIPS its whole per-event hook while the index is empty, so a collector that started
+against an unreachable database matched nothing while `/indicators` reported every row as armed:
+the watchlist inert with every surface green, which is the shape that feature's design is written
+against.
+
+⛔ **`armed` IS NULLABLE AND THAT IS THE POINT.** Until a load SUCCEEDS there is no armed count,
+and writing 0 would assert "the watchlist is empty" — a fabricated measurement of exactly the
+figure in doubt. `Number(null)` is 0 and 0 is finite, so a bare `isFinite` guard reintroduces it.
+
+⛔ **ONE ROW PER TRANSITION, NOT PER REFRESH.** The refresh runs every 5 minutes; a row per run
+is ~105,000 rows a year of identical facts. STALENESS is derived at READ time from `loaded_at`
+(`INGEST_STALE_AFTER_MS`, 1h — a stated cadence, twelve missed refreshes), never stored.
+
+⛔ **FIVE READ-TIME STATES AND `unknown` IS NEITHER HEALTHY NOR BROKEN.** No row means a
+collector that predates this table or has not restarted yet; claiming either "matching" or "inert"
+there would be a failed read recorded as a fact, on the signal built to prevent that. An
+UNREADABLE table is a separate sentence again (`{ok:false}`), because "the collector has not told
+us" and "we could not ask" send a reader to different places.
+
 ### syslog_listener_state   (added 2026-11-15, permanent)
 ```
 id          BIGSERIAL PK

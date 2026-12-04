@@ -47,6 +47,8 @@ import {
   deleteRefusal,
   buildMatchSeries,
   summariseMatchAxis,
+  INGEST_STATES,
+  indicatorIngestVerdict,
 } from '../../../lib/engines/indicatorWatchlist';
 import {
   listIndicators,
@@ -59,6 +61,7 @@ import {
   getArmedCounts,
   getMatchesByFirewall,
   getMatchesByField,
+  getIndicatorIngestState,
 } from '../../../lib/engines/indicatorWatchlistData';
 import { resolveIndicatorWindow, describeStalePage } from '../../../lib/engines/indicatorWindow';
 import { indicatorTabStrip, describeUnrecognisedTab } from '../../../lib/indicatorTabs';
@@ -455,6 +458,11 @@ export default async function IndicatorsPage({ searchParams } = {}) {
 
   const [
     window, hitRead, counts, hitTotals, coverageRead, sourcesRead,
+    // ⛔ POSITIONAL. This name sits where getIndicatorIngestState sits in the
+    // Promise.all below, NOT at the end of the list — appending it there (the
+    // obvious edit) silently hands the ingest state to seriesRead and the last
+    // visualisation read to this, which renders plausible wrong output on both.
+    ingestStateRead,
     seriesRead, armedRead, byFirewallRead, byFieldRead, matchedRead,
   ] = await Promise.all([
     // ⛔ THE WINDOW RESOLVER OWNS THE STALE-PAGE CASE AND IS HANDED THE READ
@@ -472,6 +480,11 @@ export default async function IndicatorsPage({ searchParams } = {}) {
     getHitTotals(pool),
     getHitCoverage(pool, {}),
     listIndicatorSources(pool, { now }),
+    // ⛔ IS ANY OF THIS ACTUALLY ARMED AT INGEST? (roadmap row 86c) Every other
+    // read here counts what is IN the watchlist; this one asks whether the
+    // collector ever managed to READ it. They come apart exactly when it
+    // matters, and until this landed the page could only report the first.
+    getIndicatorIngestState(pool),
     // ── the four visualisation reads (v2.243.0) ───────────────────────────
     // ⛔ UNSCOPED, DELIBERATELY: these are the FLEET answers. The identical
     // reads take an `indicatorId` on /indicators/[id], which is what keeps the
@@ -583,6 +596,14 @@ export default async function IndicatorsPage({ searchParams } = {}) {
     ipDevices: coverageRead ? coverageRead.ipDevices : null,
     totalDevices: coverageRead ? coverageRead.totalDevices : null,
   });
+
+  // ⛔ WHETHER ANY OF THIS IS ARMED AT INGEST (roadmap row 86c). The read
+  // fails to `{ok:false}` rather than to a null row, because an unreadable
+  // state table and an absent one are different facts: the second is `unknown`
+  // (a collector that has not written one yet), the first is our own failure.
+  const ingest = ingestStateRead && ingestStateRead.ok
+    ? indicatorIngestVerdict(ingestStateRead.row, { now })
+    : null;
 
   const armed = describeArmedState({
     total: counts ? counts.total : null,
@@ -747,6 +768,54 @@ export default async function IndicatorsPage({ searchParams } = {}) {
           : 'The state of the watchlist could not be described. Read the figures '
             + 'above as covering an unknown part of the list.'}
       </p>
+
+      {/* ⛔ THE CLAIM THIS SITS UNDER IS "N INDICATORS ARMED", AND UNTIL
+          v2.244.4 NOTHING ON THIS PAGE COULD CONTRADICT IT. The collector skips
+          its whole per-event hook while its index is empty, so a collector that
+          started against an unreachable database matches nothing while the
+          sentence above reports every row as armed — the watchlist inert with
+          every surface green. It is placed HERE, directly beneath that
+          sentence, because that is the claim it qualifies.
+
+          ⛔ THE TONE RANKS BY WHAT IS AT RISK, NOT BY HOW ALARMING IT SOUNDS.
+          `never_loaded` is danger (nothing is matched at all); `refresh_failed`
+          and `stale` are warn (matching continues, only CURRENCY is at risk);
+          `unknown` is HUELESS, because a gap in OUR knowledge is not a severity
+          of the customer's — the rule components/ui/NotMeasured.js states. */}
+      {ingest && ingest.state !== INGEST_STATES.MATCHING && (
+        <div
+          style={{
+            padding: '10px 14px',
+            borderRadius: 'var(--radius-sm)',
+            fontSize: 'var(--text-base)',
+            ...(ingest.state === INGEST_STATES.NEVER_LOADED
+              ? { background: 'var(--tint-danger)', color: 'var(--tint-danger-fg)' }
+              : ingest.state === INGEST_STATES.UNKNOWN
+                ? { background: 'var(--surface-subtle)', color: 'var(--unmeasured)' }
+                : { background: 'var(--tint-warn)', color: 'var(--tint-warn-fg)' }),
+          }}
+        >
+          {ingest.message}
+        </div>
+      )}
+
+      {/* ⛔ OUR OWN FAILED READ IS ITS OWN SENTENCE, never folded into
+          `unknown` above: that one says the collector has not told us, this one
+          says we could not ask. They send a reader to different places. */}
+      {ingestStateRead && ingestStateRead.ok === false && (
+        <div
+          style={{
+            padding: '10px 14px',
+            borderRadius: 'var(--radius-sm)',
+            fontSize: 'var(--text-base)',
+            background: 'var(--tint-warn)',
+            color: 'var(--tint-warn-fg)',
+          }}
+        >
+          SecVault could not read whether the collector has loaded this watchlist, so the figures
+          above may describe indicators that are listed but not being matched at ingest.
+        </div>
+      )}
 
       {/* ⛔ THE SENTENCE FOR A `?tab=` VALUE THIS PRODUCT DOES NOT HAVE, and it
           sits ABOVE the strip because it is about the REQUEST rather than about
