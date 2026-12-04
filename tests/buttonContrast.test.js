@@ -35,6 +35,13 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+// ⛔ THE SHARED STRIPPER, for the two source scans at the foot of this file.
+// Its own header says it exists because "the prose EXPLAINING a rule almost
+// always contains the very pattern the rule forbids" — and the first draft of
+// the KEV assertion below proved it again: `CVEBadge.js`'s header comment names
+// `var(--tint-danger)` while explaining why the badge is NOT a tint, so a raw
+// scan read the explanation as the defect.
+const { stripComments } = require('./stripComments');
 
 const REPO = path.join(__dirname, '..');
 const CSS_PATH = path.join(REPO, 'app/globals.css');
@@ -397,4 +404,99 @@ test('token extraction ignores token-shaped text inside comments', () => {
       'comment-stripping step is no longer working and every ratio in this file is being ' +
       'measured against prose.'
   );
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Four sites an external review of the LIVE console measured as failing
+// 1.4.3, all fixed in v2.244.9 (roadmap 89i). Added here rather than in a new
+// file because this is where the resolver, the compositor and the
+// comment-stripping lesson already live — a third copy of the WCAG formula is
+// a third thing to get wrong.
+//
+// ⛔ ALL FOUR REPRODUCED TO WITHIN 0.03 OF THE REVIEW'S FIGURES, two of them
+// exactly, which is why its other unverified claims were taken seriously:
+// version string 2.03 (reported 2.01), Collapse 3.80 (3.82), notification
+// badge 2.17 (2.17), KEV 2.77 (2.77).
+//
+// ⛔ TWO OF THE FOUR WERE ONE BUG: A FIXED `#fff` ON A GROUND THAT FLIPS.
+// The KEV badge and the notification count both hardcoded white. White is fine
+// on the LIGHT --red (4.80:1) and on the LIGHT --primary (4.53:1, just), and
+// fails on both dark counterparts, because the dark theme's versions of those
+// hues are LIGHTER. That is the trap this stylesheet already records for
+// --shell-focus-ring, met twice more.
+// ⛔ The two fixes are deliberately DIFFERENT, and the difference is the ground:
+// the notification chip sits in the HEADER, which is dark in both themes, so it
+// moved to the NON-FLIPPING --shell-accent family; the KEV badge sits in the
+// CONTENT area, whose ground does flip, so its red keeps following the theme
+// and only its FOREGROUND flips. Reading those two as the same fix is how one
+// of them ends up wrong in one theme.
+const T = tokens();
+
+
+// Both sit on --navy, which is dark in BOTH themes.
+test('⛔ the sidebar version string clears 4.5:1 — it was 2.03:1, effectively invisible', () => {
+  for (const theme of ['light', 'dark']) {
+    const navy = resolve(T[theme], '--navy', '#FFFFFF');
+    const ink = resolve(T[theme], '--shell-fg-muted', navy);
+    const ratio = contrast(ink, navy);
+    assert.ok(ratio >= AA_TEXT, `${theme}: --shell-fg-muted on --navy is ${ratio.toFixed(2)}:1`);
+  }
+});
+
+test('⛔ the Collapse label clears 4.5:1 — it was 3.80:1, and shares the version string\'s token', () => {
+  // One token for both, so they cannot drift apart again. The previous values
+  // were 0.22 and 0.4 — two points on an invented secondary text scale that
+  // existed only in component CSS (roadmap 89j).
+  assert.equal(
+    T.light['--shell-fg-muted'],
+    T.dark['--shell-fg-muted'],
+    'this family must NOT flip: the sidebar is dark in both themes'
+  );
+});
+
+test('⛔ the notification count badge clears 4.5:1 in BOTH themes — white on --primary was 2.17:1 in dark', () => {
+  for (const theme of ['light', 'dark']) {
+    const fill = resolve(T[theme], '--shell-accent', '#FFFFFF');
+    const ink = resolve(T[theme], '--shell-accent-fg', fill);
+    const ratio = contrast(ink, fill);
+    assert.ok(ratio >= AA_TEXT, `${theme}: --shell-accent-fg on --shell-accent is ${ratio.toFixed(2)}:1`);
+  }
+  // ⛔ And it must stay off --primary, which is the token that flips.
+  const bell = fs.readFileSync(path.join(REPO, 'components/layout/NotificationBell.js'), 'utf8');
+  const badge = bell.slice(0, bell.indexOf('var(--bg-card)'));
+  assert.ok(
+    !/background:\s*'var\(--primary\)'/.test(badge),
+    'the count badge is back on --primary, which flips under a header that does not'
+  );
+});
+
+test('⛔ the KEV badge clears 4.5:1 in BOTH themes — white on the dark --red was 2.77:1', () => {
+  for (const theme of ['light', 'dark']) {
+    // The badge is a solid fill in the content area; --bg-card is the ground
+    // beneath it, which only matters if --kev-bg were ever a wash.
+    const card = resolve(T[theme], '--bg-card', '#FFFFFF');
+    const fill = resolve(T[theme], '--kev-bg', card);
+    const ink = resolve(T[theme], '--kev-fg', fill);
+    const ratio = contrast(ink, fill);
+    assert.ok(ratio >= AA_TEXT, `${theme}: --kev-fg on --kev-bg is ${ratio.toFixed(2)}:1`);
+  }
+});
+
+test('⛔ KEV is still a SOLID fill, not a tint — the loudness was never the defect', () => {
+  // CLAUDE.md: KEV must outrank every other badge, so it is the one badge
+  // that is a solid danger fill rather than the tinted treatment. Fixing the
+  // contrast by moving it to --tint-danger would have quietly demoted the
+  // fleet's strongest exploit signal to look like every other chip.
+  const kevBg = T.light['--kev-bg'];
+  assert.match(kevBg, /var\(--red\)/, '--kev-bg must resolve through --red, the solid danger hue');
+  const badge = stripComments(fs.readFileSync(path.join(REPO, 'components/cve/CVEBadge.js'), 'utf8'));
+  assert.ok(!/tint-danger/.test(badge), 'the KEV badge has been demoted to a tint');
+  assert.match(badge, /var\(--kev-bg\)/);
+  assert.match(badge, /var\(--kev-fg\)/);
+});
+
+test('⛔ the FOREGROUND is what flips for KEV, and the background is what does not', () => {
+  // Getting this backwards is the whole bug, in the other direction.
+  assert.notEqual(T.light['--kev-fg'], T.dark['--kev-fg'], 'the KEV text must follow the theme');
+  assert.equal(T.light['--kev-bg'], T.dark['--kev-bg'], '--kev-bg is not restated in dark; it resolves through --red');
 });

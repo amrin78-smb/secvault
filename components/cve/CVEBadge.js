@@ -22,8 +22,15 @@ export default function CVEBadge({ kevListed }) {
         fontWeight: 600,
         textTransform: 'uppercase',
         letterSpacing: '0.04em',
-        background: 'var(--red)',
-        color: '#fff',
+        // ⛔ A PAIR, NOT A FIXED WHITE (v2.244.9, roadmap 89i). The solid fill
+        // is unchanged and still deliberate — see the header above — but the
+        // foreground has to flip with the ground: white measures 4.80:1 on the
+        // light --red and 2.77:1 on the dark one, which an external review
+        // caught on the live console. --kev-fg is white in light and near-black
+        // in dark (6.43:1). This badge is 10px, so the 4.5:1 small-text
+        // threshold applies and there is no large-text exemption to lean on.
+        background: 'var(--kev-bg)',
+        color: 'var(--kev-fg)',
         whiteSpace: 'nowrap',
       }}
     >

@@ -157,6 +157,18 @@
   --shell-accent-ring: rgba(34, 193, 214, 0.45);
   --shell-accent-glow: rgba(34, 193, 214, 0.65);
   --shell-accent-chip: rgba(34, 193, 214, 0.18);
+  /* ⛔ NON-FLIPPING, like the rest of this family — the header and sidebar are
+     dark in BOTH themes, so a theme-flipping token placed on them is wrong in
+     one theme by construction (v2.244.9, roadmap 89i).
+     `--shell-fg-muted` replaces two ad-hoc rgba whites that were an invented
+     secondary text scale: the sidebar version string at 0.22 (measured 2.03:1,
+     effectively invisible) and the Collapse label at 0.4 (3.80:1), both under
+     1.4.3's 4.5:1 for text. At 0.5 they measure 5.27:1 on the light --navy and
+     5.30:1 on the dark one.
+     `--shell-accent-fg` is the text colour for a SOLID --shell-accent chip:
+     white on #22C1D6 is 2.17:1, near-black is 8.19:1. */
+  --shell-fg-muted:   rgba(255, 255, 255, 0.5);
+  --shell-accent-fg:  #0E1622;
   /* ⛔ THE FOCUS RING FOR ANY NON-FLIPPING DARK SURFACE — the shell and the
      login card. --focus-ring itself FLIPS (rgba teal 0.22 light / 0.34 dark)
      because it is picked for a light card, and the login card is DARK in both
@@ -246,6 +258,15 @@
   --green:   #17825A;
   --yellow:  #B7791F;
   --red:     #D4353B;
+  /* ⛔ THE KEV PAIR. KEV is a SOLID danger fill in the CONTENT area — solid and
+     never a tint, because it must outrank every other badge — so the red SHOULD
+     follow the theme. What has to follow it is the TEXT, and it did not: a fixed
+     #fff measures 4.80:1 on this light --red and PASSES, then 2.77:1 on the dark
+     --red #FF6B70 and FAILS, which is what an external review measured on the
+     live console. Near-black on that lighter red is 6.43:1. A fixed foreground
+     on a flipping ground is wrong in one theme by construction. */
+  --kev-bg:  var(--red);
+  --kev-fg:  #FFFFFF;
   --blue:    #2F6FE0;
   --orange:  #E05E12;
   --purple:  #6D45C9;
@@ -499,6 +520,10 @@
    the classic tell of a light theme inverted by hand. */
 [data-theme="dark"] {
   color-scheme: dark;
+  /* ⛔ The ONLY half of the KEV pair that flips — see the light block. The dark
+     --red is LIGHT (#FF6B70), so white drops to 2.77:1 and near-black reaches
+     6.43:1. `--kev-bg` is NOT restated: it resolves through --red either way. */
+  --kev-fg:  #10161F;
   --primary:        #22C1D6;
   --primary-dark:   #4FD8E8;   /* hover goes LIGHTER on a dark ground */
   --primary-light:  rgba(34,193,214,0.16);
@@ -2234,7 +2259,8 @@ html[data-nav="rail"] .sv-sidebar .sv-nav-text { display: none; }
   display: flex; align-items: center; gap: 10px; justify-content: flex-start;
   margin: 4px 10px; padding: 10px 20px; width: calc(100% - 20px);
   background: transparent; border: none; border-radius: var(--radius); cursor: pointer;
-  color: rgba(255,255,255,0.4); font-size: var(--text-sm); font-weight: 500;
+  /* was rgba(255,255,255,0.4) — 3.80:1 on --navy, under 1.4.3's 4.5:1. */
+  color: var(--shell-fg-muted); font-size: var(--text-sm); font-weight: 500;
   transition: background 0.15s, color 0.15s;
 }
 .sv-collapse-btn:hover { background: rgba(255,255,255,0.06); color: #fff; }
@@ -2246,7 +2272,8 @@ html[data-nav="rail"] .sv-sidebar .sv-collapse-btn svg { transform: rotate(180de
 .sv-version {
   padding: 6px 22px 14px;
   font-size: var(--text-xs);
-  color: rgba(255,255,255,0.22);
+  /* was rgba(255,255,255,0.22) — 2.03:1, effectively invisible. */
+  color: var(--shell-fg-muted);
   white-space: nowrap;
   overflow: hidden;
 }

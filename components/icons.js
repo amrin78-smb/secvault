@@ -11,6 +11,23 @@ function base(props) {
     strokeWidth: 2,
     strokeLinecap: 'round',
     strokeLinejoin: 'round',
+    // ⛔ DECORATIVE BY DEFAULT (v2.244.9, roadmap 89i). An external review of
+    // the live console found 38 of 48 SVGs on one page carrying neither an
+    // accessible label nor `aria-hidden`, so a screen reader announced each as
+    // an unlabelled graphic — 38 interruptions between the reader and the
+    // content. Almost every icon in this product sits BESIDE its own label (nav
+    // entries, buttons, badges), where the icon is pure decoration and the text
+    // is the name, so hidden is the correct default and labelling each one
+    // individually would make the page MORE verbose, not less.
+    // ⛔ `...props` SPREADS AFTER THIS ON PURPOSE, so the handful of icons that
+    // carry meaning on their own can override: pass `aria-hidden={false}` with
+    // `role="img"` and `aria-label`. Had this sat after the spread it would
+    // have silently overridden every such caller — a default that cannot be
+    // opted out of is not a default.
+    // ⛔ Safe because every button in this product already has an accessible
+    // name from its own text or `aria-label`; an icon-only button whose name
+    // came from the SVG would be broken by this, and there are none.
+    'aria-hidden': 'true',
     ...props,
   };
 }

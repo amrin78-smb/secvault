@@ -1278,7 +1278,8 @@ argument.
 
 ⛔ **STATUS, 2026-12-04: 89a AND 89f CLOSED in v2.244.5; 89f's duplicated-severity-label
 half AND 89k's 404 CLOSED in v2.244.6; 89b CLOSED in v2.244.7; **89h AND the
-two-bandings question CLOSED in v2.244.8.** Everything else is open as written. Next by the
+two-bandings question CLOSED in v2.244.8; 89i's ICON and CONTRAST halves CLOSED in
+v2.244.9.** Everything else is open as written. Next by the
 order at the foot of this row: **89c**. ⛔ **89f is NOT fully closed** — the linear-scale
 problem on Threats by severity (Critical 2 invisible beside Informational 1,254,905) and
 the bar/donut duplication on the compliance cards are both still open, and both are
@@ -1636,7 +1637,7 @@ over a broken render — so the honest statement is that they were verified by r
 diff and the build, not by a guard. The one real invariant here, that density may not
 truncate a value, is a CSS property no unit test in this suite can measure.
 
-### 89i — accessibility: structural, not contrast, and about a day's work. PARTLY CHECKED (v2.223.1 did the h1; none of the below)
+### 89i — accessibility. ⛔ **ICON AND CONTRAST HALVES CLOSED v2.244.9; THE STRUCTURAL HALF IS STILL OPEN** — and the review's "structural, not contrast" framing was right about priority and wrong about which half was cheap
 
 Card titles that look and read like headings are styled `div`s, so a device page
 several screens long has one `h1` and no outline to jump through — v2.223.1 fixed the
@@ -1653,6 +1654,56 @@ against 4.5) — and four are worth fixing: the sidebar version string at **2.01
 3.82, the notification count badge at 2.17, and ⛔ **the KEV badge at 2.77 (10px white
 on saturated red), which is the one that matters because it carries real meaning and
 appears throughout the alert lists.**
+
+⛔ **CLOSED v2.244.9 — THE ICONS.** `components/icons.js` has a shared `base(props)` that
+all 30 icon components spread, with `...props` LAST, so `aria-hidden: 'true'` there made
+every icon decorative by default in ONE change while staying overridable (pass
+`aria-hidden={false}` with `role="img"` and `aria-label`). ⛔ Hidden is the correct
+DEFAULT, not a shortcut: almost every icon here sits beside its own label, so labelling
+each individually would make a page MORE verbose rather than less. ⛔ Safe only because
+every button in this product already has an accessible name from its own text or
+`aria-label` — an icon-only button whose name came from the SVG would have been broken by
+this, and there are none. Verified by RENDERING all 30 plus the override, not by reading
+the diff.
+
+⛔ **CLOSED v2.244.9 — THE FOUR CONTRAST FAILURES, AND ALL FOUR REPRODUCED TO WITHIN 0.03
+OF THE REVIEW'S FIGURES**, two of them exactly: version string 2.03 (reported 2.01),
+Collapse 3.80 (3.82), notification badge **2.17 (2.17)**, KEV **2.77 (2.77)**. That
+agreement is the reason this row's remaining UNCHECKED items deserve to be worked rather
+than re-litigated.
+
+⛔ **TWO OF THE FOUR WERE ONE BUG: A FIXED `#fff` ON A GROUND THAT FLIPS.** White is fine
+on the LIGHT `--red` (4.80:1) and the LIGHT `--primary` (4.53:1, just) and fails on both
+dark counterparts, because the dark theme's versions of those hues are LIGHTER. The trap
+this repo already records for `--shell-focus-ring`, met twice more.
+⛔ **THE TWO FIXES ARE DELIBERATELY DIFFERENT, AND THE DIFFERENCE IS THE GROUND** — read
+them as one fix and one of them ends up wrong in one theme. The notification chip sits in
+the HEADER, dark in BOTH themes, so it moved to the NON-FLIPPING `--shell-accent` family
+with a new `--shell-accent-fg` (near-black, 8.19:1 in both). The KEV badge sits in the
+CONTENT area, whose ground DOES flip, so `--kev-bg` keeps resolving through `--red` and
+only `--kev-fg` flips — white in light, near-black in dark (6.43:1).
+⛔ **KEV IS STILL A SOLID FILL AND A TEST PINS THAT.** Moving it to `--tint-danger` would
+have been one line and would have quietly demoted the fleet's strongest exploit signal to
+look like every other chip. The loudness was never the defect.
+⛔ The version string (0.22) and the Collapse label (0.4) were two points on the invented
+secondary text scale **89j** names; both now share one `--shell-fg-muted` so they cannot
+drift apart again — 2 of 89j's six ad-hoc rgba whites gone.
+⛔ **Guarded in `tests/buttonContrast.test.js` rather than a new file**, because the
+resolver, the compositor and the comment-stripping lesson already live there and a third
+copy of the WCAG formula is a third thing to get wrong. Four mutations verified red, each
+reintroducing one original defect. ⛔ **The KEV assertion's first draft hit the very prose
+trap the shared stripper exists for**: `CVEBadge.js`'s header comment names
+`var(--tint-danger)` while explaining why the badge is NOT one, and a raw scan read the
+explanation as the defect.
+
+⛔ **STILL OPEN — the half the review correctly called more consequential:** card titles
+that look and read like headings are styled `div`s, so a multi-screen device page has one
+`h1` and no outline; no tab strip carries `role="tab"` / `aria-selected` / arrow keys;
+tables carry no `th scope` and no `aria-sort` outside `/devices`; and there is no
+`aria-live` row count anywhere. ⛔ **These are a BIGGER job than the two halves closed
+here, not a smaller one** — the card-title change touches every widget in the product and
+the tab semantics touch three separate strips — so they were deliberately not started in
+the remaining window rather than left half-done.
 
 ### 89j — the token system is real and components keep going round it. Counts UNCHECKED (reviewer measured one device page)
 
@@ -1707,7 +1758,7 @@ which is a contract change, when the defect is one presentational cell. Reordere
 | ~~3~~ | ~~**89b**~~ | ✅ **DONE v2.244.7** — and it forced CoverageStrip out of the page so the guard could fire | small |
 | **4 ← next** | **89c** | removes the impression the product is slow; the compliance half is a cache read of a row that already exists | medium |
 | ~~5~~ | ~~**89h**~~, 89k (all-dash rows) | ✅ **89h AND 89k's 404 DONE**; the all-dash-rows half of 89k is still open | small |
-| 6 | **89i** | a day, and it is what a procurement accessibility questionnaire asks for | small |
+| 6 | **89i** (structural half) | ✅ **icons + contrast DONE v2.244.9**; the headings, tab semantics, `th scope` and `aria-live` work remains, and is bigger than what was closed | medium |
 | 7 | **89g**, **89j** | real, but they are sweeps and want the token decisions settled first | medium |
 | 8 | **89d**, **89e** | both need a DECISION before any code — one reverses part of v2.227.0, the other needs a schema column | large |
 

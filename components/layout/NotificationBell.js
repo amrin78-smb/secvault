@@ -106,8 +106,16 @@ export default function NotificationBell() {
               minWidth: 17,
               height: 17,
               padding: '0 4px',
-              background: 'var(--primary)',
-              color: '#fff',
+              // ⛔ THE SHELL PAIR, NOT --primary (v2.244.9, roadmap 89i).
+              // This chip sits in the HEADER, which is dark in BOTH themes, so
+              // a theme-flipping token on it is wrong in one theme by
+              // construction — the rule CLAUDE.md already records for
+              // --shell-focus-ring. --primary flips #098294 -> #22C1D6, so
+              // white went 4.53:1 (just passing) to 2.17:1 (failing), measured
+              // on the live console. --shell-accent does not flip and
+              // --shell-accent-fg is near-black on it: 8.19:1 in both themes.
+              background: 'var(--shell-accent)',
+              color: 'var(--shell-accent-fg)',
               borderRadius: 'var(--radius-pill)',
               fontSize: 'var(--text-xs)',
               fontWeight: 700,
