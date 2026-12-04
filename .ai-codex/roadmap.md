@@ -1460,6 +1460,54 @@ is replayed, re-inserting every event — the ~900x amplification); and the
 per-record `try` at `:509`. Needs the module made loadable under test, which is
 a production refactor.
 
+⛔ **STILL OPEN, BUT THE TWO SENTENCES ABOVE OVERSTATE IT, AND THAT WAS MEASURED
+ON 2026-12-04 RATHER THAN RE-REASONED.** Nothing was fixed; this is a scoping
+correction, recorded because the row as written reads as a much bigger job than
+it is and that is exactly the kind of sentence that keeps work from being
+started.
+
+⛔ **"IT BINDS SOCKETS AT LOAD" IS LOOSE, AND THE DIFFERENCE IS THE WHOLE
+ESTIMATE.** `services/collector.js` has exactly **TWO top-level executable
+statements** — `loadEnvLocal()` (line 76) and a bare `main().catch(...)` on the
+LAST line. Every socket is created inside `bindUdp`/`bindTcp` and every timer
+inside `main()`; nothing binds at module SCOPE. It binds because `main()` is
+CALLED, so making the module loadable is `if (require.main === module)`, the
+standard Node idiom, one line — not "a production refactor". (`module.exports`
+does not exist in that file today, so a test would also need the internals
+exposed.) ⛔ It is still a change at the entry point NSSM invokes, so it wants a
+staging run before a production deploy; that is a real cost and a small one.
+
+⛔ **AND TWO OF THE THREE DECISIONS DO NOT NEED THAT AT ALL — THEY ARE A PURE
+FUNCTION WAITING TO BE EXTRACTED.** "Given `events`, `failedIndexes` and an
+index, produce the raw hits and a `matchErrors` count" takes data and returns
+data: no pool, no fs, no clock. The `skip` set and the per-record `try` both live
+entirely inside it and would be testable by BEHAVIOUR, with mutation
+verification, in a `lib/syslog/indicatorHook.js` that the collector's entry point
+never has to change for.
+
+⛔ **THAT IS THIS REPO'S OWN ESTABLISHED ANSWER, AND THE ROW DID NOT CITE IT.**
+CLAUDE.md records the sibling case verbatim: *"THE DECISION MOVED INTO
+`lib/syslog/spoolFile.js` SO IT COULD BE EXERCISED — `services/collector.js`
+binds sockets at module load, so every durability guard left inside it can only
+be asserted against its SOURCE TEXT, and this repo has twice watched that shape
+of assertion pass over an inverted guard."* The spool file took the extraction
+route for precisely this reason; the hook is the same shape one function over.
+
+⛔ **ONLY THE OUTER `try/catch` GENUINELY NEEDS THE COLLECTOR LOADABLE**, because
+it is not a computation but a control-flow property of `processSpoolFile` — "a
+watchlist fault must never escape before the spool lifecycle". That is the one
+guarding the ~900x replay, so it is also the most valuable of the three, which is
+the argument for doing the `require.main` half eventually rather than never.
+
+⛔ **COST NOT YET MEASURED, AND NOT GUESSED AT HERE**: the loop runs on the
+ingest hot path at ~900 events/sec. `matchEvent` is already called per event, so
+an extraction should be the same call count — *should*, which is not a
+measurement. Measure before shipping it, the way the dispatch-gather cost was
+re-measured after being got wrong from two runs with different cache states.
+
+⛔ **NO DEPENDENCY EITHER WAY.** Nothing blocks 86b, and 86b blocks nothing — in
+particular it does NOT gate `cidr` (row 75), which row 87b was the blocker for.
+
 **c. ✅ CLOSED v2.244.4 — `indicatorsLoadedAt` was written to log lines and nothing else.**
 ⛔ **FIXED THE WAY `syslog_listener_state` ALREADY WAS, because it is the same blind spot one
 table over.** `syslog_indicator_state` (written by `recordIndicatorState()` on TRANSITION, not per
