@@ -1267,6 +1267,288 @@ mutations you thought of; it says nothing about the assertion you never wrote.**
 
 ---
 
+## Row 89 — the external UI and usability review (opened 2026-12-04)
+
+A Claude-for-Chrome session driven against the LIVE reference deployment and written
+up as a Claude Doc, "SecVault UI and usability review"
+(`https://claude.ai/artifact/Pz2qhXW5U6NJdgkEiZzWDw`). ~5,000 words ending in a
+20-item change list. **Read it before acting on any sub-item below** — this row
+records what was CHECKED against the code, the corrections, and the order, not the
+argument.
+
+⛔ **ITS OBSERVATIONS ARE A READER'S ACCOUNT OF THE RUNNING CONSOLE, NOT MEASUREMENTS
+TAKEN FROM THIS REPO**, and this file's rule is that every number in it is measured.
+So each sub-item says CHECKED or UNCHECKED. Four claims were checked on 2026-12-04;
+three of the twenty items are WRONG and are recorded FIRST, because the header's own
+lesson is that a roadmap which re-proposes finished work is worse than no roadmap.
+
+⛔ **The headline judgement is worth keeping, because it is the outside view of the
+thing this file spends most of its length on:** the honesty layer is the product's
+differentiator and should be protected from any redesign — *"Most posture tools
+quietly compute a green number over partial data. SecVault refuses to, and that
+refusal is the reason a CISO would trust it."* What it says holds the product back
+is not the thinking but the DELIVERY: three overlapping navigations, methodology
+printed as body prose in the main reading path, and work nobody can own.
+
+### ⛔ Three corrections — do NOT act on these
+
+1. ⛔ **Item 6, "add scheduled report delivery by email, report history", IS BUILT
+   (v2.225.0)** — `lib/engines/reportSchedule.js` + `reportScheduleData.js`,
+   `report_schedules` + `report_delivery_log`, `components/reports/ReportSchedulesPanel.js`,
+   and the hourly `report-schedule` job. See Tier 1 row 3. The review calls it
+   *"probably the single highest value feature per unit of effort in this document"*,
+   so this is the exact rebuild the header warns about. ⛔ **The reason it reads as
+   absent is the real gap underneath, and it is ALREADY FILED as completeness row 0:**
+   a schedule must name an email `notification_channels` row, production has none, so
+   the panel has nothing to deliver to and the capability is INERT rather than
+   missing. **Row 0 was deferred by Amrin on 2026-11-14 and must not be re-raised
+   unprompted** — note it here only so nobody reads "no scheduled delivery" as
+   engineering work. Site/region scoping genuinely does not exist; `entity` scope and
+   absolute `from`/`to` were REFUSED with reasons in the reporting section above.
+2. ⛔ **"Saved views … only the persistence layer is missing" is wrong** —
+   `saved_views` is a real per-user table with `UNIQUE (user_id, scope, name)` and its
+   own API, since v2.88.0. Browser-only is true of theme, density and corners, and of
+   nothing else the review names. Column choice is in the URL by a v2.221.0 decision
+   *specifically so a saved view captures it*; moving it to storage would reverse that.
+3. ⛔ **Item 4's missing owner/due-date is a RECORDED REFUSAL, not an oversight** —
+   CLAUDE.md's `/work` section and `tests/workQueueFilter.test.js:216` FAIL THE BUILD
+   on an owner/assignee/dueDate/comment control, because none is persisted anywhere
+   and a control backed by component state forgets what was typed on the screen used
+   to decide what to do next. **The complaint is still valid.** What it costs is a
+   schema decision plus retiring that test — not a UI addition. Do not add the control
+   without the column.
+
+**CHECKED and CORRECT:** there is no `app/not-found.js`, so the raw-framework-404
+finding stands (89k).
+
+### 89a — ⛔ `/devices` superimposes two opposite-polarity measures on ONE glyph. CHECKED, and the cause is not what the review inferred
+
+Its strongest finding, and the half it got exactly right is *"a higher score carrying
+a worse label than a lower one means the band is not derived from the number shown"*
+(TSR_EKC 37 → High, TSR_EKM 47 → Critical, TUFF(TUTH3) 50 → High). It is not derived
+from it, **by design**: `components/devices/DevicePostureCells.js`'s
+`SecurityScoreCell({ score, riskBand })` prints `score` from `securityScore.js`
+(0-100, higher is **BETTER**) and takes both its COLOUR and its text label from
+`riskBand`, which comes from `riskScore.js` (0-100, higher is **WORSE**). Its own
+header comment records the decision and the reason: the mockup carried Risk Level and
+Security Score as adjacent columns, *"they move in OPPOSITE directions, which is a
+reliable way to get one read as the other"*, so per the user's decision the security
+score became the only FIGURE and the risk band its colour plus a label.
+
+⛔ **THE MITIGATION DID NOT ACHIEVE ITS STATED GOAL, AND THIS REVIEW IS THE
+EVIDENCE.** A reader shown `37 /100 · High risk` and `47 /100 · Critical risk` two
+rows apart reads ONE inconsistent scale — precisely the misreading the comment was
+written to prevent. Stacking the two in one cell did not remove the collision, it
+hid which measure was which.
+
+⛔ **AND THE BAR IS WORSE THAN THE NUMBER, WHICH THE REVIEW DID NOT SPOT:** the
+proportional bar's `width` is the **security score** while its `background` is the
+**risk band**, so a firewall at 24/100 draws a SHORT bar in CRITICAL red — length
+saying "little of something", hue saying "bad", in a single object.
+
+⛔ **THE FIX IS NOT "PICK ONE DIRECTION", AND THE REVIEW'S ITEM 3 SHOULD NOT BE DONE
+AS WRITTEN.** Both engines are correct and documented; `securityScore.js:107` records
+that the inversion lives in exactly one place and nowhere else, and CLAUDE.md makes
+changing either polarity a document-before-you-change-it contract. What is defective
+is the SUPERIMPOSITION. Cheapest first: state the direction in the column header
+("Security score /100 — higher is better"), then either separate the band from the
+figure so it reads as a second measure, or keep the band's hue on the label alone and
+take it off the figure and the bar.
+
+⛔ **WHATEVER IS DECIDED MUST BE SAID ON THREE SURFACES, NOT ONE.** Overview's "Top
+risky devices" prints the RAW risk score (95, 60 — higher is worse) and Rule hygiene
+uses that direction too, so the inconsistency the review met is real across pages even
+though no band is broken. **UNCHECKED:** whether the three can be made to agree
+without inventing a third definition — do not invent one.
+
+### 89b — the compliance methodology prose is v2.244.0's own lesson, one page over. UNCHECKED here (measured by the reviewer on the live page)
+
+~300 words of near-identical prose across five framework cards whose only variable is
+four numbers, plus a further two-sentence block above them. ⛔ **v2.244.0 is the
+precedent and it is exact**: `/indicators` satisfied every honesty rule in CLAUDE.md —
+every chart that could not be read said so out loud, never in a tooltip — and the
+user's verdict was *"poorly presented. Too much text. Too much scrolling down."* Past
+some density, stacking qualifications is the same failure as omitting them, reached
+from the other side: a page nobody reads to the bottom carries no caveats at all.
+
+The remedy transfers unchanged, and v2.244.0's shape is the one to copy: one evidence
+chip per card opening the full explanation, the sentence that is true of all five
+hoisted to a single page-level note, **and nothing deleted** — that release moved the
+longer justification one click away (never into a hover) and a test asserts every
+failure, gap and absence claim still renders OUTSIDE a `<details>`. ⛔ `COVERAGE_CLAIM`
+and the no-second-percentage rule still bind: the chip may not become a rival figure,
+and no framework total may be invented.
+
+### 89c — perceived performance. Timings UNCHECKED (reviewer's, over the VPN); the compliance half is a FACT about this product
+
+~15s on `/work` with the entire content area blank but for a centred spinner — header,
+title and filters all gone, so nothing on screen confirmed the click landed — and 6-8s
+on `/devices`, `/analysis` and `/compliance`. Three changes that touch no query: render
+the shell (title, subtitle, filter bar) immediately, put skeleton rows in the data
+region, and stream counts ahead of rows.
+
+⛔ **The compliance headline is already a stored artefact being recomputed on every
+visit** — a nightly `fleet_dashboard_snapshots` row, which the card itself labels as a
+daily snapshot. Serving it from that row with a quiet background refresh is the
+cheapest item in this row. ⛔ Rule hygiene aggregating 1,957 findings over 1,822 rules
+per load is the same shape and has no snapshot behind it, so it needs the skeleton,
+not a cache.
+
+### 89d — navigation: 20 destinations across three overlapping strips. LARGE, and a DECISION rather than a sweep
+
+Sidebar 20 destinations / 6 groups, plus the Overview's own 7-tab strip, plus a third
+strip inside Compliance Scores. The overlaps are direct: Controls and Exceptions each
+have two routes with nothing saying which you are on; Overview's Rules duplicates Risk
+→ Rule hygiene; Fleet Health duplicates Assets → Lifecycle and health. Parents only
+expand, so the click produces nothing a user reads as progress, and with three groups
+open the sidebar itself scrolls past Settings.
+
+⛔ **IT MUST NOT BE DONE AS A RENAME, AND THREE SUCCESSIVE RESTRUCTURES HAVE ALREADY
+SAID SO**: "HREFS ARE UNCHANGED … Do not finish the job by renaming the routes", and
+`tests/navigation.test.js` asserts every historical destination is still in the
+registry with a page behind it. The review's own proposal keeps every href, which is
+the right constraint. ⛔ **It partly REVERSES v2.227.0**, which promoted Compliance
+from leaf to group precisely BECAUSE all three children had become real routes, after
+`lib/navRegistry.js` had refused the group while four of six candidate children were
+`?view=` params — "a disclosure containing one real destination and two entries that
+cannot be opened is a menu that lies about what the product does". Collapsing Controls
+and Exceptions back into tabs is defensible but that refusal must be re-read first,
+and `isActive` matches by PREFIX, so a second top-level leaf under `/compliance/...`
+lights two sections at once.
+
+### 89e — work-queue ownership and bulk action. Blocked on the schema decision in correction 3
+
+Owner, due date, snooze-with-reason, row multi-select with bulk acknowledge/assign,
+and root-cause grouping — ten consecutive rows reading "N licences have expired on X"
+are one procurement task fragmented ten ways, and should be one item reading "23
+licences expired across 10 firewalls".
+
+⛔ **The snooze/accept-risk half is already half-built on the far side of the app and
+the review is right that the two are not connected:** `compliance_exceptions` carries
+an owner, a mandatory expiry evaluated at read time, a compensating control and four
+states. ⛔ An accept-risk path from `/work` into that table must keep both of its
+rules: an exception may only be recorded against a check ACTUALLY FAILING on that
+device (otherwise someone pre-accepts a future failure), and **an exception may never
+move a score** — if that ever changes, the `operate` gate must be revisited in the
+same commit.
+
+### 89f — three charts that mislead, and one verified duplication. PARTLY CHECKED
+
+- **Threats by severity** (Overview → Security) draws five linear bars for Critical 2,
+  High 42, Medium 825,202, Low 161,670, Informational 1,254,905 — so **the two critical
+  threats are invisible on the panel whose job is to show them**. Log scale with a
+  labelled axis, or split Critical/High out and reduce the rest to one muted line.
+  UNCHECKED.
+- **The same panel prints each severity twice** — "Critical critical", "Medium error,
+  medium", "Informational informational" — which reads as a label field and a raw
+  vendor value both rendering. UNCHECKED, and likely a one-line fix.
+- **The compliance cards draw the same data twice**: a stacked pass/fail/warning/na bar
+  and then a donut of the same percentage. Keep the bar, which carries four states in
+  one object. UNCHECKED.
+- ⛔ **CVE severity repeats "No change since yesterday" under each of four numbers.
+  CHECKED — and it is a local copy of a shared decision.** `CveSeveritySummary.js`
+  carries its OWN `deltaLabel()` returning that full sentence and never calls
+  `components/ui/DeltaBadge.js`, whose v2.215.0 decision replaced exactly that string
+  with a `▬ 0` glyph while keeping the phrase for screen readers — three states kept
+  apart on purpose (no prior value / measured and unchanged / changed). So v2.215.0's
+  fix never reached this panel. Route it through `DeltaBadge` rather than editing the
+  local string, or the next change to that decision misses it again.
+
+### 89g — five figures that want to be pictures, and a map coloured by the wrong attribute. UNCHECKED
+
+Ruleset overview's seven plain numbers (1,822 total · 1,324 enabled · 498 disabled ·
+963 unused · 169 shadow · 13 redundant · 13 any-any) → one composition bar; ⛔ the
+paragraph currently needed above it to explain that the classes OVERLAP and will not
+sum to the total is what a well-drawn bar makes self-evident. Rule hygiene's four
+boxes plus a 17×5 numeric matrix → a stacked bar per device sorted by critical count,
+table beneath. The security score's "Vuln 49, Rule 47, Compliance 48" → a three-segment
+contribution bar; all three being near-equal is itself a finding the text hides.
+30-day sparklines in place of the repeated no-change strings. And the fleet map encodes
+**vendor** as node colour, the least diagnostic attribute available — colour by risk or
+collection health, vendor as shape or badge, plus zoom, pan, search and non-colliding
+labels.
+
+⛔ **`recharts` RENDERS NOTHING SERVER-SIDE** (measured: a 127-byte empty wrapper, no
+`<svg>`, not one datum), so on a `force-dynamic` page any of these must be drawn with
+CSS the way `IndicatorMatchTrend.js` and `IndicatorMatchBreakdown.js` are, importing
+`CHART_TITLE_STYLE` from the one chart grammar.
+
+### 89h — table truncation. UNCHECKED, cheap, and it violates a rule this file already carries
+
+`/devices` Collected shows "2026-12-03 17:..." on **every** row, which tells the reader
+nothing; HA truncates to "Active, version r", Version to "v7.4.9,build2829,2...", and
+the status subtitle to "Failing, config collection 0% succ" / "Degraded, VPN session
+polling 7". Relative time ("3h ago") with the exact value on hover, a `title` on every
+truncated cell, and no mid-word clipping. ⛔ **Density was already Dense in that
+session, and CLAUDE.md's density rule is that density changes ROW GEOMETRY ONLY and
+"must never hide a column, truncate a value or drop a badge"** — so this is that rule
+being broken at a setting the control offers.
+
+### 89i — accessibility: structural, not contrast, and about a day's work. PARTLY CHECKED (v2.223.1 did the h1; none of the below)
+
+Card titles that look and read like headings are styled `div`s, so a device page
+several screens long has one `h1` and no outline to jump through — v2.223.1 fixed the
+PAGE title and did not touch card titles. None of the three tab strips carries
+`role="tab"`, `aria-selected` or arrow-key navigation, so keyboard users cannot move
+through them the way the visual design implies. Tables carry no `th scope` and no
+`aria-sort` although `/devices` sorts by Device by default and draws an arrow, making
+that state purely visual. No `aria-live` anywhere, so a filter taking 17 rows to 3
+announces nothing. 38 of 48 SVGs carry neither a label nor `aria-hidden`.
+
+Contrast is strong — 6 failing combinations in dark, 2 marginal in light (4.3 and 4.27
+against 4.5) — and four are worth fixing: the sidebar version string at **2.01:1**
+(white at 22% opacity, which is also 89j's ad-hoc rgba scale), the Collapse label at
+3.82, the notification count badge at 2.17, and ⛔ **the KEV badge at 2.77 (10px white
+on saturated red), which is the one that matters because it carries real meaning and
+appears throughout the alert lists.**
+
+### 89j — the token system is real and components keep going round it. Counts UNCHECKED (reviewer measured one device page)
+
+19 distinct text colours against a target of 4-5, including **six ad-hoc `rgba` whites
+at .22/.4/.45/.5/.6/.62 — a secondary text scale invented in component CSS beside the
+tokens the app already defines**; 10 font sizes including a 17px that is off every
+scale, with 115 elements at 12px or below; 7 radii including 1, 2 and 3px; Arial on 5
+elements, a fallback leak from unstyled native controls; 14 breakpoints against 4-5
+named. Plus the native `select` for Protocol on `/topology` sitting beside custom
+dropdowns everywhere else; title-case headings ("Vulnerability Trends", "Device
+Details", "SNMP Monitoring") against the sentence case the rest of the product uses;
+and ⛔ **series colour conflated with status colour** on the device page (CPU 7.90% in
+RED, Memory 42.63% in blue), which needs two token families — the rest of the product
+uses red for danger and a reader will read it that way whatever it encodes.
+
+### 89k — smaller, named, cheap
+
+⛔ **404 is the raw framework default** — plain white, no shell, no navigation, no
+theme, no way back (CHECKED: no `app/not-found.js`). · All-dash rows and empty columns
+should collapse rather than render: Site on Rule hygiene is a dash on 16 of 17 rows,
+and 8 of 17 rows on Security events by device are entirely dashes, so half that table
+carries no information — one line reading "8 devices recorded no security detections".
+· Global search promises "firewalls, CVEs, pages" and returns one small Firewalls
+group with no CVE results, no page results, no recent searches and no no-results
+guidance; with 20 destinations a real command palette would do more for navigation
+than any sidebar change, and it is the natural companion to 89d. · `/topology` shows a
+four-field form, a caveat **longer than the feature**, and ~500px of void where three
+clickable example queries, the last five paths run, and a note of which devices have
+no interface data belong — reuse the Reports detail pane's pattern, which states what
+the document will contain before you generate it.
+
+### Order, and what it rests on
+
+⛔ **The review's own "if you only do three, do 1, 3 and 5" is close but 3 is wrong as
+written** — see 89a: "pick one direction" would mean changing a documented polarity,
+which is a contract change, when the defect is one presentational cell. Reordered:
+
+| order | sub-item | why it is first | size |
+|---|---|---|---|
+| 1 | **89a** | the only finding that actively MISLEADS, it maps onto a Critical Rule this codebase already carries, and it is one component | small |
+| 2 | **89f** (CVE severity) | CHECKED, one import, and it restores a decision already taken | trivial |
+| 3 | **89b** | v2.244.0's lesson with v2.244.0's remedy, on the heaviest page | small |
+| 4 | **89c** | removes the impression the product is slow; the compliance half is a cache read of a row that already exists | medium |
+| 5 | **89h**, **89k** (404, all-dash rows) | cheap, visible, and 89h is a rule being broken at a shipped setting | small |
+| 6 | **89i** | a day, and it is what a procurement accessibility questionnaire asks for | small |
+| 7 | **89g**, **89j** | real, but they are sweeps and want the token decisions settled first | medium |
+| 8 | **89d**, **89e** | both need a DECISION before any code — one reverses part of v2.227.0, the other needs a schema column | large |
+
 ## Row 88 — `tests/dataDirAcl.test.js` can be satisfied by prose (opened 2026-12-03)
 
 Found while closing row 86d, measured, and **deliberately not fixed in that
