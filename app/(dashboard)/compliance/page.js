@@ -21,9 +21,12 @@ import ComplianceMatrix, {
   STANDARDS,
   STANDARD_META,
   DeviceCoverageStrip,
-  coveragePips as sharedCoveragePips,
 } from '../../../components/compliance/ComplianceMatrix';
 import StandardCard from '../../../components/compliance/StandardCard';
+// ⛔ EXTRACTED so the per-card coverage strip can be RENDERED by a test rather
+// than scanned as source — a mutation that neutralised its gap line survived a
+// source scan. See the file's own header.
+import CoverageStrip, { CoveragePips } from '../../../components/compliance/CoverageStrip';
 import ComplianceTabs from '../../../components/compliance/ComplianceTabs';
 import ComplianceTrendChart from '../../../components/compliance/ComplianceTrendChart';
 import TopFailingControls from '../../../components/compliance/TopFailingControls';
@@ -494,56 +497,6 @@ function aggregateCheckSets(findings) {
 // coverage column added later needed the same meter — two renderers for one
 // statement is two sets of dimensions and two chances for one of them to pick
 // up a hue. The shared one lives beside the matrix that also uses it.
-function coveragePips(coverage) {
-  // The 4px nudge aligns the meter with the first line of the text beside it
-  // under `alignItems: flex-start`; it is this caller's layout, not the meter's.
-  return (
-    <span style={{ display: 'inline-flex', marginTop: 4 }}>
-      {sharedCoveragePips(
-        coverage,
-        `${coverage.gradeLabel}: ${coverage.answeredChecks === null ? 'an unknown number of' : coverage.answeredChecks} SecVault checks behind this figure`
-      )}
-    </span>
-  );
-}
-
-// ⛔ THE FIGURE MAY NEVER APPEAR NAKED. This sits in the same grid cell as the
-// card whose percentage it qualifies, in the same reading motion — not in a
-// footnote, not behind a tooltip, and not once at the top of the page for five
-// different denominators. AnswerHeader's own coverage line established the
-// rule; this applies it per standard.
-function coverageStrip(coverage) {
-  if (!coverage) return null;
-  const evidence = coverageEvidence(coverage);
-  return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'flex-start',
-        gap: 'var(--s2)',
-        padding: 'var(--s2) var(--s3)',
-        fontSize: 'var(--text-xs)',
-        lineHeight: 1.5,
-        color: 'var(--text-muted)',
-        borderLeft: '2px solid var(--unmeasured)',
-        background: 'var(--surface-subtle)',
-        borderRadius: 'var(--radius-sm)',
-      }}
-    >
-      {coveragePips(coverage)}
-      <span style={{ flex: '1 1 auto' }}>
-        <b style={{ color: 'var(--unmeasured)', fontWeight: 600 }}>{coverage.gradeLabel}</b>
-        {' · '}
-        {coverage.headline}
-        {coverage.detail ? '; ' : '. '}
-        {coverage.detail}
-        <span style={{ display: 'block', marginTop: 2 }}>{coverage.caveat}</span>
-      </span>
-      {evidence && <EvidenceMark evidence={evidence} subject={`${coverage.label} coverage`} />}
-    </div>
-  );
-}
-
 // The fleet table's version: five columns of bare percentages need their five
 // denominators stated once, above the grid, because the column HEADER is the
 // only place the standard is named there.
@@ -575,7 +528,7 @@ function coverageLegend(coverageByStandard) {
             const evidence = coverage ? coverageEvidence(coverage) : null;
             return (
               <div key={s.key} style={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--s2)' }}>
-                {coverage && coveragePips(coverage)}
+                {coverage && CoveragePips(coverage)}
                 <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', lineHeight: 1.5 }}>
                   <b style={{ color: 'var(--text-secondary)' }}>{s.label}</b>
                   {' — '}
@@ -915,6 +868,25 @@ export default async function CompliancePage({ searchParams }) {
         </Card>
       )}
 
+      {/* ⛔ THE REFUSAL, ONCE, AND ALWAYS VISIBLE. It was printed per card, five
+          times, with only the standard's name changing (roadmap 89b). It is an
+          ABSENCE CLAIM about what SecVault does not hold, so it may not go
+          behind a click and may not go into a hover — only the repetition was
+          the problem. `COVERAGE_CLAIM` is the generic form the engine exports
+          for exactly this placement, and `complianceCoverage.js` documents the
+          pairing: a surface that prints the claim beside the figures uses
+          `basis` per standard rather than `statement`. */}
+      <div
+        style={{
+          fontSize: 'var(--text-xs)',
+          color: 'var(--text-muted)',
+          lineHeight: 1.5,
+          marginBottom: 'var(--s2)',
+        }}
+      >
+        {COVERAGE_CLAIM}
+      </div>
+
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 16 }}>
         {STANDARDS.map((s) => {
           const meta = STANDARD_META[s.key] || {};
@@ -934,7 +906,7 @@ export default async function CompliancePage({ searchParams }) {
                 viewMoreHref={`/compliance/${selected.id}/standards#${s.key}`}
                 lastRunAt={lastRunAt}
               />
-              {coverageStrip(coverage[s.key])}
+              <CoverageStrip coverage={coverage[s.key]} />
             </div>
           );
         })}

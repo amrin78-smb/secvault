@@ -1277,8 +1277,8 @@ records what was CHECKED against the code, the corrections, and the order, not t
 argument.
 
 ⛔ **STATUS, 2026-12-04: 89a AND 89f CLOSED in v2.244.5; 89f's duplicated-severity-label
-half AND 89k's 404 CLOSED in v2.244.6.** Everything else is open as written. Next by the
-order at the foot of this row: **89b**. ⛔ **89f is NOT fully closed** — the linear-scale
+half AND 89k's 404 CLOSED in v2.244.6; 89b CLOSED in v2.244.7.** Everything else is open as written. Next by the
+order at the foot of this row: **89c**. ⛔ **89f is NOT fully closed** — the linear-scale
 problem on Threats by severity (Critical 2 invisible beside Informational 1,254,905) and
 the bar/donut duplication on the compliance cards are both still open, and both are
 chart-design judgements rather than quick fixes.
@@ -1407,7 +1407,7 @@ TWO shared functions, so "point at the shared one" is not a well-defined instruc
 **Needs a decision about which measure each governs, written down, before another
 surface picks one.**
 
-### 89b — the compliance methodology prose is v2.244.0's own lesson, one page over. UNCHECKED here (measured by the reviewer on the live page)
+### 89b — ⛔ **CLOSED v2.244.7.** The compliance methodology prose was v2.244.0's own lesson, one page over
 
 ~300 words of near-identical prose across five framework cards whose only variable is
 four numbers, plus a further two-sentence block above them. ⛔ **v2.244.0 is the
@@ -1424,6 +1424,44 @@ longer justification one click away (never into a hover) and a test asserts ever
 failure, gap and absence claim still renders OUTSIDE a `<details>`. ⛔ `COVERAGE_CLAIM`
 and the no-second-percentage rule still bind: the chip may not become a rival figure,
 and no framework total may be invented.
+
+⛔ **WHAT SHIPPED (v2.244.7), and the decision that shaped it: COUNTS VISIBLE, DERIVATION
+ONE CLICK AWAY.** `coverageStrip` rendered the grade, the mapping headline, the whole
+derivation AND the per-standard refusal, five times. It now renders the grade, the
+`denominator` and the `gaps`; the derivation moved into the evidence drawer that was
+**already on the strip**, so no new disclosure mechanism was invented and nothing went
+into a hover; and the refusal is ONE page-level `COVERAGE_CLAIM` note above the grid.
+⛔ **`complianceCoverage.js` HAD ALREADY WRITTEN THE DIAGNOSIS AND THE REMEDY** — its own
+comment says a surface printing the claim beside the figures should use `basis` rather
+than `statement`, because repeating one disclaimer five times in an eyeful "is how a
+reader learns to skip it — and the one they then skip is the one that matters." The
+engine predicted this page's defect and the page did it anyway.
+
+⛔ **THE DANGEROUS PART WAS WHICH HALF TO HIDE, AND `detail` MADE IT EASY TO GET WRONG.**
+It is ONE string mixing the arithmetic path with ABSENCE CLAIMS ("N could not be assessed
+at all", "how many of them ran here is not known"), so moving `detail` wholesale behind
+the click — the obvious implementation — would have hidden those too, which is the
+omission v2.244.0's test exists to prevent. The engine now also returns
+`denominator` / `gaps` / `derivation`, **additively**: `detail`, `headline`, `basis`,
+`statement` and `caveat` are byte-identical, so the audit PDF, the per-device page and
+the custom report are untouched. A test pins that the three partition `detail` BY LENGTH,
+so a clause added later cannot land in none of them and silently stop rendering anywhere.
+
+⛔ **AND A MUTATION SURVIVED, WHICH IS WHY `components/compliance/CoverageStrip.js` NOW
+EXISTS.** While the strip lived in the page it could only be asserted against SOURCE
+TEXT — the page is an async server component that opens a pool, so it cannot be required
+into `npm test` — and neutralising the gap line with `{false && (…)}` left the entire
+suite GREEN while an absence claim silently stopped appearing on screen. **That is the
+third time in this repo a guard has been satisfied by a mention** (`useFocusTrap`'s
+import, `RISK_MARK[tier]`'s own text, and `hasFixedVersionsSql`'s import line). Extracted
+and mounted, the wrong answer for a conditional render is an EMPTY OUTPUT: invisible in
+source, obvious in markup. Four mutations verified red afterwards, including **hiding the
+gaps in a `title` attribute**, which the source-scan version could never have caught.
+
+⛔ **STILL OPEN on this page:** the bar-and-donut duplication on each card (89f's third
+bullet) — `StandardCard` draws a stacked pass/fail/warning/na bar AND a donut of the same
+percentage — and the review's "about 260 words removed" figure was never re-measured
+after the fact. The word count was not the point; the placement was.
 
 ### 89c — perceived performance. Timings UNCHECKED (reviewer's, over the VPN); the compliance half is a FACT about this product
 
@@ -1628,8 +1666,8 @@ which is a contract change, when the defect is one presentational cell. Reordere
 |---|---|---|---|
 | ~~1~~ | ~~**89a**~~ | ✅ **DONE v2.244.5** — and it closed an instance of row 63 and opened the two-bandings question above | small |
 | ~~2~~ | ~~**89f**~~ | ✅ **DONE v2.244.5** — the swap itself exposed a missing direction and a fabricated zero prior | trivial |
-| **3 ← next** | **89b** | v2.244.0's lesson with v2.244.0's remedy, on the heaviest page | small |
-| 4 | **89c** | removes the impression the product is slow; the compliance half is a cache read of a row that already exists | medium |
+| ~~3~~ | ~~**89b**~~ | ✅ **DONE v2.244.7** — and it forced CoverageStrip out of the page so the guard could fire | small |
+| **4 ← next** | **89c** | removes the impression the product is slow; the compliance half is a cache read of a row that already exists | medium |
 | 5 | **89h**, 89k (all-dash rows) | ✅ **89k's 404 DONE v2.244.6**; 89h still open and is a rule being broken at a shipped setting | small |
 | 6 | **89i** | a day, and it is what a procurement accessibility questionnaire asks for | small |
 | 7 | **89g**, **89j** | real, but they are sweeps and want the token decisions settled first | medium |
