@@ -97,7 +97,14 @@ function Note({ tone, children }) {
  * @param {boolean} perDevice true on a single firewall's tab, which changes the
  *                            wording only — never which facts are shown
  */
-export default function WebActivityPanel({ web, perDevice = false }) {
+// ⛔ `titleAs` IS THREADED RATHER THAN HARDCODED BECAUSE THIS PANEL HAS TWO
+// HOSTS AT DIFFERENT HEADING DEPTHS. On the Overview the page's own name is the
+// `h1`, so this card is an `h2`; under `/devices/[id]` the `h1` is the FIREWALL
+// and `PageHeader` is already `h2` for the view, so the same card is an `h3`.
+// A hardcoded level would be wrong on one of the two, and which one is not
+// something this file can know. Default `h2` keeps the Overview correct with no
+// call-site change.
+export default function WebActivityPanel({ web, perDevice = false, titleAs }) {
   if (!web) return null;
 
   const { identified, categories, bytesCapable, hours } = web;
@@ -109,7 +116,7 @@ export default function WebActivityPanel({ web, perDevice = false }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle compact>Web &amp; application activity ({hours}h)</CardTitle>
+        <CardTitle compact titleAs={titleAs}>Web &amp; application activity ({hours}h)</CardTitle>
       </CardHeader>
       <CardBody>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 20 }}>

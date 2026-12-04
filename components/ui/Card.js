@@ -36,9 +36,46 @@ export function CardHeader({ children, className = '', style }) {
  * page-level cards. Both already existed in app/globals.css and both are the
  * right treatment — only adoption was missing.
  */
-export function CardTitle({ children, className = '', style, compact = false }) {
+/*
+ * ⛔ AND IT WAS A `<div>`, SO NONE OF IT WAS IN THE DOCUMENT OUTLINE (fixed
+ * v2.244.11, roadmap 89i). v2.215.0 gave card titles the right TREATMENT and
+ * left them the wrong ELEMENT, so a device page several screens long had one
+ * `h1` and nothing to jump through: a screen-reader user listing a page's
+ * headings got the page name and then nothing, and "go to next heading" — the
+ * first thing a keyboard user does on arrival — walked past every section on
+ * the page. ⛔ Exactly the defect v2.223.1 fixed for `PageHeader` across thirty
+ * pages, one level down, and invisible for the same reason: the rendered pixels
+ * are identical either way.
+ *
+ * ⛔ `h2` BY DEFAULT, BECAUSE A CARD IS A SECTION OF A PAGE WHOSE NAME IS THE
+ * `h1`. The level is overridable and the set is deliberately `h2`/`h3`/`h4`
+ * with **no `h1`** — the page owns the only `h1`, and
+ * `tests/pageHeading.test.js` fails the build on a second heading source.
+ * ⛔ `h3` IS CORRECT ON THE SIX PER-DEVICE ROUTES and on
+ * `/compliance/[deviceId]`, where `DeviceContextHeader`'s `h1` is the
+ * FIREWALL'S NAME and `PageHeader` is already demoted to `h2` for the view —
+ * so a card there is a subsection of the view, not a sibling of it.
+ *
+ * ⛔ AN UNRECOGNISED VALUE FALLS BACK TO `h2`, NEVER TO A `div`: the div is the
+ * defect, so the failure direction must be a heading at a debatable level
+ * rather than silently no heading at all. Same rule, same reason, as
+ * `PageHeader`'s own `titleAs`.
+ *
+ * ⛔ VISUALLY INERT, AND THAT IS MEASURED RATHER THAN ASSUMED. `app/globals.css`
+ * opens with `*, *::before, *::after { margin: 0; padding: 0 }`, so a heading
+ * element carries no UA margin here, and `.card-title` / `.card-title-compact`
+ * already set font-size, weight and colour over the UA defaults. Verified by
+ * rendering the real stylesheet before and after: every card heading's computed
+ * font-size, weight, colour and margin is byte-identical.
+ */
+const CARD_HEADING_LEVELS = new Set(['h2', 'h3', 'h4']);
+
+export function CardTitle({ children, className = '', style, compact = false, titleAs }) {
   const base = compact ? 'card-title-compact' : 'card-title';
-  return <div className={`${base} ${className}`} style={style}>{children}</div>;
+  // A plain string, never a component reference, so a caller cannot pass an
+  // arbitrary element in — the contract PageHeader.titleAs already follows.
+  const Title = CARD_HEADING_LEVELS.has(titleAs) ? titleAs : 'h2';
+  return <Title className={`${base} ${className}`} style={style}>{children}</Title>;
 }
 
 export function CardBody({ children, className = '', style }) {

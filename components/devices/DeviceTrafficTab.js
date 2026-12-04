@@ -71,7 +71,8 @@ function Panel({ title, children }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle compact>{title}</CardTitle>
+        {/* h3 throughout this tab: it renders only under /devices/[id]. */}
+        <CardTitle compact titleAs="h3">{title}</CardTitle>
       </CardHeader>
       <CardBody>{children}</CardBody>
     </Card>
@@ -297,7 +298,7 @@ export default async function DeviceTrafficTab({ deviceId, deviceName, canSearch
           On a FortiGate over SSH the whole volume half is legitimately
           unanswerable, and the panel says so rather than rendering
           empty. */}
-      {web ? <div style={{ marginBottom: 16 }}><WebActivityPanel web={web} perDevice /></div> : null}
+      {web ? <div style={{ marginBottom: 16 }}><WebActivityPanel web={web} perDevice titleAs="h3" /></div> : null}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
         <Panel title="Log volume (24h)">
           <div style={{ display: 'flex', gap: 'var(--s5)', flexWrap: 'wrap', marginBottom: 'var(--s4)' }}>

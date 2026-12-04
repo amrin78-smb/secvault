@@ -403,7 +403,10 @@ export default function ExceptionsPanel({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Accepted risk (compliance exceptions)</CardTitle>
+        {/* h3: mounted only on /compliance/[deviceId], whose h1 is the FIREWALL
+            and whose PageHeader is h2. Fleet-wide exceptions are a different
+            page and do not render this panel. */}
+        <CardTitle titleAs="h3">Accepted risk (compliance exceptions)</CardTitle>
         {canWrite && availableChecks.length > 0 && (
           <Button type="button" variant="secondary" onClick={() => setOpen((v) => !v)}>
             {open ? 'Cancel' : 'Record an exception'}

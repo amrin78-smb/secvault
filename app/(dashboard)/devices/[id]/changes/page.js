@@ -402,7 +402,9 @@ export default async function DeviceChangesPage({ params, searchParams }) {
 
       <Card>
         <CardHeader>
-          <CardTitle>Baseline Drift</CardTitle>
+          {/* h3: DeviceContextHeader owns the h1 (the firewall) and PageHeader is
+              already h2 (the view), so a card here is a subsection of it. */}
+          <CardTitle titleAs="h3">Baseline Drift</CardTitle>
         </CardHeader>
         <CardBody>
           {!baselineRow ? (
@@ -442,7 +444,7 @@ export default async function DeviceChangesPage({ params, searchParams }) {
 
       <Card>
         <CardHeader>
-          <CardTitle>Compare Versions</CardTitle>
+          <CardTitle titleAs="h3">Compare Versions</CardTitle>
         </CardHeader>
         <CardBody>
           {versions.length === 0 ? (
