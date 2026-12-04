@@ -1276,8 +1276,12 @@ up as a Claude Doc, "SecVault UI and usability review"
 records what was CHECKED against the code, the corrections, and the order, not the
 argument.
 
-⛔ **STATUS, 2026-12-04: 89a AND 89f ARE CLOSED in v2.244.5. Everything else is open
-as written.** Next by the order at the foot of this row: **89b**.
+⛔ **STATUS, 2026-12-04: 89a AND 89f CLOSED in v2.244.5; 89f's duplicated-severity-label
+half AND 89k's 404 CLOSED in v2.244.6.** Everything else is open as written. Next by the
+order at the foot of this row: **89b**. ⛔ **89f is NOT fully closed** — the linear-scale
+problem on Threats by severity (Critical 2 invisible beside Informational 1,254,905) and
+the bar/donut duplication on the compliance cards are both still open, and both are
+chart-design judgements rather than quick fixes.
 
 ⛔ **ITS OBSERVATIONS ARE A READER'S ACCOUNT OF THE RUNNING CONSOLE, NOT MEASUREMENTS
 TAKEN FROM THIS REPO**, and this file's rule is that every number in it is measured.
@@ -1481,9 +1485,27 @@ same commit.
   threats are invisible on the panel whose job is to show them**. Log scale with a
   labelled axis, or split Critical/High out and reduce the rest to one muted line.
   UNCHECKED.
-- **The same panel prints each severity twice** — "Critical critical", "Medium error,
-  medium", "Informational informational" — which reads as a label field and a raw
-  vendor value both rendering. UNCHECKED, and likely a one-line fix.
+- ⛔ **CLOSED v2.244.6. The same panel printed each severity twice** — "Critical
+  critical", "Medium error, medium", "Informational informational" — which the review
+  read as "a label field and a raw vendor value both rendering". **CHECKED, and it was
+  neither a stray raw value nor the one-line fix this bullet predicted.** It is a
+  DELIBERATE disclosure: `getThreatsBySeverity` merges the PAN-OS and FortiOS severity
+  vocabularies, and each level carries the vendor words that landed on it "so a merge is
+  visibly a merge, not a silent relabelling". It degenerates when the vendor's own word
+  simply IS the level name — Palo Alto says "critical", the level is "Critical" — so it
+  printed an echo and looked like a bug.
+  ⛔ **THE RISK WAS OVER-FIXING IT, AND THAT IS WHAT THE TEST PINS.** Hiding the vendor
+  words whenever they look redundant removes the disclosure exactly where it carries
+  information: "Medium error, medium" must stay **"Medium error"**, because the vendor
+  said "error" and SecVault merged it into Medium, which is the case the feature exists
+  for. The shared pure `informativeVendorWords()` drops ONLY a case-insensitive echo of
+  the level name, de-duplicates on the same basis, and **suppresses nothing at all for an
+  unrecognised level** (`Level N`, or a null label) — a level SecVault cannot name is
+  where the vendor's words are the only information there is. Three mutations red,
+  including the over-fix.
+  ⛔ **The cost was never cosmetic:** a reader who concludes a panel is broken discounts
+  every other figure on it, and this is the panel the review called "the clearest
+  failure".
 - **The compliance cards draw the same data twice**: a stacked pass/fail/warning/na bar
   and then a donut of the same percentage. Keep the bar, which carries four states in
   one object. UNCHECKED.
@@ -1572,8 +1594,18 @@ uses red for danger and a reader will read it that way whatever it encodes.
 
 ### 89k — smaller, named, cheap
 
-⛔ **404 is the raw framework default** — plain white, no shell, no navigation, no
-theme, no way back (CHECKED: no `app/not-found.js`). · All-dash rows and empty columns
+⛔ **CLOSED v2.244.6. 404 was the raw framework default** — plain white, no shell, no
+navigation, no theme, no way back (CHECKED: there was no `app/not-found.js`; verified
+after, the built `_not-found.html` carries the branded copy and Next's own "This page
+could not be found" is gone). ⛔ **No sidebar, deliberately**: it serves from the ROOT
+layout and is reachable signed in and signed out, so a capability-built nav would mean
+inventing a session or drawing an empty rail. ⛔ **And it makes no claim about WHY, which
+is a leak decision rather than vagueness** — an out-of-scope device answers 404 ON
+PURPOSE so a restricted account cannot enumerate the estate by walking ids, so "it may
+have been mistyped, or it may point at something this account cannot see" is the only
+sentence that is both honest and silent. ⛔ `app/error.js` / `global-error.js` are still
+absent and were NOT added: the review did not raise them, and an error boundary is a
+different decision from a 404. · All-dash rows and empty columns
 should collapse rather than render: Site on Rule hygiene is a dash on 16 of 17 rows,
 and 8 of 17 rows on Security events by device are entirely dashes, so half that table
 carries no information — one line reading "8 devices recorded no security detections".
@@ -1598,7 +1630,7 @@ which is a contract change, when the defect is one presentational cell. Reordere
 | ~~2~~ | ~~**89f**~~ | ✅ **DONE v2.244.5** — the swap itself exposed a missing direction and a fabricated zero prior | trivial |
 | **3 ← next** | **89b** | v2.244.0's lesson with v2.244.0's remedy, on the heaviest page | small |
 | 4 | **89c** | removes the impression the product is slow; the compliance half is a cache read of a row that already exists | medium |
-| 5 | **89h**, **89k** (404, all-dash rows) | cheap, visible, and 89h is a rule being broken at a shipped setting | small |
+| 5 | **89h**, 89k (all-dash rows) | ✅ **89k's 404 DONE v2.244.6**; 89h still open and is a rule being broken at a shipped setting | small |
 | 6 | **89i** | a day, and it is what a procurement accessibility questionnaire asks for | small |
 | 7 | **89g**, **89j** | real, but they are sweeps and want the token decisions settled first | medium |
 | 8 | **89d**, **89e** | both need a DECISION before any code — one reverses part of v2.227.0, the other needs a schema column | large |

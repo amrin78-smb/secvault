@@ -4,6 +4,7 @@ import Card, { CardHeader, CardTitle, CardBody } from '../ui/Card';
 import Badge from '../ui/Badge';
 import Table from '../ui/Table';
 import {
+  informativeVendorWords,
   getTopAttackers,
   getTopTargets,
   getTopThreats,
@@ -346,11 +347,20 @@ export async function ThreatSeverityWidget() {
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 2 }}>
                     <span style={rowLabel}>
                       {l.label}
-                      {/* Both vendors' words are shown so a merged level is
-                          visibly a merge, not a silent relabelling. */}
-                      <span style={{ marginLeft: 6, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
-                        {l.vendorWords.join(', ')}
-                      </span>
+                      {/* ⛔ The vendor's own words are shown so a merged level is
+                          visibly a merge, not a silent relabelling — but ONLY the
+                          words that are not an echo of the level name. Palo Alto
+                          says "critical" and the level is "Critical", so this
+                          printed "Critical critical" and read as a rendering
+                          fault rather than a disclosure (roadmap 89f). The
+                          filtering is the shared pure rule, not a local one, so
+                          the row and any other consumer cannot disagree about
+                          what counts as informative. */}
+                      {informativeVendorWords(l.label, l.vendorWords).length > 0 && (
+                        <span style={{ marginLeft: 6, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
+                          {informativeVendorWords(l.label, l.vendorWords).join(', ')}
+                        </span>
+                      )}
                     </span>
                     <span style={{ fontSize: 'var(--text-base)' }}><Num value={l.events} /></span>
                   </div>
