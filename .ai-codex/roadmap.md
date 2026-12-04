@@ -1283,8 +1283,21 @@ v2.244.9. ⛔ 89g's ruleset composition bar is REFUSED on measurement — see th
 half CLOSED in v2.244.10, its cache half still open; 89i CLOSED ENTIRELY in v2.244.11 +
 v2.244.12 (two of its four items were not what the review said — see the row); 89g's
 DISTINCT problem-rule count CLOSED in v2.244.12.** Everything else is open as written.
-Next by the order at the foot of this row: **89k's all-dash rows**, then the rest of 89g
-and 89j. ⛔ **89d and 89e still need a DECISION before any code.** ⛔ **89f is NOT fully closed** — the linear-scale
+⛔ **89k CLOSED and 89f CLOSED in v2.244.13.** What is LEFT of the twenty: **89j's token
+sweep** (the radii, the font-size scale and the series-vs-status colour question all want a
+DECISION first) and **89d / 89e**, which need a decision before any code. ⛔ **Everything
+remaining in this row is now a decision, not an implementation.**
+
+⛔ **RUNNING TALLY OF THE REVIEW'S ACCURACY, because it is the useful thing to know about
+the next external review:** of the twenty items, **three were wrong before work started**
+(recorded at the top of this row), and **five more turned out to be non-defects or wrong as
+specified once measured** — 89g's composition bar (would over-state problem rules by 13%),
+89i's three tab strips (navigation, not tabs), 89i's `aria-sort` (nothing outside `/devices`
+sorts by header), 89f's bar/donut duplication (the donut is the only printed score and the
+entire null state), and 89k's global search (CVEs and pages are both searched). ⛔ **Its
+headline judgement was still right**, and three of its findings were defects nothing in
+this repo could see: the heading-less card titles, 430 unscoped table headers, and the
+loading boundary that erased the page name. ⛔ **89f is NOT fully closed** — the linear-scale
 problem on Threats by severity (Critical 2 invisible beside Informational 1,254,905) and
 the bar/donut duplication on the compliance cards are both still open, and both are
 chart-design judgements rather than quick fixes.
@@ -1595,7 +1608,31 @@ device (otherwise someone pre-accepts a future failure), and **an exception may 
 move a score** — if that ever changes, the `operate` gate must be revisited in the
 same commit.
 
-### 89f — three charts that mislead, and one verified duplication. PARTLY CHECKED
+### 89f — ⛔ **CLOSED v2.244.13.** Two of its four items were real; the "verified duplication" was not
+
+⛔ **THE LINEAR SEVERITY SCALE — FIXED.** Critical **2** was 0.00009% of a shared axis
+beside Informational 1,254,905, i.e. invisible on the panel whose job is to show it.
+Critical/High are now scaled against EACH OTHER (2 → a 4.76% bar against High's 100%) and
+the three volume levels print exact counts with no bar, under wording that says the two
+groups are **not** on one scale. ⛔ **A log axis was refused**: readers routinely misread
+bar length on a log scale as a linear quantity, which trades one wrong impression for
+another. ⛔ **Nothing was dropped and no absent level was synthesised as a zero row.**
+⛔ **THE BAR/DONUT "DUPLICATION" IS REFUSED ON MEASUREMENT.** The donut is NOT a second
+rendering of the bar: it is the **only place the percentage appears at all** (the card's own
+text is four counts), it carries the compliance BAND hue where the bar's pass segment is
+`--green` unconditionally, and it is the **entire** `scorePct === null` rendering — the bar
+returns null whenever nothing is gradeable, so in both unmeasurable states there is nothing
+to duplicate. Removing it would delete the one compliance figure this product publishes and
+collapse "we could not measure this" toward "this scored nothing".
+⛔ **AND CHECKING THAT FOUND THE REAL DEFECT ONE LEVEL DOWN.** `StandardDonut`'s header has
+always said `reason` is "REQUIRED in spirit whenever `pct` can be null"; measured
+2026-12-05, **three of its four call sites passed none**, so "never audited" and "every
+check resolved N/A" landed on the same em-dash with the same generic tooltip — worst on the
+six small per-standard rings on a firewall's Overview tab, which carry only a label beneath.
+All four now explain their null from ONE definition in `lib/complianceDonutReason.js`
+(moved out of the JSX module so it can be tested by BEHAVIOUR rather than a source scan),
+and an unreadable total returns `undefined` and picks NEITHER cause.
+`tests/standardDonutReason.test.js`, four mutations red.
 
 - **Threats by severity** (Overview → Security) draws five linear bars for Critical 2,
   High 42, Medium 825,202, Low 161,670, Informational 1,254,905 — so **the two critical
@@ -1871,7 +1908,75 @@ and ⛔ **series colour conflated with status colour** on the device page (CPU 7
 RED, Memory 42.63% in blue), which needs two token families — the rest of the product
 uses red for danger and a reader will read it that way whatever it encodes.
 
-### 89k — smaller, named, cheap
+### 89k — ⛔ **CLOSED v2.244.13** (the 404 went in v2.244.6). Two of its four items were NOT defects
+
+⛔ **ALL-DASH ROWS AND COLUMNS — BUILT, AND THE GATE IS THE WHOLE POINT.**
+*Security events by device* collapses rows whose every numeric cell is zero (not just
+`threatEvents === 0`, so a row carrying any real measurement is never hidden): 9 of 17
+listed, 8 collapsed, names behind a `<details>` with the claim and the caveat always
+visible. ⛔ **It only collapses over a SWEPT window** (`coverage.evaluable === true`) —
+over an unaggregated rollup a zero is not a measurement, so collapsing there would
+manufacture the claim out of an aggregation that never ran. ⛔ **And it says what it is a
+statement ABOUT**: `getDeviceThreatSummary()` is `devices LEFT JOIN syslog_threat_hourly`,
+so "detected nothing" and "sends no IPS/AV/URL logs at all" arrive as the SAME ZERO — the
+line says the panel cannot tell them apart rather than summing them into one count.
+Separating them needs a per-device syslog-presence read, which is filed and not guessed
+at. ⛔ Gating the collapse also exposed a PRE-EXISTING caption bug: in the mixed state the
+caption said "A dash means no security detections were recorded" when it meant "not
+aggregated yet". `/analysis`'s **Site** column (a dash on 16 of 17 rows) collapses when no
+row carries a value, with `<col>`, `<th>` and `<td>` gated on ONE predicate byte-identical
+to the cell's own test, and the widths re-flowing to 100% in both states.
+⛔ **TWO INVARIANTS WERE UNGUARDED AND BOTH ARE NOW PINNED, BOTH FOUND BY MUTATION BY THE
+AGENT THAT WROTE THE FEATURE.** Deleting the collapse's coverage gate left
+`tests/calmFromUnreadData.test.js` at **34 of 34 PASSING**, because every case asserted a
+PHRASE was present and none asserted a dash row was still on screen. And gating the `<th>`
+without the `<td>` passed `tableColumns`, `tableScope` AND `jsxSyntax` — **29 of 29** —
+while rendering 8 headers over 9 cells, in a repo where `tests/tableColumns.test.js`
+already records that exact failure for the chooser-driven case. Three cases and three
+mutations each.
+
+⛔ **GLOBAL SEARCH — A NON-DEFECT, CHECKED.** The review reported "one small Firewalls
+group with no CVE results, no page results". Both halves are wrong: `GET /api/search`
+queries `advisories` by `cve_id`/`title` in the SAME request as devices, and
+`matchPages()` matches a nav entry's **LABEL** first, then `PAGE_KEYWORDS`, then every
+Settings destination. A query matching only a device name correctly returns only devices.
+⛔ What WAS thin is now fixed: a miss said only *"No results for X"*, so it names the
+fields it actually searches. ⛔ **"No recent searches" is REFUSED with a reason**, not
+deferred: the only store available is per-browser, and a search history on a shared
+operations console would persist firewall names, internal hostnames and addresses typed by
+an operator holding `view_log_search`, readable at that browser profile by the next person
+without signing in. `/logs` is capability-gated for exactly that data.
+
+⛔ **`/topology`'s OPENING — BUILT, AND IT NOW MAKES MORE CLAIMS THAN BEFORE.** Three
+clickable example queries derived from REAL `device_interfaces` rows, reusing
+`FleetMap`'s own `representativeIp()` rule byte for byte so the map's click-through and
+this list can never offer two different starting addresses for one firewall. Disabled,
+unparseable and `0.0.0.0` addresses are excluded with a reason each (the last one parses,
+so the parser cannot reject it — it is Fortinet's unnumbered-tunnel placeholder, an
+invented address with extra steps). The examples FILL the form and submit nothing, and
+Protocol/port stay at *Any* because a port is a claim about what services run and this
+read measured addresses. **Five distinct refusal sentences** (`read_failed` /
+`no_devices` / `no_interface_data` / `no_usable_address` / `single_endpoint`), and a failed
+read returns `ok: false` rather than `{examples: [], uncollectedCount: 0}`, which would
+claim full coverage off a query that never answered.
+⛔ **THE CAVEAT WAS NOT SHORTENED BY DROPPING A CLAIM — TWO OF ITS FOUR CLAIMS WERE NOWHERE
+ON THE PAGE AND TWO MORE ONLY IN A CHIP'S HOVER TEXT AFTER A QUERY RAN.** All four now
+render unconditionally between the form and the result, outside every `<details>`; only
+the MECHANISM (hop selection, NAT, longest-prefix, the per-vendor adapter scope) moved one
+click away. Mutation-checked in 8 states: moving any claim into the disclosure goes red.
+⛔ **"The last five paths run" is REFUSED.** `POST /api/topology/path-query` is a pure
+read-only computation with no persistence — which is WHY it is not admin-gated — and no
+table stores past queries. localStorage was refused too: a recent-paths list that silently
+differs per browser on a shared console is worse than none. Nothing disabled or empty is
+rendered in its place.
+⛔ **It needed `export const dynamic = 'force-dynamic'`** once it gained a server read, and
+the old comment claiming it needed none is corrected in place rather than deleted.
+⛔ **AND IT EXPOSED A WEAK SMOKE MARKER.** `/topology`'s only marker was the `PageHeader`
+subtitle, satisfied as soon as `page.js` returns and silent about the query tab beneath it.
+A second marker now comes from `PathQueryTab`'s own unconditional claims, so a tab that
+renders empty fails the sweep instead of passing behind a correct header.
+
+### 89k — the original list
 
 ⛔ **CLOSED v2.244.6. 404 was the raw framework default** — plain white, no shell, no
 navigation, no theme, no way back (CHECKED: there was no `app/not-found.js`; verified
@@ -1909,9 +2014,9 @@ which is a contract change, when the defect is one presentational cell. Reordere
 | ~~2~~ | ~~**89f**~~ | ✅ **DONE v2.244.5** — the swap itself exposed a missing direction and a fabricated zero prior | trivial |
 | ~~3~~ | ~~**89b**~~ | ✅ **DONE v2.244.7** — and it forced CoverageStrip out of the page so the guard could fire | small |
 | ~~4~~ | ~~**89c**~~ | ✅ **THE SHELL HALF DONE v2.244.10** — and its first implementation was a no-op that passed its own guard, which is the part worth reading. The compliance snapshot read is still open and is a behaviour change, not a presentational one | medium |
-| ~~5~~ | ~~**89h**~~, 89k (all-dash rows) | ✅ **89h AND 89k's 404 DONE**; the all-dash-rows half of 89k is still open | small |
+| ~~5~~ | ~~**89h**~~, ~~89k~~ | ✅ **ALL DONE** — 89h and the 404 in v2.244.6/.8, the all-dash rows, the topology opening and the search guidance in v2.244.13. Two of 89k's items were non-defects (the search) or refused with a reason (recent searches, recent paths) | small |
 | ~~6~~ | ~~**89i**~~ | ✅ **ALL FOUR HALVES DONE** — icons + contrast v2.244.9, card headings v2.244.11, `th scope` + tab semantics + `aria-live` v2.244.12. Two of the four were not what the review said: the three named tab strips are NAVIGATION and `role="tab"` on them is refused, and `aria-sort` outside `/devices` has nothing to fix | medium |
-| 7 ← next | **89g** (rest), **89j** | ⛔ **89g's ruleset bar stays REFUSED and the DISTINCT count it exposed is DONE (v2.244.12)** — the panel now says how many rules carry a problem at all. What remains there is the rule-hygiene stacked bars, the score contribution bar, sparklines and the fleet map's colour attribute. 89j is a sweep wanting the token decisions settled first | medium |
+| 7 | **89g** (rest), **89j** (rest) | ⛔ **89g's ruleset bar stays REFUSED and the DISTINCT count it exposed is DONE (v2.244.12)** — the panel now says how many rules carry a problem at all. What remains there is the rule-hygiene stacked bars, the score contribution bar, sparklines and the fleet map's colour attribute. 89j is a sweep wanting the token decisions settled first | medium |
 | 8 | **89d**, **89e** | both need a DECISION before any code — one reverses part of v2.227.0, the other needs a schema column | large |
 
 ## Row 88 — `tests/dataDirAcl.test.js` can be satisfied by prose (opened 2026-12-03)

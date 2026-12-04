@@ -4,6 +4,7 @@ import Card, { CardBody } from '../ui/Card';
 import Badge from '../ui/Badge';
 import { NotMeasuredBar } from '../ui/NotMeasured';
 import StandardDonut from './StandardDonut';
+import { standardNullReason } from '../../lib/complianceDonutReason';
 
 /**
  * @param {{key: string, label: string}} standard
@@ -243,11 +244,7 @@ export default function StandardCard({
               land on the same em-dash and are very different facts. */}
           <StandardDonut
             pct={stats.scorePct}
-            reason={
-              stats.total === 0
-                ? 'Not measured: this standard has never been audited on this device.'
-                : `Not measured: all ${stats.total} checks mapped to this standard resolved N/A — questions SecVault could not ask of this device, excluded from the score.`
-            }
+            reason={standardNullReason(stats)}
           />
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 160, flex: '1 1 200px' }}>
             {complianceBar(stats)}

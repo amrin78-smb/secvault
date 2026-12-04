@@ -134,7 +134,23 @@ export default async function ComplianceScoreWidget() {
         <CardTitle compact>Compliance score</CardTitle>
         <div style={subtextStyle}>{asOfLabel}</div>
         <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
-          <StandardDonut pct={overall} size={84} />
+          {/* ⛔ A FLEET reason, and it names the VINTAGE as well as the cause.
+              A null here is not a per-standard gap — it means nothing was
+              gradeable across the whole fleet — and which source produced that
+              null matters: a stale snapshot carrying no score and a live
+              recomputation finding nothing gradeable send an operator to
+              different places. Without this the ring fell back to the generic
+              per-standard sentence, which names a "standard" this donut is not
+              about. */}
+          <StandardDonut
+            pct={overall}
+            size={84}
+            reason={
+              snapshotFresh
+                ? `Not measured: the ${asOfLabel.toLowerCase()} recorded no gradeable compliance check across the fleet.`
+                : 'Not measured: recomputed live just now and no compliance check was gradeable across the fleet — every check was N/A, or no firewall has been audited yet.'
+            }
+          />
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1, minWidth: 140 }}>
             {STANDARDS.map((s) => {
               const pct = byStandard ? byStandard[s.key] : null;

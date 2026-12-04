@@ -153,7 +153,7 @@ export default async function FleetSystemHealth() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Fleet System Health</CardTitle>
+        <CardTitle>Fleet system health</CardTitle>
       </CardHeader>
       <CardBody>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>

@@ -3,6 +3,7 @@ import { pool } from '../../lib/db';
 import Card, { CardBody } from '../ui/Card';
 import EmptyState from '../ui/EmptyState';
 import StandardDonut from '../compliance/StandardDonut';
+import { standardNullReason } from '../../lib/complianceDonutReason';
 import { STANDARDS, STANDARD_META, DeviceCoverageStrip } from '../compliance/ComplianceMatrix';
 import { buildDeviceCoverage } from '../../lib/engines/complianceCoverage';
 import { vendorLabel } from './vendorMeta';
@@ -260,7 +261,20 @@ export default async function OverviewComplianceCard({ deviceId }) {
                 background: 'var(--bg-primary)',
               }}
             >
-              <StandardDonut pct={overall ? overall.scorePct : null} size={96} />
+              {/* ⛔ A FLEET-OF-STANDARDS REASON, not a per-standard one: this ring
+                  is the blended average across standards, so "never audited"
+                  here means no standard has been audited on this firewall at
+                  all. `neverAudited` is already computed above for exactly
+                  that question. */}
+              <StandardDonut
+                pct={overall ? overall.scorePct : null}
+                size={96}
+                reason={
+                  neverAudited
+                    ? 'Not measured: no compliance standard has been audited on this firewall yet.'
+                    : 'Not measured: every audited standard resolved N/A — questions SecVault could not ask of this firewall, excluded from the score.'
+                }
+              />
               <div>
                 <div style={{ fontSize: 'var(--text-base)', fontWeight: 700, color: 'var(--text-primary)' }}>
                   Compliance Score
@@ -286,7 +300,15 @@ export default async function OverviewComplianceCard({ deviceId }) {
               const meta = STANDARD_META[s.key] || {};
               return (
                 <div key={s.key} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
-                  <StandardDonut pct={standards[s.key].scorePct} size={64} />
+                  {/* ⛔ The per-standard reason, shared with StandardCard so the
+                      same em-dash never carries two different explanations.
+                      These six are the worst place to omit it: each has only a
+                      label beneath, so a null ring is otherwise a bare dash. */}
+                  <StandardDonut
+                    pct={standards[s.key].scorePct}
+                    size={64}
+                    reason={standardNullReason(standards[s.key])}
+                  />
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', fontWeight: 600 }} title={meta.description}>
                     {s.label}
                   </div>

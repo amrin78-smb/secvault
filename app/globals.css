@@ -77,6 +77,39 @@
   padding: 0;
 }
 
+/* ⛔ A FORM CONTROL DOES NOT INHERIT ITS FONT, AND THIS APP HAD NO RULE SAYING
+   IT SHOULD (fixed v2.244.13, roadmap 89j). The universal selector above is
+   `*`, which covers box-sizing, margin and padding — but `font-family` on a
+   `<button>`, `<select>`, `<input>` or `<textarea>` comes from the UA
+   stylesheet, not from the cascade, so every control that does not name a font
+   renders in the browser default instead of IBM Plex Sans. An external review
+   of the live console measured it as "Arial on 5 elements, a fallback leak from
+   unstyled native controls" and read it as a design-system leak; it is a
+   missing reset.
+
+   ⛔ MEASURED: 85 `<button>` elements in this product and only 51 carry a
+   className at all, so a third of them were styled entirely inline and took the
+   UA font. `.input`, `.select` and `.btn` each already set `font-family:
+   inherit` individually — three places doing one job while everything outside
+   them leaked, which is the shape a reset exists to end.
+
+   ⛔ `font-family` ONLY, never the `font` shorthand. `font: inherit` would also
+   inherit SIZE, and a control relying on the UA's own size would jump; the
+   fonts this app ships are the thing that was wrong, and the sizes are already
+   set deliberately per control.
+
+   ⛔ The fonts are SELF-HOSTED and must stay so — this product installs on
+   segmented and air-gapped networks where a font CDN fails silently and the
+   whole console renders in the browser default, which is exactly the bug above
+   arriving everywhere at once. */
+button,
+input,
+select,
+textarea,
+optgroup {
+  font-family: inherit;
+}
+
 /* ═══════════════════════════════════════════════════════════════════════
    TOKENS — rewritten 2026-09-09 (Phase 1 of the UI redesign).
 

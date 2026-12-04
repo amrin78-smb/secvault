@@ -519,7 +519,7 @@ export default function SettingsPage() {
         <div style={{ maxWidth: 576 }}>
           <Card>
             <CardHeader>
-              <CardTitle>Software Update</CardTitle>
+              <CardTitle>Software update</CardTitle>
             </CardHeader>
             <CardBody>
               <UpdatePanel />

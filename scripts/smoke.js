@@ -305,7 +305,21 @@ const STATIC_ROUTES = [
   { path: '/devices', markers: ['Firewalls sending syslog from an address that is not in the inventory', 'Add firewall'] },
   { path: '/devices/discovered', markers: ['Discovered Senders'] },
   { path: '/devices/new', markers: ['Add firewall'] },
-  { path: '/topology', markers: ['Multi-hop path simulation across your managed firewall fleet.'] },
+  // ⛔ TWO MARKERS, AND THE SECOND IS THE ONE THAT PROVES THE TAB RENDERED.
+  // The subtitle is the PageHeader's, so it is satisfied as soon as page.js
+  // returns — it says nothing about the query tab mounted beneath it, which is
+  // where every caveat and the whole form live. The second marker is one of
+  // PathQueryTab's own unconditional claims, so a tab that renders empty fails
+  // the sweep instead of passing behind a correct header. Raised by the agent
+  // that rebuilt this page's opening, against this harness's own rule that a
+  // marker satisfied by shared chrome is a marker that proves nothing.
+  {
+    path: '/topology',
+    markers: [
+      'Multi-hop path simulation across your managed firewall fleet.',
+      'A rule permits this',
+    ],
+  },
   { path: '/lifecycle', markers: ['Support contracts, HA state and signature freshness across the fleet.'] },
   { path: '/vulnerability', markers: ['CVE Posture', 'Advisories'] },
   { path: '/vulnerability/advisories', markers: ['Advisory Applicability'] },

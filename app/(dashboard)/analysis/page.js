@@ -93,6 +93,27 @@ export default async function FleetAnalysisPage() {
   const answer = buildRuleHygieneAnswer(totals, hitCoverage);
   const evidence = ruleHygieneEvidence(totals, hitCoverage);
 
+  // ⛔ THE SITE COLUMN COLLAPSES ONLY WHEN EVERY VALUE IN IT IS ABSENT.
+  // Measured by an outside review of the running console: an em-dash on 16 of
+  // 17 rows, i.e. a column of nothing taking 13% of a nine-column table.
+  // `devices.site` is nullable and nothing in the product requires it.
+  //
+  // ⛔ ONE value makes the column stay. CLAUDE.md's density rule is that
+  // nothing may hide a value — a table may be narrower, never wrong — so this
+  // is "the column is empty", never "the column is mostly empty".
+  //
+  // ⛔ THE PREDICATE IS BYTE-FOR-BYTE THE CELL'S OWN TEST. The cell renders
+  // `r.site || '—'`, so `Boolean(r.site)` is exactly "this cell would print
+  // something". A stricter gate here (trimming, say) could hide a cell that
+  // still renders content; a looser one keeps a column of dashes.
+  //
+  // ⛔ AND THE colgroup, THE <th> AND THE <td> ARE ALL GATED ON THIS ONE
+  // CONST. Gating the header without the cells shifts every row one column
+  // left — a table that is WRONG rather than narrow — and a colgroup with one
+  // <col> too many is how ComplianceMatrix ended up sizing eight columns with
+  // seven (tests/tableColumns.test.js records both).
+  const showSite = rows.some((r) => Boolean(r.site));
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
       {/* ⛔ THE SCOPE MOVED OUT OF THE TITLE AND INTO THE EYEBROW. The title
@@ -137,22 +158,25 @@ export default async function FleetAnalysisPage() {
         <EmptyState message="No active devices — add one to see rule hygiene." />
       ) : (
         <Table>
+          {/* Site's 13% is redistributed across Device, Vendor, Risk and Total
+              when it collapses, so the widths still total 100 and the table
+              does not leave a gap where the column was. */}
           <colgroup>
-            <col style={{ width: '20%' }} />
-            <col style={{ width: '11%' }} />
-            <col style={{ width: '13%' }} />
-            <col style={{ width: '13%' }} />
+            <col style={{ width: showSite ? '20%' : '26%' }} />
+            <col style={{ width: showSite ? '11%' : '13%' }} />
+            {showSite ? <col style={{ width: '13%' }} /> : null}
+            <col style={{ width: showSite ? '13%' : '15%' }} />
             <col style={{ width: '8%' }} />
             <col style={{ width: '8%' }} />
             <col style={{ width: '8%' }} />
             <col style={{ width: '8%' }} />
-            <col style={{ width: '11%' }} />
+            <col style={{ width: showSite ? '11%' : '14%' }} />
           </colgroup>
           <thead>
             <tr>
               <th scope="col">Device</th>
               <th scope="col">Vendor</th>
-              <th scope="col">Site</th>
+              {showSite ? <th scope="col">Site</th> : null}
               <th scope="col">Risk</th>
               <th scope="col">Critical</th>
               <th scope="col">High</th>
@@ -172,9 +196,12 @@ export default async function FleetAnalysisPage() {
                 <td style={{ color: 'var(--text-secondary)' }} title={r.vendor || ''}>
                   {vendorLabel(r.vendor, { short: true }) || '—'}
                 </td>
-                <td style={{ color: 'var(--text-secondary)' }} title={r.site || ''}>
-                  {r.site || '—'}
-                </td>
+                {/* Same `showSite` const as the <col> and the <th> above. */}
+                {showSite ? (
+                  <td style={{ color: 'var(--text-secondary)' }} title={r.site || ''}>
+                    {r.site || '—'}
+                  </td>
+                ) : null}
                 <td>
                   {/* ⛔ "never analysed" is a REAL state, distinct from "low". A
                       device with no rule_analysis_results rows has earned no band

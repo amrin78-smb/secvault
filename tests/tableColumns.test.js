@@ -213,3 +213,59 @@ describe('the chooser', () => {
     assert.match(CHOOSER, /aria-expanded=\{open\}/);
   });
 });
+
+// ── A COLUMN THAT COLLAPSES ON ITS OWN DATA ───────────────────────────────
+//
+// `/analysis`'s Site column is an em-dash on 16 of 17 rows on the reference
+// fleet, so v2.244.13 collapses it when NO row carries a value. That is a
+// second mechanism for hiding a column — the chooser above is URL-driven, this
+// one is data-driven — and it has the identical failure mode: gate the `<th>`
+// and not the `<td>` and every cell in every row shifts one column LEFT, which
+// is a table that is WRONG rather than narrow.
+//
+// ⛔ MEASURED BY MUTATION: gating the `<th>` without the `<td>` passed
+// `tableColumns`, `tableScope` AND `jsxSyntax` — 29 of 29 — while rendering 8
+// headers over 9 cells. No test in this repo covered th/td/col agreement for a
+// conditionally-collapsed column, although this very file records the failure
+// for the chooser-driven case. Reported by the agent that wrote the feature.
+describe('a data-driven collapsed column keeps col, th and td in step', () => {
+  const ANALYSIS = stripComments(fs.readFileSync(path.join(ROOT, 'app/(dashboard)/analysis/page.js'), 'utf8'));
+
+  it('⛔ ONE predicate decides, and it is derived from the rows themselves', () => {
+    // Not a prop, not a setting: the column goes when the DATA has nothing in
+    // it, and the test must be byte-identical to the cell's own `r.site` test
+    // or the column can vanish while a value exists.
+    assert.match(ANALYSIS, /const showSite = rows\.some\(\(r\) => Boolean\(r\.site\)\)/);
+  });
+
+  it('⛔ the col, the th AND the td are each gated by it', () => {
+    // The three render positions. Each must be conditional on the same const.
+    const colGate = /\{showSite \? <col /.test(ANALYSIS);
+    const thGate = /\{showSite \? <th /.test(ANALYSIS);
+    const tdGate = /\{showSite \? \(/.test(ANALYSIS);
+    assert.ok(colGate, 'the <col> is not gated — the collapsed table would carry a width for a column that is gone');
+    assert.ok(thGate, 'the <th> is not gated');
+    assert.ok(tdGate, 'the <td> is not gated — every cell after Site shifts one column left');
+  });
+
+  it('⛔ the widths still sum to 100% in BOTH states', () => {
+    // A `tableLayout: 'fixed'` table with widths that do not sum is the
+    // unpredictable-collapse case CLAUDE.md's React rules name.
+    const colgroup = ANALYSIS.slice(ANALYSIS.indexOf('<colgroup>'), ANALYSIS.indexOf('</colgroup>'));
+    const ternaries = [...colgroup.matchAll(/width: showSite \? '(\d+)%' : '(\d+)%'/g)];
+    const fixed = [...colgroup.matchAll(/\{showSite \? <col style=\{\{ width: '(\d+)%' \}\} \/> : null\}/g)];
+    const plain = [...colgroup.matchAll(/<col style=\{\{ width: '(\d+)%' \}\} \/>(?! : null)/g)];
+    assert.ok(ternaries.length >= 4, `expected the shared columns to re-flow; found ${ternaries.length}`);
+    assert.equal(fixed.length, 1, 'exactly one column is the collapsible one');
+
+    const withSite = ternaries.reduce((n, m) => n + Number(m[1]), 0)
+      + fixed.reduce((n, m) => n + Number(m[1]), 0);
+    const withoutSite = ternaries.reduce((n, m) => n + Number(m[2]), 0);
+    // Any plain <col> that is not part of a ternary counts in both states.
+    const constant = plain
+      .filter((m) => !/showSite/.test(colgroup.slice(Math.max(0, m.index - 40), m.index)))
+      .reduce((n, m) => n + Number(m[1]), 0);
+    assert.equal(withSite + constant, 100, `widths sum to ${withSite + constant}% with Site shown`);
+    assert.equal(withoutSite + constant, 100, `widths sum to ${withoutSite + constant}% with Site collapsed`);
+  });
+});

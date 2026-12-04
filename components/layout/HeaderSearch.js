@@ -341,8 +341,24 @@ export default function HeaderSearch() {
               </div>
             </div>
           ) : !hasResults ? (
+            /* ⛔ A DEAD END THAT SAYS WHAT IS SEARCHABLE. An external review of
+               the live console reported this panel as returning "no CVE results,
+               no page results" (roadmap 89k) — CHECKED, and that part is WRONG:
+               advisories come back from the same request as devices, and
+               matchPages() matches a nav entry's LABEL, its keywords AND every
+               Settings tab. What was true is that a miss said only "No results",
+               so a query that matched nothing left the operator unable to tell a
+               thin search from an unsupported one.
+               ⛔ The fields are NAMED rather than described, because "search
+               firewalls" does not tell you that a management IP works and a
+               serial number does not. These are exactly the columns the query
+               reads. */
             <div style={{ padding: '16px', fontSize: 'var(--text-base)', color: 'var(--text-muted)', textAlign: 'center' }}>
               No results for &ldquo;{query}&rdquo;
+              <div style={{ fontSize: 'var(--text-xs)', marginTop: 6, lineHeight: 1.5, color: 'var(--text-muted)' }}>
+                This searches firewalls by name, vendor, site or management address;
+                advisories by CVE id or title; and pages by name.
+              </div>
             </div>
           ) : (
             <>

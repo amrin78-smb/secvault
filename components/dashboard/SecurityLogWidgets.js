@@ -3,6 +3,13 @@ import { pool } from '../../lib/db';
 import Card, { CardHeader, CardTitle, CardBody } from '../ui/Card';
 import Badge from '../ui/Badge';
 import Table from '../ui/Table';
+// ⛔ THE TEXT-SAFE RAMP IS IMPORTED, NOT RE-DECLARED. severityRamp.js's own
+// header forbids an eighth local map, and the --tint-*-fg pairs are the only
+// ones globals.css guarantees at >=4.5:1 in BOTH themes — the raw --sev-*
+// aliases measure ~3.6:1 and fail WCAG 1.4.3 the moment they land on a number
+// rather than a bar. `rankTone` below stays the GRAPHICS half (3:1 applies to
+// a bar); this is the TEXT half, and the two must not be conflated.
+import { SEVERITY_TEXT_COLOR } from '../analysis/severityRamp';
 import {
   informativeVendorWords,
   getTopAttackers,
@@ -44,9 +51,9 @@ function Num({ value }) {
   return <span style={{ fontVariantNumeric: 'tabular-nums' }}>{Number(value).toLocaleString()}</span>;
 }
 
-function Bar({ pct, tone }) {
+function Bar({ pct, tone, height = 5 }) {
   return (
-    <div aria-hidden="true" style={{ height: 5, borderRadius: 3, background: 'var(--border)', overflow: 'hidden' }}>
+    <div aria-hidden="true" style={{ height, borderRadius: 3, background: 'var(--border)', overflow: 'hidden' }}>
       <div style={{ width: `${Math.max(0, Math.min(100, pct))}%`, height: '100%', background: tone }} />
     </div>
   );
@@ -150,6 +157,41 @@ function rankTone(rank) {
   if (rank === 2) return 'var(--sev-low)';
   return 'var(--text-muted)';
 }
+
+// Rank -> the key severityRamp.js files that level under, so the TEXT colour
+// comes from the shared map rather than a private one. Ranks 0-1
+// (debug/informational) resolve to `info`, which is --text-muted there: a
+// MEASURED level that simply does not earn a hue, which is a different thing
+// from an unranked word (--unmeasured).
+const RANK_SEVERITY_KEY = { 5: 'critical', 4: 'high', 3: 'medium', 2: 'low', 1: 'info', 0: 'info' };
+
+function rankTextTone(rank) {
+  return SEVERITY_TEXT_COLOR[RANK_SEVERITY_KEY[rank]] || 'var(--text-muted)';
+}
+
+// ⛔ TWO GROUPS ON THE SEVERITY PANEL, AND THEY ARE NOT ON ONE SCALE.
+//
+// Measured on production: Critical 2, High 42, Medium 825,202, Low 161,670,
+// Informational 1,254,905. Drawn as five LINEAR bars against one total — which
+// is what this widget did — the two CRITICAL threats are 0.00008% of the
+// window, i.e. a bar a fraction of a pixel wide and visually identical to
+// zero, on the panel whose entire job is to show them. The panel was most
+// wrong about exactly the number it existed to carry.
+//
+// ⛔ A LOG AXIS WAS CONSIDERED AND IS REFUSED. Readers routinely read bar
+// LENGTH as a linear quantity, so a log scale would make 2 look like a
+// meaningful fraction of 1.25M — trading an invisible bar for a confidently
+// misread one, which on a security dashboard is the worse of the two.
+//
+// ⛔ NOTHING IS DROPPED. This is a RE-GROUPING, not a truncation: every level
+// the engine measured still prints its exact count, and so do `unranked` and
+// `unreported`. The actionable levels are scaled against EACH OTHER (2 against
+// 42 is readable) and the volume levels are counted rather than drawn.
+//
+// ⛔ AND THE SPLIT IS STATED ON SCREEN. Two groups of bars at two scales, with
+// nothing saying so, is its own misreading — so neither group is drawn without
+// the sentence naming the scale it is on.
+const ACTIONABLE_MIN_RANK = 4; // High (4) and Critical (5)
 
 function logsHref(params) {
   const q = new URLSearchParams(params).toString();
@@ -329,7 +371,20 @@ export async function ThreatSeverityWidget() {
     getThreatsBySeverity(pool, 24),
     getThreatCoverage(pool, 24),
   ]);
-  const total = levels.reduce((n, l) => n + l.events, 0);
+  // ⛔ SORTED RANK-DESC BY THE ENGINE, and the split preserves that order
+  // within each group rather than re-sorting by count — severity is the axis.
+  const actionable = levels.filter((l) => l.rank >= ACTIONABLE_MIN_RANK);
+  const volume = levels.filter((l) => l.rank < ACTIONABLE_MIN_RANK);
+  // ⛔ The actionable bars are scaled against the LARGEST ACTIONABLE count, not
+  // against the window total. That is the whole fix: it is what makes 2
+  // against 42 readable instead of both being zero-width next to 1.25M.
+  const actionableMax = actionable.reduce((n, l) => Math.max(n, l.events), 0);
+  // ⛔ A LEVEL ABSENT FROM `levels` IS NOT SYNTHESISED AS A ZERO ROW. The
+  // engine emits a level only for a severity it actually aggregated, so
+  // inventing a "Critical 0" row would print a measured-looking zero nobody
+  // measured. An empty actionable group gets a sentence instead.
+  const measuredWindow = Boolean(coverage) && coverage.evaluable === true;
+  const partialWindow = measuredWindow && coverage.aggregatedHours < coverage.windowHours;
 
   return (
     <Card>
@@ -341,33 +396,142 @@ export async function ThreatSeverityWidget() {
           <ThreatEmpty coverage={coverage} measured="No threat events in the last 24 hours." />
         ) : (
           <>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-              {levels.map((l) => (
-                <div key={l.rank}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 2 }}>
-                    <span style={rowLabel}>
+            {actionable.length === 0 ? (
+              measuredWindow ? (
+                <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-muted)' }}>
+                  No critical or high-severity threat events were recorded in this window
+                  {partialWindow
+                    ? `, across the ${coverage.aggregatedHours} of ${coverage.windowHours} hours threat aggregation currently covers.`
+                    : '.'}
+                </div>
+              ) : (
+                /* ⛔ Threat rows exist for this window while syslog_rollup_hourly
+                   has no bucket in it, so the sweep cannot be shown to have
+                   covered the window — a zero here would be the shape of the
+                   absent aggregation rather than a measurement. */
+                <div style={{ fontSize: 'var(--text-base)', color: 'var(--unmeasured)' }}>
+                  The critical and high levels cannot be reported for a window whose syslog has
+                  not been aggregated, so this is<strong> not</strong> a report of zero.
+                </div>
+              )
+            ) : (
+              <>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)' }}>
+                  {actionable.map((l) => (
+                    <div key={l.rank}>
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'baseline',
+                          gap: 8,
+                          marginBottom: 2,
+                        }}
+                      >
+                        <span style={rowLabel}>
+                          {l.label}
+                          {/* ⛔ The vendor's own words are shown so a merged level is
+                              visibly a merge, not a silent relabelling — but ONLY the
+                              words that are not an echo of the level name. Palo Alto
+                              says "critical" and the level is "Critical", so this
+                              printed "Critical critical" and read as a rendering
+                              fault rather than a disclosure (roadmap 89f). The
+                              filtering is the shared pure rule, not a local one, so
+                              the row and any other consumer cannot disagree about
+                              what counts as informative. */}
+                          {informativeVendorWords(l.label, l.vendorWords).length > 0 && (
+                            <span style={{ marginLeft: 6, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
+                              {informativeVendorWords(l.label, l.vendorWords).join(', ')}
+                            </span>
+                          )}
+                        </span>
+                        {/* ⛔ A ZERO COUNT GETS NO HUE: zero events of a severity is
+                            the ABSENCE of that risk, and "Colour means RISK". */}
+                        <span
+                          style={{
+                            fontSize: 'var(--text-lg)',
+                            fontWeight: 600,
+                            fontVariantNumeric: 'tabular-nums',
+                            color: l.events > 0 ? rankTextTone(l.rank) : 'var(--text-muted)',
+                          }}
+                        >
+                          <Num value={l.events} />
+                        </span>
+                      </div>
+                      <Bar
+                        pct={actionableMax > 0 ? (l.events / actionableMax) * 100 : 0}
+                        tone={l.events > 0 ? rankTone(l.rank) : 'var(--text-muted)'}
+                        height={8}
+                      />
+                    </div>
+                  ))}
+                </div>
+                {volume.length > 0 && (
+                  <div style={{ marginTop: 'var(--s2)', fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
+                    These bars are scaled against each other, not against the volume levels below.
+                  </div>
+                )}
+              </>
+            )}
+
+            {volume.length > 0 ? (
+              <div
+                style={{
+                  marginTop: 'var(--s3)',
+                  paddingTop: 'var(--s2)',
+                  borderTop: '1px solid var(--border)',
+                }}
+              >
+                {/* ⛔ COUNTED, NOT DRAWN, AND THE PANEL SAYS WHICH. Two groups of
+                    bars at two scales with nothing naming the difference is a
+                    second misreading dressed as a fix, so the volume levels get
+                    no bar at all and the sentence states why. */}
+                {/* ⛔ The sentence may not point at bars that are not there. With
+                    no critical or high level measured there is nothing above to
+                    compare against, and "not on the same scale as the bars
+                    above" would be a dangling reference. */}
+                <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
+                  Volume levels — counted, not drawn.{' '}
+                  {actionable.length > 0 ? (
+                    <>
+                      These are<strong> not</strong> on the same scale as the bars above: they run
+                      orders of magnitude larger, which is what reduced the critical and high bars
+                      to nothing when all five levels shared one axis.
+                    </>
+                  ) : (
+                    <>
+                      These run orders of magnitude larger than the critical and high levels, which
+                      is what reduced those bars to nothing when all five levels shared one axis.
+                    </>
+                  )}
+                </div>
+                <div
+                  style={{
+                    marginTop: 'var(--s2)',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    columnGap: 'var(--s4)',
+                    rowGap: 'var(--s1)',
+                  }}
+                >
+                  {volume.map((l) => (
+                    <span key={l.rank} style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
                       {l.label}
-                      {/* ⛔ The vendor's own words are shown so a merged level is
-                          visibly a merge, not a silent relabelling — but ONLY the
-                          words that are not an echo of the level name. Palo Alto
-                          says "critical" and the level is "Critical", so this
-                          printed "Critical critical" and read as a rendering
-                          fault rather than a disclosure (roadmap 89f). The
-                          filtering is the shared pure rule, not a local one, so
-                          the row and any other consumer cannot disagree about
-                          what counts as informative. */}
                       {informativeVendorWords(l.label, l.vendorWords).length > 0 && (
-                        <span style={{ marginLeft: 6, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
+                        <span style={{ marginLeft: 4 }}>
                           {informativeVendorWords(l.label, l.vendorWords).join(', ')}
                         </span>
                       )}
+                      {/* The exact count, never rounded or abbreviated. */}
+                      <span style={{ marginLeft: 6, color: 'var(--text-secondary)', fontWeight: 600 }}>
+                        <Num value={l.events} />
+                      </span>
                     </span>
-                    <span style={{ fontSize: 'var(--text-base)' }}><Num value={l.events} /></span>
-                  </div>
-                  <Bar pct={total > 0 ? (l.events / total) * 100 : 0} tone={rankTone(l.rank)} />
+                  ))}
                 </div>
-              ))}
-            </div>
+              </div>
+            ) : null}
+
             {unranked > 0 || unreported > 0 ? (
               <div style={{ marginTop: 8, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
                 {/* ⛔ Counted and named rather than folded into a level: a threat
@@ -402,6 +566,28 @@ export async function DeviceThreatTable() {
   ]);
   const anyThreat = rows.some((r) => r.threatEvents > 0);
 
+  // ⛔ 8 OF 17 ROWS WERE ENTIRELY EM-DASHES (measured by an outside review of
+  // the running console), so half this table carried no information at all
+  // while occupying half its height. Those rows are collapsed into one line.
+  //
+  // ⛔ THE PREDICATE IS "THIS ROW RENDERS AS NOTHING", not "zero threat
+  // events". All three numeric cells must be zero, so a device that somehow
+  // reported attackers or signatures without a threat-event sum still gets a
+  // row — collapsing it would hide a measurement.
+  //
+  // ⛔ AND IT ONLY HAPPENS OVER A SWEPT WINDOW. The whole point of
+  // getThreatCoverage() is that over an unaggregated window a zero is not a
+  // measurement, so "these N firewalls recorded no detections" would be a
+  // claim about devices invented out of an aggregation that never ran. When
+  // the window is unevaluable every row stays, every cell stays a dash, and
+  // FleetThreatEmptyNote below names them as absent measurements — which is
+  // the behaviour this table already had and must not lose.
+  const measuredWindow = Boolean(coverage) && coverage.evaluable === true;
+  const rendersAsNothing = (r) =>
+    r.threatEvents === 0 && r.attackers === 0 && r.distinctThreats === 0;
+  const collapsed = measuredWindow ? rows.filter(rendersAsNothing) : [];
+  const shown = measuredWindow ? rows.filter((r) => !rendersAsNothing(r)) : rows;
+
   return (
     <Card>
       <CardHeader>
@@ -412,45 +598,131 @@ export async function DeviceThreatTable() {
           <Empty>No active devices.</Empty>
         ) : (
           <>
-            <Table minWidth={620}>
-              <thead>
-                <tr>
-                  <th scope="col" style={{ width: '32%' }}>Device</th>
-                  <th scope="col" style={{ width: '14%' }}>Vendor</th>
-                  <th scope="col" style={{ width: '18%', textAlign: 'right' }}>Threat events</th>
-                  <th scope="col" style={{ width: '18%', textAlign: 'right' }}>Distinct sources</th>
-                  <th scope="col" style={{ width: '18%', textAlign: 'right' }}>Signatures</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => (
-                  <tr key={r.deviceId}>
-                    <td style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      <Link href={`/devices/${r.deviceId}`} style={{ color: 'var(--text-primary)' }}>
-                        {r.name}
-                      </Link>
-                    </td>
-                    <td style={{ color: 'var(--text-muted)' }}>{r.vendor}</td>
-                    <td style={{ textAlign: 'right', color: r.threatEvents > 0 ? 'var(--red)' : undefined }}>
-                      <Num value={r.threatEvents || null} />
-                    </td>
-                    <td style={{ textAlign: 'right' }}><Num value={r.attackers || null} /></td>
-                    <td style={{ textAlign: 'right' }}><Num value={r.distinctThreats || null} /></td>
+            {shown.length > 0 ? (
+              <Table minWidth={620}>
+                <thead>
+                  <tr>
+                    <th scope="col" style={{ width: '32%' }}>Device</th>
+                    <th scope="col" style={{ width: '14%' }}>Vendor</th>
+                    <th scope="col" style={{ width: '18%', textAlign: 'right' }}>Threat events</th>
+                    <th scope="col" style={{ width: '18%', textAlign: 'right' }}>Distinct sources</th>
+                    <th scope="col" style={{ width: '18%', textAlign: 'right' }}>Signatures</th>
                   </tr>
-                ))}
-              </tbody>
-            </Table>
+                </thead>
+                <tbody>
+                  {shown.map((r) => (
+                    <tr key={r.deviceId}>
+                      <td style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <Link href={`/devices/${r.deviceId}`} style={{ color: 'var(--text-primary)' }}>
+                          {r.name}
+                        </Link>
+                      </td>
+                      <td style={{ color: 'var(--text-muted)' }}>{r.vendor}</td>
+                      <td style={{ textAlign: 'right', color: r.threatEvents > 0 ? 'var(--red)' : undefined }}>
+                        <Num value={r.threatEvents || null} />
+                      </td>
+                      <td style={{ textAlign: 'right' }}><Num value={r.attackers || null} /></td>
+                      <td style={{ textAlign: 'right' }}><Num value={r.distinctThreats || null} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </Table>
+            ) : null}
             <div style={{ marginTop: 8, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
               {/* A dash rather than a zero: a device with no threat events may
                   genuinely be clean, or may simply not be sending its IPS and
                   antivirus logs. Those are different, and this does not claim
                   to tell them apart. */}
-              A dash means no security detections were recorded for this device in the
-              window. Counted for every vendor: a BLOCK by a security profile — Palo Alto
+              {/* ⛔ AND OVER AN UNSWEPT WINDOW A DASH IS NOT A ZERO. Gating the
+                  collapse on `measuredWindow` is what puts dash rows on screen
+                  in that state, so this sentence must not go on calling them
+                  "no detections recorded" — that is the all-clear-from-unread-
+                  data defect this widget was fixed for. It is reachable only
+                  when some device DID report (so FleetThreatEmptyNote is
+                  correctly withheld) while the rollup sweep covered no hour. */}
+              {shown.length === 0
+                ? ''
+                : measuredWindow
+                  ? 'A dash means no security detections were recorded for this device in the window. '
+                  : 'A dash is an absent measurement rather than a zero: no syslog has been aggregated for this window yet. '}
+              Counted for every vendor: a BLOCK by a security profile — Palo Alto
               threat events (including URL filtering) and Fortinet web-category blocks.
               Not counted: sandbox submissions, informational SSL anomalies, and traffic a
               profile explicitly allowed.
             </div>
+            {collapsed.length > 0 ? (
+              <div style={{ marginTop: 'var(--s3)' }}>
+                {/* ⛔ THIS IS NOT AN ALL-CLEAR AND IS WORDED SO IT CANNOT READ AS
+                    ONE. The subject is what SecVault RECEIVED, never what is on
+                    those firewalls. The claim and its qualification are both
+                    always visible — only the NAMES are one click away, never the
+                    caveat and never behind a hover. */}
+                <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)' }}>
+                  SecVault recorded no security detections from {collapsed.length} firewall
+                  {collapsed.length === 1 ? '' : 's'} in this window.
+                </div>
+                {/* ⛔ THE TWO FACTS THIS PANEL CANNOT SEPARATE, STATED RATHER THAN
+                    GUESSED. getDeviceThreatSummary() is devices LEFT JOIN
+                    syslog_threat_hourly: it knows whether a firewall produced
+                    THREAT rows and nothing at all about whether it is sending
+                    syslog. So "detected nothing" and "sends no IPS/AV/URL logs"
+                    arrive here as the same zero, and they are NOT summed into
+                    one count on the strength of a guess — the line says the
+                    panel cannot tell them apart. Separating them needs a
+                    per-device syslog-presence read, which is a change to
+                    lib/syslog/threatStats.js, not to this component. */}
+                <div style={{ marginTop: 'var(--s1)', fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
+                  That is a statement about what reached SecVault, not an all-clear: this panel
+                  cannot tell a firewall that detected nothing from one that is not sending its
+                  IPS, antivirus and URL-filtering logs at all, so it does
+                  <strong> not</strong> report these {collapsed.length} as clean.
+                </div>
+                {/* ⛔ EVERY FIREWALL IS ACCOUNTED FOR, AND THE PANEL SAYS SO. A
+                    collapsed list that does not add up is a shorter table that
+                    looks complete — the failure PER_SOURCE_CAP's disclosure
+                    exists for, one widget over. */}
+                <div style={{ marginTop: 'var(--s1)', fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
+                  {shown.length > 0 ? (
+                    <>
+                      {shown.length} of {rows.length} firewall{rows.length === 1 ? '' : 's'} listed
+                      above; the other {collapsed.length}{' '}
+                      {collapsed.length === 1 ? 'is' : 'are'} named here.
+                    </>
+                  ) : (
+                    /* "0 of 17 listed above" is arithmetic nobody needs; the
+                       accounting still has to close, so it closes the other way
+                       round — every firewall is named, and none is above. */
+                    <>
+                      That is every one of the {rows.length} active firewall
+                      {rows.length === 1 ? '' : 's'}; none is listed above.
+                    </>
+                  )}
+                </div>
+                <details className="sv-disclosure" style={{ marginTop: 'var(--s1)' }}>
+                  <summary
+                    style={{
+                      cursor: 'pointer',
+                      fontSize: 'var(--text-sm)',
+                      fontWeight: 600,
+                      color: 'var(--text-secondary)',
+                      padding: 'var(--s1) 0',
+                    }}
+                  >
+                    Which firewall{collapsed.length === 1 ? '' : 's'} ({collapsed.length})
+                  </summary>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--s1) var(--s3)', paddingTop: 'var(--s1)' }}>
+                    {collapsed.map((r) => (
+                      <span key={r.deviceId} style={{ fontSize: 'var(--text-sm)' }}>
+                        <Link href={`/devices/${r.deviceId}`} style={{ color: 'var(--text-primary)' }}>
+                          {r.name}
+                        </Link>
+                        <span style={{ marginLeft: 4, color: 'var(--text-muted)' }}>{r.vendor}</span>
+                      </span>
+                    ))}
+                  </div>
+                </details>
+              </div>
+            ) : null}
             {anyThreat ? null : <FleetThreatEmptyNote coverage={coverage} />}
           </>
         )}

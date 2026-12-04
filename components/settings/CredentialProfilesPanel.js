@@ -516,7 +516,7 @@ export default function CredentialProfilesPanel() {
     return (
       <Card>
         <CardHeader>
-          <CardTitle>Credential Profiles</CardTitle>
+          <CardTitle>Credential profiles</CardTitle>
         </CardHeader>
         <CardBody>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -535,7 +535,7 @@ export default function CredentialProfilesPanel() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Credential Profiles</CardTitle>
+        <CardTitle>Credential profiles</CardTitle>
       </CardHeader>
       <CardBody>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>

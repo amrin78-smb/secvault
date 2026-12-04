@@ -268,6 +268,55 @@ describe('(a) threat widgets: an unswept rollup may not read as calm', () => {
     assert.ok(!text.includes(GAP), text);
   });
 
+  // ── the all-zero-row COLLAPSE, pinned from both ends ────────────────────
+  //
+  // ⛔ THE COLLAPSE IS ONLY HONEST OVER A SWEPT WINDOW, AND NOTHING ASSERTED
+  // THAT. v2.244.13 replaced rows whose every cell was zero with one line
+  // reading "SecVault recorded no security detections from N firewalls in this
+  // window". Over an UNSWEPT rollup a zero is not a measurement, so collapsing
+  // there would manufacture the claim out of an aggregation that has not run —
+  // the exact defect the rest of this file exists for, arriving through the fix.
+  //
+  // ⛔ MEASURED BY MUTATION BY THE AGENT THAT WROTE THE FEATURE: deleting the
+  // `measuredWindow` gate left this suite at 34 of 34 PASSING, because every
+  // case here asserted a PHRASE was present and none asserted that a dash row
+  // was still on screen. A guard that cannot see the fix being inverted is the
+  // shape CLAUDE.md names most often, so both directions are asserted below.
+  const COLLAPSE = 'recorded no security detections from';
+
+  it('⛔ an UNSWEPT window does NOT collapse the all-zero rows', async () => {
+    handler = threatPool({ sweptHours: 0, aggregatedHours: 0, rows: QUIET_DEVICE_ROWS });
+    const text = await renderAsync(widgets.DeviceThreatTable);
+    assert.ok(
+      !text.includes(COLLAPSE),
+      'the collapse claims "no detections" from a window nobody aggregated:\n' + text.slice(0, 400)
+    );
+    // The row itself must still be there, as an absent measurement.
+    assert.match(text, /FW-1/, 'the firewall vanished instead of rendering as unmeasured');
+  });
+
+  it('⛔ a SWEPT window DOES collapse them, so the feature is pinned both ways', async () => {
+    handler = threatPool({ sweptHours: 24, aggregatedHours: 24, rows: QUIET_DEVICE_ROWS });
+    const text = await renderAsync(widgets.DeviceThreatTable);
+    assert.ok(
+      text.includes(COLLAPSE),
+      'the collapse stopped happening over a fully swept window:\n' + text.slice(0, 400)
+    );
+  });
+
+  it('⛔ the collapse never reads as an all-clear', async () => {
+    handler = threatPool({ sweptHours: 24, aggregatedHours: 24, rows: QUIET_DEVICE_ROWS });
+    const text = await renderAsync(widgets.DeviceThreatTable);
+    // It must say what it is a statement ABOUT. A bare count would read as
+    // "these firewalls are clean", which this panel cannot know: it cannot tell
+    // a firewall that detected nothing from one not sending its IPS logs.
+    assert.match(text, /not an all-clear/i);
+    assert.ok(
+      /cannot tell/i.test(text),
+      'the collapse must say the two causes are indistinguishable here'
+    );
+  });
+
   it('DeviceThreatTable states partial coverage beside the all-clear', async () => {
     handler = threatPool({ sweptHours: 24, aggregatedHours: 9, rows: QUIET_DEVICE_ROWS });
     const text = await renderAsync(widgets.DeviceThreatTable);
