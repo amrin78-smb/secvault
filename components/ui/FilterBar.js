@@ -217,7 +217,26 @@ export default function FilterBar({
       {(active || count) && (
         <div className="filter-summary">
           {count && (
-            <span className="filter-count">
+            /* ⛔ A LIVE REGION, so a filter that takes 17 rows to 3 is
+               ANNOUNCED and not only drawn (roadmap 89i). Before this, changing
+               a filter was silent to a screen reader: the sentence was already
+               correct and already on screen, it simply never reached anyone who
+               could not see it.
+               ⛔ THE SENTENCE WAS ALREADY HERE AND IS UNCHANGED — this adds two
+               attributes and no copy, which is why it cannot drift from the
+               visible text. A separate visually-hidden announcer would have been
+               a SECOND copy of the count, free to disagree with the one on
+               screen.
+               ⛔ IT ONLY WORKS BECAUSE THE REGION OUTLIVES THE CHANGE. A live
+               region announces a MUTATION of an existing node; one that mounts
+               already holding its text announces nothing. These filters are
+               server navigations, so that the node survives is a fact about how
+               React reconciles this subtree, not something to assume — measured
+               on a running build, same DOM node before and after, text changed
+               in place. The wrapper's condition is `active || count`, so for any
+               caller that passes `count` at all the region is present on every
+               render regardless of whether a filter is set. */
+            <span className="filter-count" role="status" aria-live="polite">
               {/* ⛔ The numerator and the denominator together, always. "47
                   devices" over a filtered fleet is a true sentence that reads
                   as the whole fleet. */}

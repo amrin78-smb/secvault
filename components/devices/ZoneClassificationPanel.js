@@ -167,8 +167,8 @@ export default function ZoneClassificationPanel({ deviceId, initialZones }) {
           </colgroup>
           <thead>
             <tr>
-              <th>Zone Name</th>
-              <th>Role</th>
+              <th scope="col">Zone Name</th>
+              <th scope="col">Role</th>
             </tr>
           </thead>
           <tbody>

@@ -201,10 +201,10 @@ function StandardRows({ trend }) {
       </colgroup>
       <thead>
         <tr>
-          <th style={HEAD_CELL}>Standard</th>
-          <th style={HEAD_CELL}>Latest</th>
-          <th style={HEAD_CELL}>Change</th>
-          <th style={HEAD_CELL}>Readings and gaps</th>
+          <th scope="col" style={HEAD_CELL}>Standard</th>
+          <th scope="col" style={HEAD_CELL}>Latest</th>
+          <th scope="col" style={HEAD_CELL}>Change</th>
+          <th scope="col" style={HEAD_CELL}>Readings and gaps</th>
         </tr>
       </thead>
       <tbody>

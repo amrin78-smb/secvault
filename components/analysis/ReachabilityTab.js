@@ -116,9 +116,9 @@ export default async function ReachabilityTab({ deviceId }) {
         </colgroup>
         <thead>
           <tr>
-            <th>Src \ Dst</th>
+            <th scope="col">Src \ Dst</th>
             {zones.map((z) => (
-              <th key={z} title={zoneRoles[z] ? `${z} (${ROLE_LABEL[zoneRoles[z]]})` : `${z} (unclassified)`}>
+              <th scope="col" key={z} title={zoneRoles[z] ? `${z} (${ROLE_LABEL[zoneRoles[z]]})` : `${z} (unclassified)`}>
                 {z}
                 {zoneRoles[z] && (
                   <div style={{ fontWeight: 400, fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
@@ -132,7 +132,7 @@ export default async function ReachabilityTab({ deviceId }) {
         <tbody>
           {zones.map((srcZone) => (
             <tr key={srcZone}>
-              <th
+              <th scope="row"
                 title={zoneRoles[srcZone] ? `${srcZone} (${ROLE_LABEL[zoneRoles[srcZone]]})` : `${srcZone} (unclassified)`}
                 style={{ textAlign: 'left' }}
               >

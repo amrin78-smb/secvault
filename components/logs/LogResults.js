@@ -386,7 +386,7 @@ export default function LogResults({ result, deviceNames, searchParams, exportEr
               <thead>
                 <tr>
                   {['Time (UTC)', 'Device', 'Action', 'Source', 'Destination', 'App / Rule', 'Detail'].map((h) => (
-                    <th
+                    <th scope="col"
                       key={h}
                       /* ⛔ THE SAME GEOMETRY AS <Cell>, from the same tokens. These
                          headings hardcoded '8px 10px' / 10px while the cells below

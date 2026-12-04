@@ -5317,6 +5317,68 @@ identifier appears again as the marker's own text. **Prose read as code, inside 
 catch guards that cannot fire** — the same defect as the device-scope check believing
 `notificationChannels.js` held no device data because a comment said so.
 
+### ⛔ A HEADING, A TABLE HEADER AND A TAB ARE THREE SEPARATE CONTRACTS (v2.244.11-.12)
+
+Roadmap 89i, from an outside review of the running console. Three rules that must not
+drift, and one refusal that must not be "fixed".
+
+⛔ **A CARD TITLE IS A HEADING ELEMENT.** `components/ui/Card.js`'s `CardTitle` takes
+`titleAs`, default **`h2`**, set `{h2,h3,h4}` with **no `h1`** — the page owns the only
+`h1` and `tests/pageHeading.test.js` fails the build on a second heading source. An
+unrecognised value falls back to a HEADING, never a `div`: the div was the defect, so the
+failure direction must be a debatable LEVEL rather than no heading at all. Same contract
+as `PageHeader`'s own `titleAs`, one level down.
+⛔ **THE LEVEL IS DECIDED BY HEADING DEPTH, NEVER BY WHETHER THE FIREWALL IS NAMED.** `h3`
+is correct only on the six routes that mount `DeviceContextHeader` (whose `h1` IS the
+firewall and whose `PageHeader` is already demoted to `h2`). `/compliance/[deviceId]` is
+titled *"Compliance — <firewall>"* and does **NOT** mount it — its `PageHeader` is a plain
+`h1` — so a card there is `h2`, and the first attempt's `h3` produced **h1 → h3, a skipped
+level**. `tests/cardHeadings.test.js` DERIVES the set by scanning for that component
+rather than carrying a list.
+⛔ A panel with two hosts at different depths (`WebActivityPanel`: the Overview and a
+device page) **threads** the level and does not hardcode one.
+
+⛔ **EVERY `<th>` CARRIES `scope`.** `col` in a `<thead>`, `row` for a `<tbody>` row
+header. Held at **zero** by `tests/tableScope.test.js`, which also asserts its own scan
+still finds 400+ headers so it cannot go vacuous. 430 of 453 had none before v2.244.12;
+the reason it matters here is `/devices/[id]/rules`, where one firewall carries **706
+rules** across ten columns and a cell twenty rows down is otherwise read out with nothing
+naming its column.
+⛔ **A TEST THAT MATCHES A BARE `<th>` WILL BREAK, AND THREE DID — ONE DANGEROUSLY.**
+`cvssScaleDisplay` counted `/<th>/g` to prove its `colgroup` had one `<col>` per header;
+with attributes present that count is **0**, so the guard would have passed over any
+mismatch. Match `/<th\b/g` (which does not match `<thead`), and tolerate attributes
+between `<th` and whatever you are asserting.
+
+⛔ **`role="tab"` IS FOR AN IN-PAGE PANEL, AND THIS PRODUCT'S TAB STRIPS ARE MOSTLY
+NAVIGATION — DO NOT "FIX" THEM.** `TabRows`, `ComplianceTabs` and `IntentTabs` are
+`<Link>`s: each tab is a URL. `role="tab"` there promises a `tabpanel` in the same
+document when the page actually navigates, overrides the link role so assistive tech stops
+announcing "link", and under arrow-key activation would fire a page load per keypress.
+They carry the correct pattern already: a labelled `<nav>` plus `aria-current="page"`.
+⛔ **`components/compliance/StandardTabs.js` IS THE ONE REAL TABLIST** — `useState` swaps
+the panel with no route change — and it has the full pattern: `role="tablist"`/`tab`,
+`aria-selected`, a roving tabindex (ONE tab stop), Arrow/Home/End with wrapping, and a
+`role="tabpanel"` that `aria-controls` actually resolves to. ⛔ **AUTOMATIC ACTIVATION
+(arrow moves selection) is correct ONLY because revealing the panel is pure client state.
+If that panel ever fetches, this must become MANUAL activation in the same commit** or
+every arrow press issues a request.
+⛔ Its status filters are a **toggle group**: `aria-pressed`, never `role="tab"` — marking
+them as tabs would claim nine panels where there are five.
+
+⛔ **A LIVE REGION ONLY ANNOUNCES A MUTATION OF AN EXISTING NODE.** `FilterBar`'s
+*"Showing N of M"* is the live region; the copy was already there and was NOT changed, so
+it cannot drift from the visible text the way a separate hidden announcer would. ⛔ These
+filters are SERVER navigations, so the region surviving the change is a fact about
+reconciliation and was MEASURED (same DOM node, stamp intact, text changed in 300 ms) —
+not assumed. A region that remounts holding its text announces nothing.
+
+⛔ **`aria-sort` OUTSIDE `/devices` IS A NON-DEFECT.** Only `/devices` sorts by clicking a
+column header, and it has carried `aria-sort` since v2.219.0. Everything else sorts from a
+labelled `<select>`, which already announces it. Marking the matching column would need a
+sort-key → column mapping, and a wrong one announces a sort the table is not in — worse
+than silence.
+
 ### ⛔ THE RAMP ON `color:` IS ALWAYS TEXT, AND 24 SITES FAILED 1.4.3 (v2.228.7)
 
 `color` is the one CSS property that paints text and nothing else, so a raw ramp token on `color:`

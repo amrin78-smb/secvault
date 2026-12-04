@@ -402,13 +402,13 @@ function CandidateTable({ candidates, canWrite, impacts }) {
       </colgroup>
       <thead>
         <tr>
-          <th>
+          <th scope="col">
             {/* No .sr-only utility exists in app/globals.css; hidden inline
                 rather than adding a global class from a component file. */}
             <span style={VISUALLY_HIDDEN}>Select</span>
           </th>
-          <th>Rule</th>
-          <th>Why</th>
+          <th scope="col">Rule</th>
+          <th scope="col">Why</th>
           {/* ⛔ THE WHOLE COLUMN IS ONE GRADE, SO IT IS STATED ONCE. Every rule
               that reaches this table cleared getCleanupCandidates, which
               accepts only a non-NULL `hit_count` — the firewall's OWN counter.
@@ -417,12 +417,12 @@ function CandidateTable({ candidates, canWrite, impacts }) {
               deletionEvidence), and the operator ticking a box to delete a rule
               should be able to see which of those they are acting on. Per-row
               chips would be 136 copies of the same word. */}
-          <th title="Every candidate here is measured by the firewall's own hit counter. A log-derived figure is not accepted as grounds for a removal.">
+          <th scope="col" title="Every candidate here is measured by the firewall's own hit counter. A log-derived figure is not accepted as grounds for a removal.">
             Hits <UsageGradeBadge grade="device" />
           </th>
-          <th>Enabled</th>
-          <th title="Declared applications whose flows this rule permits.">Applications</th>
-          <th>Evidence</th>
+          <th scope="col">Enabled</th>
+          <th scope="col" title="Declared applications whose flows this rule permits.">Applications</th>
+          <th scope="col">Evidence</th>
         </tr>
       </thead>
       <tbody>
@@ -641,12 +641,12 @@ export default async function CleanupTab({ deviceId, canWrite = false, searchPar
             </colgroup>
             <thead>
               <tr>
-                <th>Severity</th>
-                <th>Type</th>
-                <th>Rule</th>
-                <th>Detail</th>
-                <th>Removal</th>
-                <th>Status</th>
+                <th scope="col">Severity</th>
+                <th scope="col">Type</th>
+                <th scope="col">Rule</th>
+                <th scope="col">Detail</th>
+                <th scope="col">Removal</th>
+                <th scope="col">Status</th>
               </tr>
             </thead>
             <tbody>

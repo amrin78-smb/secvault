@@ -178,13 +178,13 @@ export default function CVETable({
       </colgroup>
       <thead>
         <tr>
-          <th>CVE ID</th>
-          <th>CVSS</th>
-          <th>KEV</th>
-          {showDeviceColumn && <th>{deviceColumnLabel}</th>}
-          <th>Priority Band</th>
-          <th>Fixed-In</th>
-          <th>Recommended</th>
+          <th scope="col">CVE ID</th>
+          <th scope="col">CVSS</th>
+          <th scope="col">KEV</th>
+          {showDeviceColumn && <th scope="col">{deviceColumnLabel}</th>}
+          <th scope="col">Priority Band</th>
+          <th scope="col">Fixed-In</th>
+          <th scope="col">Recommended</th>
         </tr>
       </thead>
       <tbody>

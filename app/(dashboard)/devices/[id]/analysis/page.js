@@ -517,11 +517,11 @@ export default async function DeviceAnalysisPage({ params, searchParams }) {
               </colgroup>
               <thead>
                 <tr>
-                  <th>Severity</th>
-                  <th>Type</th>
-                  <th>Rule</th>
-                  <th>Detail</th>
-                  <th>Remediation</th>
+                  <th scope="col">Severity</th>
+                  <th scope="col">Type</th>
+                  <th scope="col">Rule</th>
+                  <th scope="col">Detail</th>
+                  <th scope="col">Remediation</th>
                 </tr>
               </thead>
               <tbody>

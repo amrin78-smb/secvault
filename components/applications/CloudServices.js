@@ -176,11 +176,11 @@ export default async function CloudServices({ summary, declaredNames = [] }) {
                 </colgroup>
                 <thead>
                   <tr>
-                    <th style={{ ...LABEL, textAlign: 'left', padding: 'var(--s2) var(--s3)', borderBottom: '1px solid var(--border)' }}>Service</th>
-                    <th style={{ ...LABEL, textAlign: 'right', padding: 'var(--s2) var(--s3)', borderBottom: '1px solid var(--border)' }}>Hostnames</th>
-                    <th style={{ ...LABEL, textAlign: 'right', padding: 'var(--s2) var(--s3)', borderBottom: '1px solid var(--border)' }}>Firewalls</th>
-                    <th style={{ ...LABEL, textAlign: 'left', padding: 'var(--s2) var(--s3)', borderBottom: '1px solid var(--border)' }}>Reached by rules</th>
-                    <th style={{ ...LABEL, textAlign: 'left', padding: 'var(--s2) var(--s3)', borderBottom: '1px solid var(--border)' }}>Declare as an application</th>
+                    <th scope="col" style={{ ...LABEL, textAlign: 'left', padding: 'var(--s2) var(--s3)', borderBottom: '1px solid var(--border)' }}>Service</th>
+                    <th scope="col" style={{ ...LABEL, textAlign: 'right', padding: 'var(--s2) var(--s3)', borderBottom: '1px solid var(--border)' }}>Hostnames</th>
+                    <th scope="col" style={{ ...LABEL, textAlign: 'right', padding: 'var(--s2) var(--s3)', borderBottom: '1px solid var(--border)' }}>Firewalls</th>
+                    <th scope="col" style={{ ...LABEL, textAlign: 'left', padding: 'var(--s2) var(--s3)', borderBottom: '1px solid var(--border)' }}>Reached by rules</th>
+                    <th scope="col" style={{ ...LABEL, textAlign: 'left', padding: 'var(--s2) var(--s3)', borderBottom: '1px solid var(--border)' }}>Declare as an application</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -302,10 +302,10 @@ export default async function CloudServices({ summary, declaredNames = [] }) {
                   </colgroup>
                   <thead>
                     <tr>
-                      <th style={{ ...LABEL, textAlign: 'left', padding: 'var(--s2) var(--s3)', borderBottom: '1px solid var(--border)' }}>Address</th>
-                      <th style={{ ...LABEL, textAlign: 'left', padding: 'var(--s2) var(--s3)', borderBottom: '1px solid var(--border)' }}>Firewall</th>
-                      <th style={{ ...LABEL, textAlign: 'left', padding: 'var(--s2) var(--s3)', borderBottom: '1px solid var(--border)' }}>Object</th>
-                      <th style={{ ...LABEL, textAlign: 'left', padding: 'var(--s2) var(--s3)', borderBottom: '1px solid var(--border)' }}>Published as</th>
+                      <th scope="col" style={{ ...LABEL, textAlign: 'left', padding: 'var(--s2) var(--s3)', borderBottom: '1px solid var(--border)' }}>Address</th>
+                      <th scope="col" style={{ ...LABEL, textAlign: 'left', padding: 'var(--s2) var(--s3)', borderBottom: '1px solid var(--border)' }}>Firewall</th>
+                      <th scope="col" style={{ ...LABEL, textAlign: 'left', padding: 'var(--s2) var(--s3)', borderBottom: '1px solid var(--border)' }}>Object</th>
+                      <th scope="col" style={{ ...LABEL, textAlign: 'left', padding: 'var(--s2) var(--s3)', borderBottom: '1px solid var(--border)' }}>Published as</th>
                     </tr>
                   </thead>
                   <tbody>

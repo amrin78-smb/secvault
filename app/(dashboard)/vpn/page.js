@@ -331,12 +331,12 @@ export default async function VpnFleetPage({ searchParams }) {
             </colgroup>
             <thead>
               <tr>
-                <th>Device</th>
-                <th>Vendor</th>
-                <th>VPN Status</th>
-                <th>Config as of</th>
-                <th>Active Sessions</th>
-                <th>Sampled</th>
+                <th scope="col">Device</th>
+                <th scope="col">Vendor</th>
+                <th scope="col">VPN Status</th>
+                <th scope="col">Config as of</th>
+                <th scope="col">Active Sessions</th>
+                <th scope="col">Sampled</th>
               </tr>
             </thead>
             <tbody>

@@ -35,7 +35,20 @@ async function getFleetFindingCounts(dbPool) {
        COUNT(*) FILTER (WHERE rar.finding_type = 'unused')::int AS unused,
        COUNT(*) FILTER (WHERE rar.finding_type = 'shadow')::int AS shadow,
        COUNT(*) FILTER (WHERE rar.finding_type = 'redundant')::int AS redundant,
-       COUNT(*) FILTER (WHERE rar.finding_type = 'any_any')::int AS any_any
+       COUNT(*) FILTER (WHERE rar.finding_type = 'any_any')::int AS any_any,
+       -- ⛔ THE ONE FIGURE AN OPERATOR ACTUALLY ASKS FOR, AND THE PANEL HAD
+       -- EVERY NUMBER BUT THIS ONE: how many rules have a problem AT ALL.
+       -- The four counts above are ROWS and overlap, so none of them and no
+       -- sum of them answers it. Measured on production 2026-12-04: 1,158
+       -- finding rows over 1,022 DISTINCT rules, so 136 rules carry two or
+       -- more — a sum would over-state the work by 13%.
+       -- ⛔ rule_id is NOT NULL (lib/schema.sql), so COUNT(DISTINCT) cannot
+       -- silently undercount here the way it would over a nullable column.
+       -- (No backticks in this comment: it lives inside a template literal,
+       -- and .ai-codex/gotchas.md records that exact break three times over.)
+       COUNT(DISTINCT rar.rule_id) FILTER (
+         WHERE rar.finding_type IN ('unused', 'shadow', 'redundant', 'any_any')
+       )::int AS distinct_problem_rules
      FROM rule_analysis_results rar
      JOIN devices d ON d.id = rar.device_id
      WHERE d.active = true`
@@ -125,6 +138,15 @@ export default async function RulesetOverview() {
     { label: 'Enabled', value: totals.enabled, color: 'var(--text-primary)' },
     { label: 'Disabled', value: totals.disabled, color: 'var(--text-muted)' },
   ];
+  // ⛔ A FAILED READ IS NOT A ZERO. The aggregate rides on the same row as the
+  // four counts, so if it is absent the read did not happen — and "0 rules have
+  // a problem" is the single most reassuring wrong answer this panel could
+  // give. An unreadable figure falls back to the four counts' own sentence
+  // rather than printing a number nobody measured.
+  const distinctProblemRules = Number.isFinite(findings?.distinct_problem_rules)
+    ? findings.distinct_problem_rules
+    : null;
+
   const findingTiles = [
     findingTile('Unused', findings.unused, 'medium'),
     findingTile('Shadow', findings.shadow, 'high'),
@@ -136,9 +158,42 @@ export default async function RulesetOverview() {
     <Card>
       <div className="card-body-compact">
         <CardTitle compact>Ruleset overview</CardTitle>
+        {/* ⛔ THE SENTENCE NOW ANSWERS THE QUESTION INSTEAD OF ONLY WARNING
+            ABOUT IT (roadmap 89g). It used to say the four counts "won't sum to
+            Total" — true, and it left the reader with no way to find out what
+            they DO add up to. An external review proposed replacing the numbers
+            with a single composition bar so the overlap would be "self
+            evident"; a composition bar is a PARTITION, so it would have
+            asserted mutual exclusivity and hidden the overlap entirely, over-
+            stating problem rules by 13% on the measured fleet. That was refused
+            and this is what the measurement exposed instead.
+            ⛔ IT IS A RULE COUNT beside four ROW counts, which is why it is in
+            the sentence and not an eighth tile: a tile in that row would read as
+            another member of the same unit, which is the mistake the row above
+            already records. */}
         <div style={subtextStyle}>
-          Fleet-wide rule counts. A rule can carry more than one finding type at once, so
-          Unused/Shadow/Redundant/Any-Any won&apos;t sum to Total.
+          {distinctProblemRules === null ? (
+            /* ⛔ THE ORIGINAL SENTENCE, UNCHANGED, when the figure could not be
+               read. The first draft of this block wrote the fallback into a
+               COMMENT and then called `.toLocaleString()` unconditionally — so
+               an unreadable count would have thrown inside the dashboard
+               instead of degrading. A guard delegated in prose to a branch
+               nobody wrote is the pattern this codebase names most often. */
+            <>
+              Fleet-wide rule counts. A rule can carry more than one finding type at once, so
+              Unused/Shadow/Redundant/Any-Any won&apos;t sum to Total.
+            </>
+          ) : (
+            <>
+              Fleet-wide rule counts.{' '}
+              <strong style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>
+                {distinctProblemRules.toLocaleString()} rule{distinctProblemRules === 1 ? '' : 's'}
+              </strong>{' '}
+              carr{distinctProblemRules === 1 ? 'ies' : 'y'} at least one of the four findings
+              below. A rule can carry more than one at once, so
+              Unused/Shadow/Redundant/Any-Any won&apos;t sum to that figure or to Total.
+            </>
+          )}
         </div>
         <KpiRow cols={3}>
           {composition.map((t) => (

@@ -330,13 +330,13 @@ export async function DeviceTrafficTable() {
             <Table minWidth={720}>
               <thead>
                 <tr>
-                  <th style={{ width: '26%' }}>Device</th>
-                  <th style={{ width: '12%' }}>Vendor</th>
-                  <th style={{ width: '13%', textAlign: 'right' }}>Events</th>
-                  <th style={{ width: '12%', textAlign: 'right' }}>Denied</th>
-                  <th style={{ width: '11%', textAlign: 'right' }}>Threats</th>
-                  <th style={{ width: '10%', textAlign: 'right' }}>VPN</th>
-                  <th style={{ width: '16%', textAlign: 'right' }}>Volume</th>
+                  <th scope="col" style={{ width: '26%' }}>Device</th>
+                  <th scope="col" style={{ width: '12%' }}>Vendor</th>
+                  <th scope="col" style={{ width: '13%', textAlign: 'right' }}>Events</th>
+                  <th scope="col" style={{ width: '12%', textAlign: 'right' }}>Denied</th>
+                  <th scope="col" style={{ width: '11%', textAlign: 'right' }}>Threats</th>
+                  <th scope="col" style={{ width: '10%', textAlign: 'right' }}>VPN</th>
+                  <th scope="col" style={{ width: '16%', textAlign: 'right' }}>Volume</th>
                 </tr>
               </thead>
               <tbody>

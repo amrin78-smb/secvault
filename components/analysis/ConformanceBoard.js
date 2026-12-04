@@ -780,9 +780,9 @@ function ValueTable({ rows }) {
       </colgroup>
       <thead>
         <tr>
-          <th>Setting</th>
-          <th>In the smaller group</th>
-          <th>What each side reports</th>
+          <th scope="col">Setting</th>
+          <th scope="col">In the smaller group</th>
+          <th scope="col">What each side reports</th>
         </tr>
       </thead>
       <tbody>
@@ -821,9 +821,9 @@ function PresenceTable({ rows }) {
       </colgroup>
       <thead>
         <tr>
-          <th>Setting or section</th>
-          <th>Firewalls without it</th>
-          <th>What was observed</th>
+          <th scope="col">Setting or section</th>
+          <th scope="col">Firewalls without it</th>
+          <th scope="col">What was observed</th>
         </tr>
       </thead>
       <tbody>
@@ -980,11 +980,11 @@ function DeviceRanking({ rows, incomplete }) {
         </colgroup>
         <thead>
           <tr>
-            <th>Firewall</th>
-            <th>Cohort</th>
+            <th scope="col">Firewall</th>
+            <th scope="col">Cohort</th>
             {/* ⛔ TWO COLUMNS AND NO TOTAL COLUMN. See rankingRows. */}
-            <th>Different value</th>
-            <th>Not reported</th>
+            <th scope="col">Different value</th>
+            <th scope="col">Not reported</th>
           </tr>
         </thead>
         <tbody>

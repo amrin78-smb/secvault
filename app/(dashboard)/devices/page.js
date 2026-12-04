@@ -279,7 +279,7 @@ function buildDevicesHref(searchParams, overrides = {}) {
 function SortableTh({ activeSortKey, sortKey, label, note, title, searchParams, width, priority }) {
   const active = activeSortKey === sortKey;
   return (
-    <th
+    <th scope="col"
       aria-sort={active ? SORT_DIRECTION[sortKey] || 'other' : 'none'}
       title={title}
       data-col-priority={priority}
@@ -630,7 +630,7 @@ export default async function DevicesPage({ searchParams }) {
                 title="Security Score — composite of vulnerability posture, rule hygiene and compliance. Sorts worst first. The figure and its bar are coloured by this score's own band; the risk badge beneath is a separate measure that runs the other way."
                 searchParams={searchParams}
               />}
-              {show('version') && <th data-col-priority={colPriority.version}>Version</th>}
+              {show('version') && <th scope="col" data-col-priority={colPriority.version}>Version</th>}
               {show('rules') && <SortableTh activeSortKey={sortKey} sortKey="rules" label="Rules" searchParams={searchParams} priority={colPriority.rules} />}
               {show('cves') && <SortableTh activeSortKey={sortKey} sortKey="cve_count" label="CVEs" searchParams={searchParams} priority={colPriority.cves} />}
               {/* ⛔ NOT SORTABLE, AND DELIBERATELY NOT FAKED. The engine has no
@@ -641,14 +641,14 @@ export default async function DevicesPage({ searchParams }) {
                   have reordered by site while the header announced it had
                   sorted by support, to a screen reader as well as on screen. */}
               {show('support') && (
-                <th
+                <th scope="col"
                   data-col-priority={colPriority.support}
                   title="Support contract expiry from collected licences. NOT vendor OS end-of-life, which SecVault does not collect."
                 >
                   Support
                 </th>
               )}
-              {show('ha') && <th data-col-priority={colPriority.ha}>HA</th>}
+              {show('ha') && <th scope="col" data-col-priority={colPriority.ha}>HA</th>}
               {show('collected') && <SortableTh
                 priority={colPriority.collected}
                 activeSortKey={sortKey}
@@ -656,7 +656,7 @@ export default async function DevicesPage({ searchParams }) {
                 label="Collected"
                 searchParams={searchParams}
               />}
-              {show('actions') && <th data-col-priority={colPriority.actions}>Actions</th>}
+              {show('actions') && <th scope="col" data-col-priority={colPriority.actions}>Actions</th>}
             </tr>
           </thead>
           <tbody>

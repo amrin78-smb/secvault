@@ -1143,13 +1143,13 @@ function RequestRow({ request, canWrite, canApprove = false, viewerName = null }
                 </colgroup>
                 <thead>
                   <tr>
-                    <th>{isDeletion ? 'Rule' : 'Subject'}</th>
-                    <th>{isDeletion ? 'Finding' : 'Raised as'}</th>
-                    {!isDeletion && <th>Requested change</th>}
-                    <th>
+                    <th scope="col">{isDeletion ? 'Rule' : 'Subject'}</th>
+                    <th scope="col">{isDeletion ? 'Finding' : 'Raised as'}</th>
+                    {!isDeletion && <th scope="col">Requested change</th>}
+                    <th scope="col">
                       {isDeletion ? 'Hits when proposed' : 'Hits when raised'}
                     </th>
-                    <th>Outcome</th>
+                    <th scope="col">Outcome</th>
                   </tr>
                 </thead>
                 <tbody>

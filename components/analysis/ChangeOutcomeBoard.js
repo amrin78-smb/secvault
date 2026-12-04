@@ -740,9 +740,9 @@ function LimitsPanel({ summary, incomplete }) {
         </colgroup>
         <thead>
           <tr>
-            <th>State</th>
-            <th>Changes</th>
-            <th>What it means here</th>
+            <th scope="col">State</th>
+            <th scope="col">Changes</th>
+            <th scope="col">What it means here</th>
           </tr>
         </thead>
         <tbody>
@@ -826,11 +826,11 @@ function DeviceSection({ device }) {
             </colgroup>
             <thead>
               <tr>
-                <th>Detected</th>
-                <th>Change</th>
-                <th>What followed</th>
-                <th>Movement</th>
-                <th>Compared with</th>
+                <th scope="col">Detected</th>
+                <th scope="col">Change</th>
+                <th scope="col">What followed</th>
+                <th scope="col">Movement</th>
+                <th scope="col">Compared with</th>
               </tr>
             </thead>
             <tbody>

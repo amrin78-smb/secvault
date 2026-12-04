@@ -589,10 +589,10 @@ export default async function DeviceChangesPage({ params, searchParams }) {
             </colgroup>
             <thead>
               <tr>
-                <th>Label</th>
-                <th>Backed Up At</th>
-                <th>Size</th>
-                <th>Download</th>
+                <th scope="col">Label</th>
+                <th scope="col">Backed Up At</th>
+                <th scope="col">Size</th>
+                <th scope="col">Download</th>
               </tr>
             </thead>
             <tbody>

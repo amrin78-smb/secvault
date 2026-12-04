@@ -589,12 +589,12 @@ export default async function VpnLoginLocations() {
             <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 720 }}>
               <thead>
                 <tr>
-                  <th style={TH}>Country</th>
-                  <th style={{ ...TH, ...NUM }}>Successful</th>
-                  <th style={{ ...TH, ...NUM }}>Failed</th>
-                  <th style={{ ...TH, ...NUM }}>Addresses</th>
-                  <th style={{ ...TH, ...NUM }}>Usernames</th>
-                  <th style={TH}>Mix</th>
+                  <th scope="col" style={TH}>Country</th>
+                  <th scope="col" style={{ ...TH, ...NUM }}>Successful</th>
+                  <th scope="col" style={{ ...TH, ...NUM }}>Failed</th>
+                  <th scope="col" style={{ ...TH, ...NUM }}>Addresses</th>
+                  <th scope="col" style={{ ...TH, ...NUM }}>Usernames</th>
+                  <th scope="col" style={TH}>Mix</th>
                 </tr>
               </thead>
               <tbody>
@@ -670,12 +670,12 @@ export default async function VpnLoginLocations() {
               <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 680 }}>
                 <thead>
                   <tr>
-                    <th style={TH}>Address</th>
-                    <th style={TH}>Country</th>
-                    <th style={{ ...TH, ...NUM }}>Successful</th>
-                    <th style={{ ...TH, ...NUM }}>Failed</th>
-                    <th style={{ ...TH, ...NUM }}>Usernames</th>
-                    <th style={TH}>Last seen</th>
+                    <th scope="col" style={TH}>Address</th>
+                    <th scope="col" style={TH}>Country</th>
+                    <th scope="col" style={{ ...TH, ...NUM }}>Successful</th>
+                    <th scope="col" style={{ ...TH, ...NUM }}>Failed</th>
+                    <th scope="col" style={{ ...TH, ...NUM }}>Usernames</th>
+                    <th scope="col" style={TH}>Last seen</th>
                   </tr>
                 </thead>
                 <tbody>

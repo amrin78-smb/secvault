@@ -132,6 +132,49 @@ export default function StandardTabs({ standards, findings, deviceId }) {
   const [statusFilter, setStatusFilter] = useState('all');
   const [page, setPage] = useState(1);
   const containerRef = useRef(null);
+  const tabRefs = useRef([]);
+
+  // ⛔ THIS IS THE ONE STRIP IN THE PRODUCT THAT IS A REAL TABLIST, AND THE
+  // REVIEW THAT ASKED FOR TAB SEMANTICS NAMED THE OTHER THREE (roadmap 89i).
+  // `TabRows`, `ComplianceTabs` and `IntentTabs` are `<Link>` NAVIGATION — each
+  // tab is a URL — so `role="tab"` on them would be wrong in three ways: it
+  // promises a tabpanel in the same document when the page actually navigates,
+  // it overrides the link role so assistive tech stops announcing "link", and
+  // arrow-key activation would fire a page load on every keypress. They already
+  // carry the correct pattern: a labelled `<nav>` plus `aria-current="page"`.
+  // THIS component is different — the panel swaps from client state with no
+  // route change — so here the tab pattern is not just allowed, it is the
+  // accurate description of what the widget does.
+  //
+  // ⛔ AUTOMATIC ACTIVATION (arrow moves selection, not just focus) is correct
+  // here and is a decision, not a shortcut: the ARIA practices recommend it when
+  // revealing a panel is cheap, and this one is pure client state. Were this ever
+  // to fetch, it would have to become manual activation (arrow moves focus,
+  // Enter selects) or every arrow press would issue a request.
+  const TAB_ID = (k) => `std-tab-${k}`;
+  const PANEL_ID = 'std-tabpanel';
+
+  const selectTab = (key) => {
+    setActive(key);
+    // A different standard is a different list — page 1 of it, never whatever
+    // page number the previous standard happened to be on.
+    setPage(1);
+  };
+
+  const onTabKeyDown = (e, index) => {
+    const last = standards.length - 1;
+    let next = null;
+    if (e.key === 'ArrowRight') next = index === last ? 0 : index + 1;
+    else if (e.key === 'ArrowLeft') next = index === 0 ? last : index - 1;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = last;
+    if (next === null) return;
+    // ⛔ preventDefault so Home/End do not also scroll the page out from under
+    // the strip the user is operating.
+    e.preventDefault();
+    selectTab(standards[next].key);
+    tabRefs.current[next]?.focus();
+  };
 
   // Nice-to-have deep-link support: /compliance/[deviceId]#CIS_V8 preselects
   // that tab, so the fleet matrix's per-standard chip links
@@ -199,17 +242,29 @@ export default function StandardTabs({ standards, findings, deviceId }) {
 
   return (
     <div ref={containerRef} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 4, borderBottom: '1px solid var(--border)' }}>
-        {standards.map((s) => {
+      <div
+        role="tablist"
+        aria-label="Compliance standards"
+        style={{ display: 'flex', alignItems: 'center', gap: 4, borderBottom: '1px solid var(--border)' }}
+      >
+        {standards.map((s, i) => {
           const isActive = active === s.key;
           return (
             <button
               key={s.key}
               type="button"
-              onClick={() => {
-                setActive(s.key);
-                setPage(1);
-              }}
+              role="tab"
+              id={TAB_ID(s.key)}
+              aria-selected={isActive}
+              aria-controls={PANEL_ID}
+              // ⛔ ROVING TABINDEX: the strip is ONE tab stop, and the arrow keys
+              // move within it. Leaving every tab focusable would make a reader
+              // Tab through all five before reaching the table — which is the
+              // behaviour the visual design does not imply.
+              tabIndex={isActive ? 0 : -1}
+              ref={(el) => { tabRefs.current[i] = el; }}
+              onKeyDown={(e) => onTabKeyDown(e, i)}
+              onClick={() => selectTab(s.key)}
               style={{
                 padding: '8px 12px',
                 fontSize: 'var(--text-base)',
@@ -226,13 +281,38 @@ export default function StandardTabs({ standards, findings, deviceId }) {
         })}
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+      {/* ⛔ THE PANEL `aria-controls` POINTS AT. A dangling `aria-controls` is
+          worse than none — it tells a reader a region exists and gives them no
+          way to reach it — so the roles above are only honest because this
+          wrapper is here. It carries the parent's own flex gap so collapsing
+          two siblings into one child changes no spacing.
+          ⛔ `tabIndex` ONLY WHEN THE PANEL HOLDS NOTHING FOCUSABLE, which is the
+          ARIA practice verbatim: with the table present its links and pager are
+          the way in, and an extra tab stop in front of them would be noise; on
+          the empty branch there is nothing to focus, so the panel itself has to
+          be reachable or the arrow keys lead nowhere. */}
+      <div
+        role="tabpanel"
+        id={PANEL_ID}
+        aria-labelledby={TAB_ID(active)}
+        tabIndex={filtered.length === 0 ? 0 : undefined}
+        style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+      >
+      {/* ⛔ A TOGGLE GROUP, NOT A SECOND TABLIST, so these take `aria-pressed`
+          and never `role="tab"`. They narrow the rows inside the CURRENT panel
+          rather than switching panels, and marking them as tabs would tell a
+          reader there are nine panels here when there are five. Their selected
+          state was carried by background colour alone — a reader tabbing through
+          heard "All, button", "Failing, button" with nothing saying which was
+          in force. */}
+      <div role="group" aria-label="Filter checks by status" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
         {STATUS_FILTERS.map((sf) => {
           const isActive = statusFilter === sf.key;
           return (
             <button
               key={sf.key}
               type="button"
+              aria-pressed={isActive}
               onClick={() => {
                 setStatusFilter(sf.key);
                 setPage(1);
@@ -276,11 +356,11 @@ export default function StandardTabs({ standards, findings, deviceId }) {
           </colgroup>
           <thead>
             <tr>
-              <th>Check Name</th>
-              <th>Severity</th>
-              <th>Status</th>
-              <th>Detail</th>
-              <th>Remediation</th>
+              <th scope="col">Check Name</th>
+              <th scope="col">Severity</th>
+              <th scope="col">Status</th>
+              <th scope="col">Detail</th>
+              <th scope="col">Remediation</th>
             </tr>
           </thead>
           <tbody>
@@ -375,6 +455,7 @@ export default function StandardTabs({ standards, findings, deviceId }) {
         )}
         </>
       )}
+      </div>
     </div>
   );
 }

@@ -548,11 +548,11 @@ export default function CredentialProfilesPanel() {
             <Table>
               <thead>
                 <tr>
-                  <th style={{ width: '24%' }}>Name</th>
-                  <th style={{ width: '16%' }}>Type</th>
-                  <th style={{ width: '18%' }}>Username</th>
-                  <th style={{ width: '14%' }}>Created</th>
-                  <th style={{ width: '28%' }}>Actions</th>
+                  <th scope="col" style={{ width: '24%' }}>Name</th>
+                  <th scope="col" style={{ width: '16%' }}>Type</th>
+                  <th scope="col" style={{ width: '18%' }}>Username</th>
+                  <th scope="col" style={{ width: '14%' }}>Created</th>
+                  <th scope="col" style={{ width: '28%' }}>Actions</th>
                 </tr>
               </thead>
               <tbody>

@@ -150,15 +150,15 @@ export default async function FleetAnalysisPage() {
           </colgroup>
           <thead>
             <tr>
-              <th>Device</th>
-              <th>Vendor</th>
-              <th>Site</th>
-              <th>Risk</th>
-              <th>Critical</th>
-              <th>High</th>
-              <th>Medium</th>
-              <th>Info</th>
-              <th>Total</th>
+              <th scope="col">Device</th>
+              <th scope="col">Vendor</th>
+              <th scope="col">Site</th>
+              <th scope="col">Risk</th>
+              <th scope="col">Critical</th>
+              <th scope="col">High</th>
+              <th scope="col">Medium</th>
+              <th scope="col">Info</th>
+              <th scope="col">Total</th>
             </tr>
           </thead>
           <tbody>

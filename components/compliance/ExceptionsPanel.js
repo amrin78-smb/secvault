@@ -403,10 +403,15 @@ export default function ExceptionsPanel({
   return (
     <Card>
       <CardHeader>
-        {/* h3: mounted only on /compliance/[deviceId], whose h1 is the FIREWALL
-            and whose PageHeader is h2. Fleet-wide exceptions are a different
-            page and do not render this panel. */}
-        <CardTitle titleAs="h3">Accepted risk (compliance exceptions)</CardTitle>
+        {/* ⛔ h2 (the default), NOT h3, AND THAT WAS GOT WRONG FIRST AND CAUGHT BY
+            RENDERING. The reasoning was "this panel is only on
+            /compliance/[deviceId], a firewall's own page, so it is a subsection
+            of the view" — but that route does NOT mount DeviceContextHeader:
+            its PageHeader is a plain h1 reading "Compliance — <firewall>". So h3
+            produced h1 → h3, a skipped level, which is the defect this work
+            exists to remove rather than a smaller version of it. The rule is
+            about heading DEPTH, never about whether the firewall is named. */}
+        <CardTitle>Accepted risk (compliance exceptions)</CardTitle>
         {canWrite && availableChecks.length > 0 && (
           <Button type="button" variant="secondary" onClick={() => setOpen((v) => !v)}>
             {open ? 'Cancel' : 'Record an exception'}

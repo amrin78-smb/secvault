@@ -137,13 +137,13 @@ export default function RuleEvidenceTable({ rules, unnamed }) {
       </colgroup>
       <thead>
         <tr>
-          <th>Rule Name</th>
-          <th>Action</th>
-          <th>Source</th>
-          <th>Destination</th>
-          <th>Service</th>
-          <th>Src Zone</th>
-          <th>Dst Zone</th>
+          <th scope="col">Rule Name</th>
+          <th scope="col">Action</th>
+          <th scope="col">Source</th>
+          <th scope="col">Destination</th>
+          <th scope="col">Service</th>
+          <th scope="col">Src Zone</th>
+          <th scope="col">Dst Zone</th>
         </tr>
       </thead>
       <tbody>

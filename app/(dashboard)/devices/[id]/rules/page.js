@@ -296,20 +296,20 @@ export default async function DeviceRulesPage({ params, searchParams }) {
           </colgroup>
           <thead>
             <tr>
-              <th>#</th>
-              <th>Name</th>
-              <th>Enabled</th>
-              <th>Action</th>
-              <th>Src Zone</th>
-              <th>Dst Zone</th>
-              <th>Src Address</th>
-              <th>Dst Address</th>
-              <th>Services</th>
-              <th>Comment</th>
-              <th>Applications</th>
-              <th>Schedule</th>
-              <th>Log</th>
-              <th title={USAGE_CLAIM}>Usage</th>
+              <th scope="col">#</th>
+              <th scope="col">Name</th>
+              <th scope="col">Enabled</th>
+              <th scope="col">Action</th>
+              <th scope="col">Src Zone</th>
+              <th scope="col">Dst Zone</th>
+              <th scope="col">Src Address</th>
+              <th scope="col">Dst Address</th>
+              <th scope="col">Services</th>
+              <th scope="col">Comment</th>
+              <th scope="col">Applications</th>
+              <th scope="col">Schedule</th>
+              <th scope="col">Log</th>
+              <th scope="col" title={USAGE_CLAIM}>Usage</th>
             </tr>
           </thead>
           <tbody>

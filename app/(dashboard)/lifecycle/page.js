@@ -634,11 +634,11 @@ export default async function LifecyclePage({ searchParams }) {
                 </colgroup>
                 <thead>
                   <tr>
-                    <th>Device</th>
-                    <th>Covers</th>
-                    <th>Expires</th>
-                    <th>Status</th>
-                    <th>Days</th>
+                    <th scope="col">Device</th>
+                    <th scope="col">Covers</th>
+                    <th scope="col">Expires</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Days</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -730,13 +730,13 @@ export default async function LifecyclePage({ searchParams }) {
                   </colgroup>
                   <thead>
                     <tr>
-                      <th>Device</th>
-                      <th>Mode</th>
-                      <th>Local State</th>
-                      <th>Peer State</th>
-                      <th>Peer IP</th>
-                      <th>Config Sync</th>
-                      <th>Status</th>
+                      <th scope="col">Device</th>
+                      <th scope="col">Mode</th>
+                      <th scope="col">Local State</th>
+                      <th scope="col">Peer State</th>
+                      <th scope="col">Peer IP</th>
+                      <th scope="col">Config Sync</th>
+                      <th scope="col">Status</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -889,9 +889,9 @@ export default async function LifecyclePage({ searchParams }) {
                   </colgroup>
                   <thead>
                     <tr>
-                      <th>Device</th>
+                      <th scope="col">Device</th>
                       {componentsPresent.map((c) => (
-                        <th key={c}>{componentLabel(c)}</th>
+                        <th scope="col" key={c}>{componentLabel(c)}</th>
                       ))}
                     </tr>
                   </thead>

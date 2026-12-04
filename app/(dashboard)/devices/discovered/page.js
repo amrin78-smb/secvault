@@ -167,12 +167,12 @@ export default async function DiscoveredDevicesPage() {
               <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 760 }}>
                 <thead>
                   <tr>
-                    <th style={TH}>Reported name</th>
-                    <th style={TH}>Source address</th>
-                    <th style={TH}>Vendor</th>
-                    <th style={{ ...TH, textAlign: 'right' }}>Events</th>
-                    <th style={TH}>Last seen</th>
-                    <th style={TH}>Action</th>
+                    <th scope="col" style={TH}>Reported name</th>
+                    <th scope="col" style={TH}>Source address</th>
+                    <th scope="col" style={TH}>Vendor</th>
+                    <th scope="col" style={{ ...TH, textAlign: 'right' }}>Events</th>
+                    <th scope="col" style={TH}>Last seen</th>
+                    <th scope="col" style={TH}>Action</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -239,12 +239,12 @@ export default async function DiscoveredDevicesPage() {
               <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 760 }}>
                 <thead>
                   <tr>
-                    <th style={TH}>Reported name</th>
-                    <th style={TH}>Source address</th>
-                    <th style={TH}>Now in the inventory as</th>
-                    <th style={TH}>Why we think so</th>
-                    <th style={TH}>Last seen unmatched</th>
-                    <th style={TH}>Action</th>
+                    <th scope="col" style={TH}>Reported name</th>
+                    <th scope="col" style={TH}>Source address</th>
+                    <th scope="col" style={TH}>Now in the inventory as</th>
+                    <th scope="col" style={TH}>Why we think so</th>
+                    <th scope="col" style={TH}>Last seen unmatched</th>
+                    <th scope="col" style={TH}>Action</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -317,11 +317,11 @@ export default async function DiscoveredDevicesPage() {
               <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 760 }}>
                 <thead>
                   <tr>
-                    <th style={TH}>Reported name</th>
-                    <th style={TH}>Source address</th>
-                    <th style={TH}>Belongs to</th>
-                    <th style={TH}>Why we think so</th>
-                    <th style={TH}>Action</th>
+                    <th scope="col" style={TH}>Reported name</th>
+                    <th scope="col" style={TH}>Source address</th>
+                    <th scope="col" style={TH}>Belongs to</th>
+                    <th scope="col" style={TH}>Why we think so</th>
+                    <th scope="col" style={TH}>Action</th>
                   </tr>
                 </thead>
                 <tbody>

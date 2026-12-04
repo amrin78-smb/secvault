@@ -289,7 +289,12 @@ describe('CVETable colgroup still matches its header', () => {
 
   it('has one <col> per <th>, in both device and fleet modes', () => {
     const cols = (colgroup.match(/<col\b/g) || []).length;
-    const ths = (thead.match(/<th>/g) || []).length;
+    // ⛔ `<th\b`, not `<th>`: every header carries `scope="col"` since the
+    // v2.244.12 accessibility sweep, so a bare `<th>` matches nothing and this
+    // count silently became 0 — the colgroup guard would have gone green over
+    // a header of any width. `\b` does not match `<thead` (the next character
+    // is a word character), which is the whole reason it is safe here.
+    const ths = (thead.match(/<th\b/g) || []).length;
     assert.equal(cols, ths, 'every column needs a width or the fixed layout collapses');
     // One of each is conditional on showDeviceColumn — they must stay paired.
     assert.equal((colgroup.match(/showDeviceColumn &&/g) || []).length, 1);

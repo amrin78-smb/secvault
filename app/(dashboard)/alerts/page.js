@@ -335,11 +335,11 @@ export default async function AlertsPage({ searchParams }) {
             </colgroup>
             <thead>
               <tr>
-                <th>Type</th>
-                <th>Device</th>
-                <th>Description</th>
-                <th>Occurred</th>
-                <th>Status</th>
+                <th scope="col">Type</th>
+                <th scope="col">Device</th>
+                <th scope="col">Description</th>
+                <th scope="col">Occurred</th>
+                <th scope="col">Status</th>
               </tr>
             </thead>
             <tbody>

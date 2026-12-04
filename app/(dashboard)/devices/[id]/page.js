@@ -1050,15 +1050,15 @@ export default async function DeviceDetailPage({ params, searchParams }) {
             </colgroup>
             <thead>
               <tr>
-                <th>#</th>
-                <th>Name</th>
-                <th>Enabled</th>
-                <th>Action</th>
-                <th>Src Zones</th>
-                <th>Dst Zones</th>
-                <th>Services</th>
-                <th>Log</th>
-                <th>Hits</th>
+                <th scope="col">#</th>
+                <th scope="col">Name</th>
+                <th scope="col">Enabled</th>
+                <th scope="col">Action</th>
+                <th scope="col">Src Zones</th>
+                <th scope="col">Dst Zones</th>
+                <th scope="col">Services</th>
+                <th scope="col">Log</th>
+                <th scope="col">Hits</th>
               </tr>
             </thead>
             <tbody>
@@ -1156,10 +1156,10 @@ export default async function DeviceDetailPage({ params, searchParams }) {
                 </colgroup>
                 <thead>
                   <tr>
-                    <th>Username</th>
-                    <th>Privilege</th>
-                    <th>2FA</th>
-                    <th>Source Restricted</th>
+                    <th scope="col">Username</th>
+                    <th scope="col">Privilege</th>
+                    <th scope="col">2FA</th>
+                    <th scope="col">Source Restricted</th>
                   </tr>
                 </thead>
                 <tbody>

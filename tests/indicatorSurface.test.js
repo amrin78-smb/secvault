@@ -1603,7 +1603,10 @@ describe('⛔ the page hands the table its write capability and its delete verdi
       + 'was shown no way to');
     assert.match(markup, />Delete</, 'no Delete control reached the writer');
     assert.match(markup, />Disable</, 'no Disable control reached the writer');
-    assert.match(markup, /<th>Actions<\/th>/,
+    // ⛔ Attributes tolerated: headers carry `scope="col"` since the v2.244.12
+    // sweep. The invariant is that the COLUMN exists, never how the tag is
+    // spelled.
+    assert.match(markup, /<th[^>]*>Actions<\/th>/,
       'the actions column header is missing, so the table and its own canWrite '
       + 'disagree about which column it is rendering');
   });
@@ -1622,7 +1625,7 @@ describe('⛔ the page hands the table its write capability and its delete verdi
       + 'the matcher');
     // ⛔ AND THE READ-ONLY COLUMN IS WHAT RENDERS INSTEAD, so the fix is a
     // different column rather than an empty one.
-    assert.match(markup, /<th>Added<\/th>/,
+    assert.match(markup, /<th[^>]*>Added<\/th>/,
       'the read-only column header is missing: the table renders "Actions" or "Added" '
       + 'and nothing else, so neither means the header was not driven by canWrite');
   });

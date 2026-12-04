@@ -117,11 +117,11 @@ function tunnelHead() {
   return (
     <thead>
       <tr>
-        <th>Tunnel</th>
-        <th>Peer</th>
-        <th>Status</th>
-        <th>IKE</th>
-        <th>Data</th>
+        <th scope="col">Tunnel</th>
+        <th scope="col">Peer</th>
+        <th scope="col">Status</th>
+        <th scope="col">IKE</th>
+        <th scope="col">Data</th>
       </tr>
     </thead>
   );

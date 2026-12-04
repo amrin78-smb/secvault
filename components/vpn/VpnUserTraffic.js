@@ -314,10 +314,10 @@ function collisionTable(collisions) {
       </colgroup>
       <thead>
         <tr>
-          <th style={TH}>Assigned address</th>
-          <th style={TH}>Hour (UTC)</th>
-          <th style={TH}>Sessions in contention</th>
-          <th style={{ ...TH, ...NUM }}>Events</th>
+          <th scope="col" style={TH}>Assigned address</th>
+          <th scope="col" style={TH}>Hour (UTC)</th>
+          <th scope="col" style={TH}>Sessions in contention</th>
+          <th scope="col" style={{ ...TH, ...NUM }}>Events</th>
         </tr>
       </thead>
       <tbody>
@@ -359,9 +359,9 @@ function reasonTable(rows) {
       </colgroup>
       <thead>
         <tr>
-          <th style={TH}>Reason</th>
-          <th style={{ ...TH, ...NUM }}>Hours</th>
-          <th style={{ ...TH, ...NUM }}>Events</th>
+          <th scope="col" style={TH}>Reason</th>
+          <th scope="col" style={{ ...TH, ...NUM }}>Hours</th>
+          <th scope="col" style={{ ...TH, ...NUM }}>Events</th>
         </tr>
       </thead>
       <tbody>
@@ -721,23 +721,23 @@ export default async function VpnUserTraffic({
               </colgroup>
               <thead>
                 <tr>
-                  <th style={TH}>User</th>
-                  <th style={{ ...TH, ...NUM }} title="Sessions of this user that contributed at least one fully-covered hour.">
+                  <th scope="col" style={TH}>User</th>
+                  <th scope="col" style={{ ...TH, ...NUM }} title="Sessions of this user that contributed at least one fully-covered hour.">
                     Sessions
                   </th>
-                  <th style={{ ...TH, ...NUM }} title="Whole clock hours in which exactly one of this user's sessions held the address for the entire hour.">
+                  <th scope="col" style={{ ...TH, ...NUM }} title="Whole clock hours in which exactly one of this user's sessions held the address for the entire hour.">
                     Hours
                   </th>
-                  <th style={{ ...TH, ...NUM }} title="Log events, not unique connections.">
+                  <th scope="col" style={{ ...TH, ...NUM }} title="Log events, not unique connections.">
                     Events
                   </th>
-                  <th style={{ ...TH, ...NUM }} title="Events the firewall denied.">
+                  <th scope="col" style={{ ...TH, ...NUM }} title="Events the firewall denied.">
                     Denied
                   </th>
-                  <th style={TH} title="Summed only from log rows whose byte counters can be summed.">
+                  <th scope="col" style={TH} title="Summed only from log rows whose byte counters can be summed.">
                     Volume
                   </th>
-                  <th style={TH}>Gateway</th>
+                  <th scope="col" style={TH}>Gateway</th>
                 </tr>
               </thead>
               <tbody>

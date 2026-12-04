@@ -196,14 +196,14 @@ export default function ActiveVpnUsersTable({ sessions, basePath, searchParams, 
             </colgroup>
             <thead>
               <tr>
-                <th>User</th>
-                <th>Tunnel</th>
-                <th>Source IP</th>
-                <th>Assigned IP</th>
-                <th>Login Time</th>
-                <th>Duration</th>
-                <th>Data</th>
-                <th>Client</th>
+                <th scope="col">User</th>
+                <th scope="col">Tunnel</th>
+                <th scope="col">Source IP</th>
+                <th scope="col">Assigned IP</th>
+                <th scope="col">Login Time</th>
+                <th scope="col">Duration</th>
+                <th scope="col">Data</th>
+                <th scope="col">Client</th>
               </tr>
             </thead>
             <tbody>

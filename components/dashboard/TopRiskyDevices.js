@@ -57,9 +57,9 @@ export default async function TopRiskyDevices({ limit = 5 }) {
       </colgroup>
       <thead>
         <tr>
-          <th>Device</th>
-          <th>Vendor</th>
-          <th>Risk Score</th>
+          <th scope="col">Device</th>
+          <th scope="col">Vendor</th>
+          <th scope="col">Risk Score</th>
         </tr>
       </thead>
       <tbody>

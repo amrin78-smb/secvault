@@ -419,13 +419,13 @@ export default function IndicatorSources({ summary, claim }) {
         </colgroup>
         <thead>
           <tr>
-            <th>Source</th>
-            <th>Indicators</th>
-            <th>Armed</th>
-            <th>Size</th>
-            <th>Matched</th>
-            <th>Matches</th>
-            <th>Last match</th>
+            <th scope="col">Source</th>
+            <th scope="col">Indicators</th>
+            <th scope="col">Armed</th>
+            <th scope="col">Size</th>
+            <th scope="col">Matched</th>
+            <th scope="col">Matches</th>
+            <th scope="col">Last match</th>
           </tr>
         </thead>
         <tbody>

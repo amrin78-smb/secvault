@@ -337,7 +337,7 @@ function ObjectArrayTable({ items, depth }) {
       <thead>
         <tr>
           {keys.map((k) => (
-            <th key={k} style={HEADER_CELL_STYLE}>{titleCaseField(k)}</th>
+            <th scope="col" key={k} style={HEADER_CELL_STYLE}>{titleCaseField(k)}</th>
           ))}
         </tr>
       </thead>
@@ -644,9 +644,9 @@ function FlatObjectDiffTable({ oldValue, newValue }) {
       </colgroup>
       <thead>
         <tr>
-          <th>Field</th>
-          <th>Old</th>
-          <th>New</th>
+          <th scope="col">Field</th>
+          <th scope="col">Old</th>
+          <th scope="col">New</th>
         </tr>
       </thead>
       <tbody>
@@ -1023,9 +1023,9 @@ function RuleSnapshotTable({ rows }) {
       <Table layout="auto" minWidth={RULE_TABLE_MIN_WIDTH}>
         <thead>
           <tr>
-            {multiRow && <th style={HEADER_CELL_STYLE}> </th>}
+            {multiRow && <th scope="col" style={HEADER_CELL_STYLE}> </th>}
             {RULE_SNAPSHOT_COLUMNS.map((c) => (
-              <th key={c.label} style={HEADER_CELL_STYLE}>{c.label}</th>
+              <th scope="col" key={c.label} style={HEADER_CELL_STYLE}>{c.label}</th>
             ))}
           </tr>
         </thead>

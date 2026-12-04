@@ -539,9 +539,9 @@ function CellTable({ cells }) {
       </colgroup>
       <thead>
         <tr>
-          <th>Evidence source</th>
-          <th>State</th>
-          <th>What it means here</th>
+          <th scope="col">Evidence source</th>
+          <th scope="col">State</th>
+          <th scope="col">What it means here</th>
         </tr>
       </thead>
       <tbody>
@@ -849,9 +849,9 @@ export default function CoverageRegister({ entries, summary, failures, generated
             </colgroup>
             <thead>
               <tr>
-                <th>Evidence source</th>
-                <th>Firewalls affected</th>
-                <th>What a gap here withholds</th>
+                <th scope="col">Evidence source</th>
+                <th scope="col">Firewalls affected</th>
+                <th scope="col">What a gap here withholds</th>
               </tr>
             </thead>
             <tbody>

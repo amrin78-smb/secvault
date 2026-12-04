@@ -56,10 +56,10 @@ export default async function TrackingTab({ deviceId }) {
       </colgroup>
       <thead>
         <tr>
-          <th>When</th>
-          <th>Actor</th>
-          <th>Action</th>
-          <th>Detail</th>
+          <th scope="col">When</th>
+          <th scope="col">Actor</th>
+          <th scope="col">Action</th>
+          <th scope="col">Detail</th>
         </tr>
       </thead>
       <tbody>

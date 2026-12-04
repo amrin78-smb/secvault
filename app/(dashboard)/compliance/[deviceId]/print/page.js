@@ -289,11 +289,11 @@ export default async function CompliancePrintPage({ params }) {
                   </colgroup>
                   <thead>
                     <tr>
-                      <th>Check Name</th>
-                      <th>Severity</th>
-                      <th>Status</th>
-                      <th>Detail</th>
-                      <th>Remediation</th>
+                      <th scope="col">Check Name</th>
+                      <th scope="col">Severity</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Detail</th>
+                      <th scope="col">Remediation</th>
                     </tr>
                   </thead>
                   <tbody>

@@ -100,22 +100,26 @@ describe('the shared card title is a real heading', () => {
 // the file list would go stale the first time a card is added; walking the
 // imports cannot.
 describe('a card on a firewall-titled route is an h3', () => {
-  const DEVICE_ROUTES = [
-    'app/(dashboard)/devices/[id]/page.js',
-    'app/(dashboard)/devices/[id]/analysis/page.js',
-    'app/(dashboard)/devices/[id]/changes/page.js',
-    'app/(dashboard)/devices/[id]/rules/page.js',
-    'app/(dashboard)/devices/[id]/snmp/page.js',
-    'app/(dashboard)/devices/[id]/vpn/page.js',
-    'app/(dashboard)/compliance/[deviceId]/page.js',
-    'app/(dashboard)/compliance/[deviceId]/standards/page.js',
-  ].map((p) => path.join(ROOT, p)).filter((p) => fs.existsSync(p));
+  // ⛔ DERIVED, NOT LISTED, AND THE HARDCODED VERSION WAS WRONG ON ITS FIRST
+  // RUN. It included `/compliance/[deviceId]`, reasoning that a page titled
+  // "Compliance — <firewall>" is firewall-titled — but that route does NOT
+  // mount DeviceContextHeader: its PageHeader is a plain h1. Requiring h3 there
+  // produced h1 → h3 on the live page, a SKIPPED LEVEL, which is the same class
+  // of defect as a missing heading. Caught by rendering, not by this file.
+  // ⛔ The condition that matters is "does this page mount the component that
+  // owns the h1", so that is what is tested for. A page cannot be added to or
+  // removed from the set by editing a list.
+  const DEVICE_ROUTES = walkJs(path.join(ROOT, 'app'))
+    .filter((p) => path.basename(p) === 'page.js')
+    .filter((p) => /DeviceContextHeader/.test(fs.readFileSync(p, 'utf8')));
 
-  it('⛔ every device route still exists and still mounts the firewall h1', () => {
-    // If a route is renamed this list goes stale silently, so it is asserted.
-    assert.ok(DEVICE_ROUTES.length >= 6, `only ${DEVICE_ROUTES.length} device routes resolved`);
-    const withH1 = DEVICE_ROUTES.filter((p) => /DeviceContextHeader/.test(fs.readFileSync(p, 'utf8')));
-    assert.ok(withH1.length >= 6, 'the firewall-name h1 moved; re-derive this rule');
+  it('⛔ the derivation still finds the firewall-titled routes', () => {
+    // If DeviceContextHeader is renamed or its h1 moves, this set empties and
+    // every assertion below would pass over nothing.
+    assert.ok(
+      DEVICE_ROUTES.length >= 6,
+      `only ${DEVICE_ROUTES.length} routes mount DeviceContextHeader; re-derive this rule`
+    );
   });
 
   function resolveImport(fromFile, spec) {

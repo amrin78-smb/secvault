@@ -327,9 +327,9 @@ function findingsTable(id, rows, extraColumn, ctx) {
         <thead>
           <tr>
             {cols.map((c) => (
-              <th key={c.label} style={{ ...TH, ...(c.style || {}) }}>{c.label}</th>
+              <th scope="col" key={c.label} style={{ ...TH, ...(c.style || {}) }}>{c.label}</th>
             ))}
-            {extraColumn ? <th style={TH}>{extraColumn.label}</th> : null}
+            {extraColumn ? <th scope="col" style={TH}>{extraColumn.label}</th> : null}
           </tr>
         </thead>
         <tbody>

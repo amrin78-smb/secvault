@@ -107,12 +107,12 @@ export default function OsBranchSupport({ support }) {
               </colgroup>
               <thead>
                 <tr>
-                  <th>Device</th>
-                  <th>Branch</th>
-                  <th>Support</th>
-                  <th>Standard ends</th>
-                  <th>Extended ends</th>
-                  <th>Date source</th>
+                  <th scope="col">Device</th>
+                  <th scope="col">Branch</th>
+                  <th scope="col">Support</th>
+                  <th scope="col">Standard ends</th>
+                  <th scope="col">Extended ends</th>
+                  <th scope="col">Date source</th>
                 </tr>
               </thead>
               <tbody>

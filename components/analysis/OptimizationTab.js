@@ -78,11 +78,11 @@ export default async function OptimizationTab({ deviceId, canWrite = false, sear
       </colgroup>
       <thead>
         <tr>
-          <th>Severity</th>
-          <th>Type</th>
-          <th>Rule</th>
-          <th>Detail</th>
-          <th>Status</th>
+          <th scope="col">Severity</th>
+          <th scope="col">Type</th>
+          <th scope="col">Rule</th>
+          <th scope="col">Detail</th>
+          <th scope="col">Status</th>
         </tr>
       </thead>
       <tbody>

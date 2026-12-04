@@ -369,12 +369,12 @@ function RetireProposedTable({ proposed }) {
       </colgroup>
       <thead>
         <tr>
-          <th>Firewall</th>
-          <th>Rule</th>
-          <th title="The rule's own measured usage. A rule is never proposed on an unmeasured count.">
+          <th scope="col">Firewall</th>
+          <th scope="col">Rule</th>
+          <th scope="col" title="The rule's own measured usage. A rule is never proposed on an unmeasured count.">
             Usage
           </th>
-          <th title="What SecVault's rule analysis independently found about this rule.">Also found</th>
+          <th scope="col" title="What SecVault's rule analysis independently found about this rule.">Also found</th>
         </tr>
       </thead>
       <tbody>
@@ -416,9 +416,9 @@ function RetireWithheldTable({ withheld }) {
       </colgroup>
       <thead>
         <tr>
-          <th>Firewall</th>
-          <th>Rule</th>
-          <th>Why it is not proposed</th>
+          <th scope="col">Firewall</th>
+          <th scope="col">Rule</th>
+          <th scope="col">Why it is not proposed</th>
         </tr>
       </thead>
       <tbody>
@@ -788,16 +788,16 @@ export default function ApplicationCard({
               </colgroup>
               <thead>
                 <tr>
-                  <th>Flow</th>
-                  <th>You declared</th>
-                  <th title="Whether any enabled rule permits the declared flow. A statement about the rulebase, not a promise that a packet would arrive.">
+                  <th scope="col">Flow</th>
+                  <th scope="col">You declared</th>
+                  <th scope="col" title="Whether any enabled rule permits the declared flow. A statement about the rulebase, not a promise that a packet would arrive.">
                     Permitted
                   </th>
-                  <th title="Whether the rules that permit this flow have seen traffic. This is measured on the RULES, never on the flow itself.">
+                  <th scope="col" title="Whether the rules that permit this flow have seen traffic. This is measured on the RULES, never on the flow itself.">
                     Permitting rules used
                   </th>
-                  <th>What it means</th>
-                  <th>Actions</th>
+                  <th scope="col">What it means</th>
+                  <th scope="col">Actions</th>
                 </tr>
               </thead>
               <tbody>

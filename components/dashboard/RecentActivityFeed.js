@@ -120,10 +120,10 @@ export default async function RecentActivityFeed({
               </colgroup>
               <thead>
                 <tr>
-                  <th>When</th>
-                  <th>Action</th>
-                  <th>Device</th>
-                  <th>Actor</th>
+                  <th scope="col">When</th>
+                  <th scope="col">Action</th>
+                  <th scope="col">Device</th>
+                  <th scope="col">Actor</th>
                 </tr>
               </thead>
               <tbody>

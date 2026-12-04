@@ -369,12 +369,12 @@ export default function ReportSchedulesPanel({
           <Table layout="auto" minWidth={880}>
             <thead>
               <tr>
-                <th>Report</th>
-                <th>When</th>
-                <th>Delivered to</th>
-                <th>Last delivery</th>
-                <th>State</th>
-                <th>Actions</th>
+                <th scope="col">Report</th>
+                <th scope="col">When</th>
+                <th scope="col">Delivered to</th>
+                <th scope="col">Last delivery</th>
+                <th scope="col">State</th>
+                <th scope="col">Actions</th>
               </tr>
             </thead>
             <tbody>

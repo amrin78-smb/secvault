@@ -210,11 +210,11 @@ function ObservedTable({ observed }) {
       </colgroup>
       <thead>
         <tr>
-          <th>Observed value</th>
-          <th>Matched field</th>
-          <th>Matches</th>
-          <th>Firewalls</th>
-          <th>Last seen</th>
+          <th scope="col">Observed value</th>
+          <th scope="col">Matched field</th>
+          <th scope="col">Matches</th>
+          <th scope="col">Firewalls</th>
+          <th scope="col">Last seen</th>
         </tr>
       </thead>
       <tbody>

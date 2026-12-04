@@ -633,10 +633,10 @@ function DayTable({ rows }) {
       </colgroup>
       <thead>
         <tr>
-          <th>Day</th>
-          <th>State</th>
-          <th>Matches</th>
-          <th>Recorded rows</th>
+          <th scope="col">Day</th>
+          <th scope="col">State</th>
+          <th scope="col">Matches</th>
+          <th scope="col">Recorded rows</th>
         </tr>
       </thead>
       <tbody>

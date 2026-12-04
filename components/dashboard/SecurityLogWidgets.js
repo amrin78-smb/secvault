@@ -415,11 +415,11 @@ export async function DeviceThreatTable() {
             <Table minWidth={620}>
               <thead>
                 <tr>
-                  <th style={{ width: '32%' }}>Device</th>
-                  <th style={{ width: '14%' }}>Vendor</th>
-                  <th style={{ width: '18%', textAlign: 'right' }}>Threat events</th>
-                  <th style={{ width: '18%', textAlign: 'right' }}>Distinct sources</th>
-                  <th style={{ width: '18%', textAlign: 'right' }}>Signatures</th>
+                  <th scope="col" style={{ width: '32%' }}>Device</th>
+                  <th scope="col" style={{ width: '14%' }}>Vendor</th>
+                  <th scope="col" style={{ width: '18%', textAlign: 'right' }}>Threat events</th>
+                  <th scope="col" style={{ width: '18%', textAlign: 'right' }}>Distinct sources</th>
+                  <th scope="col" style={{ width: '18%', textAlign: 'right' }}>Signatures</th>
                 </tr>
               </thead>
               <tbody>

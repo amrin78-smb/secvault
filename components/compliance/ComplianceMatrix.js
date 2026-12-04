@@ -353,14 +353,14 @@ export default function ComplianceMatrix({ devices, coverageByDevice }) {
       </colgroup>
       <thead>
         <tr>
-          <th>Device</th>
-          <th>Vendor</th>
-          <th>Last Run</th>
-          <th title="How many distinct SecVault checks produced a gradeable answer on this firewall, out of the number that can be asked of its vendor at all. The percentages to the right rest on these.">
+          <th scope="col">Device</th>
+          <th scope="col">Vendor</th>
+          <th scope="col">Last Run</th>
+          <th scope="col" title="How many distinct SecVault checks produced a gradeable answer on this firewall, out of the number that can be asked of its vendor at all. The percentages to the right rest on these.">
             Checks behind
           </th>
           {STANDARDS.map((s) => (
-            <th key={s.key}>{s.label}</th>
+            <th scope="col" key={s.key}>{s.label}</th>
           ))}
         </tr>
       </thead>

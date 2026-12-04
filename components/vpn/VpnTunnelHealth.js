@@ -280,12 +280,12 @@ function downTable(rows, peerNote) {
       </colgroup>
       <thead>
         <tr>
-          <th style={TH}>Firewall</th>
-          <th style={TH}>Tunnel</th>
-          <th style={TH}>Peer</th>
-          <th style={TH}>State</th>
-          <th style={TH}>IKE</th>
-          <th style={TH}>Last measured</th>
+          <th scope="col" style={TH}>Firewall</th>
+          <th scope="col" style={TH}>Tunnel</th>
+          <th scope="col" style={TH}>Peer</th>
+          <th scope="col" style={TH}>State</th>
+          <th scope="col" style={TH}>IKE</th>
+          <th scope="col" style={TH}>Last measured</th>
         </tr>
       </thead>
       <tbody>
@@ -336,13 +336,13 @@ function coverageTable(devices) {
       </colgroup>
       <thead>
         <tr>
-          <th style={TH}>Firewall</th>
-          <th style={TH}>Vendor / access</th>
-          <th style={TH}>Coverage</th>
-          <th style={{ ...TH, ...NUM }}>Up</th>
-          <th style={{ ...TH, ...NUM }}>Down</th>
-          <th style={TH}>Snapshot</th>
-          <th style={TH}>Last VPN poll OK</th>
+          <th scope="col" style={TH}>Firewall</th>
+          <th scope="col" style={TH}>Vendor / access</th>
+          <th scope="col" style={TH}>Coverage</th>
+          <th scope="col" style={{ ...TH, ...NUM }}>Up</th>
+          <th scope="col" style={{ ...TH, ...NUM }}>Down</th>
+          <th scope="col" style={TH}>Snapshot</th>
+          <th scope="col" style={TH}>Last VPN poll OK</th>
         </tr>
       </thead>
       <tbody>
@@ -449,9 +449,9 @@ function unrecognisedPanel(rows, devicesById) {
             </colgroup>
             <thead>
               <tr>
-                <th style={TH}>Reported value</th>
-                <th style={{ ...TH, ...NUM }}>Tunnels</th>
-                <th style={TH}>Seen on</th>
+                <th scope="col" style={TH}>Reported value</th>
+                <th scope="col" style={{ ...TH, ...NUM }}>Tunnels</th>
+                <th scope="col" style={TH}>Seen on</th>
               </tr>
             </thead>
             <tbody>

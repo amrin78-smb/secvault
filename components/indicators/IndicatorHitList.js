@@ -204,13 +204,13 @@ export default function IndicatorHitList({ hits, summary, absenceClaim }) {
         </colgroup>
         <thead>
           <tr>
-            <th>Indicator</th>
-            <th>Firewall</th>
-            <th>Matched field</th>
-            <th>Observed value</th>
-            <th>Source</th>
-            <th>Matches</th>
-            <th>Last seen</th>
+            <th scope="col">Indicator</th>
+            <th scope="col">Firewall</th>
+            <th scope="col">Matched field</th>
+            <th scope="col">Observed value</th>
+            <th scope="col">Source</th>
+            <th scope="col">Matches</th>
+            <th scope="col">Last seen</th>
           </tr>
         </thead>
         <tbody>

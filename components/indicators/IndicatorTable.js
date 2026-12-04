@@ -398,13 +398,13 @@ export default function IndicatorTable({
           </colgroup>
           <thead>
             <tr>
-              <th>Indicator</th>
-              <th>Type</th>
-              <th>Severity</th>
-              <th>State</th>
-              <th>Matches</th>
-              <th>Last match</th>
-              <th>{canWrite ? 'Actions' : 'Added'}</th>
+              <th scope="col">Indicator</th>
+              <th scope="col">Type</th>
+              <th scope="col">Severity</th>
+              <th scope="col">State</th>
+              <th scope="col">Matches</th>
+              <th scope="col">Last match</th>
+              <th scope="col">{canWrite ? 'Actions' : 'Added'}</th>
             </tr>
           </thead>
           <tbody>

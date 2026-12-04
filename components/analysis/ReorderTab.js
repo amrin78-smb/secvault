@@ -142,11 +142,11 @@ export default async function ReorderTab({ deviceId, canWrite = false, searchPar
       </colgroup>
       <thead>
         <tr>
-          <th>Severity</th>
-          <th>Shadowed Rule (Deny)</th>
-          <th>Shadowing Rule (Allow)</th>
-          <th>Detail</th>
-          <th>Status</th>
+          <th scope="col">Severity</th>
+          <th scope="col">Shadowed Rule (Deny)</th>
+          <th scope="col">Shadowing Rule (Allow)</th>
+          <th scope="col">Detail</th>
+          <th scope="col">Status</th>
         </tr>
       </thead>
       <tbody>

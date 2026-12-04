@@ -737,14 +737,14 @@ export default async function ConsolidationTab({ deviceId, searchParams }) {
             </colgroup>
             <thead>
               <tr>
-                <th title="What the ordering check found. It is never a licence to make the change.">
+                <th scope="col" title="What the ordering check found. It is never a licence to make the change.">
                   Check
                 </th>
-                <th>Varies in</th>
-                <th>Rules in this group</th>
-                <th title="Merging n rules into one leaves n-1 fewer rows.">Rows</th>
-                <th>Merged value</th>
-                <th>What the check found</th>
+                <th scope="col">Varies in</th>
+                <th scope="col">Rules in this group</th>
+                <th scope="col" title="Merging n rules into one leaves n-1 fewer rows.">Rows</th>
+                <th scope="col">Merged value</th>
+                <th scope="col">What the check found</th>
               </tr>
             </thead>
             <tbody>

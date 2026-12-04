@@ -196,10 +196,10 @@ export default function UsersPanel() {
         <Table>
           <thead>
             <tr>
-              <th style={{ width: '26%' }}>Username</th>
-              <th style={{ width: '14%' }}>Role</th>
-              <th style={{ width: '22%' }}>Firewalls</th>
-              <th style={{ width: '38%' }}>Actions</th>
+              <th scope="col" style={{ width: '26%' }}>Username</th>
+              <th scope="col" style={{ width: '14%' }}>Role</th>
+              <th scope="col" style={{ width: '22%' }}>Firewalls</th>
+              <th scope="col" style={{ width: '38%' }}>Actions</th>
             </tr>
           </thead>
           <tbody>

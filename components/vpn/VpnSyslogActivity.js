@@ -560,13 +560,13 @@ export default async function VpnSyslogActivity({ searchParams, page }) {
                   </colgroup>
                   <thead>
                     <tr>
-                      <th>Time (UTC)</th>
-                      <th>Severity</th>
-                      <th>Event</th>
-                      <th>User</th>
-                      <th>Source</th>
-                      <th>Firewall</th>
-                      <th>Raw</th>
+                      <th scope="col">Time (UTC)</th>
+                      <th scope="col">Severity</th>
+                      <th scope="col">Event</th>
+                      <th scope="col">User</th>
+                      <th scope="col">Source</th>
+                      <th scope="col">Firewall</th>
+                      <th scope="col">Raw</th>
                     </tr>
                   </thead>
                   <tbody>

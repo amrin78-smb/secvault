@@ -922,11 +922,11 @@ export default async function IndicatorsPage({ searchParams } = {}) {
                   </colgroup>
                   <thead>
                     <tr>
-                      <th>Indicator</th>
-                      <th>Type</th>
-                      <th>Matches</th>
-                      <th>Firewalls</th>
-                      <th>Last match</th>
+                      <th scope="col">Indicator</th>
+                      <th scope="col">Type</th>
+                      <th scope="col">Matches</th>
+                      <th scope="col">Firewalls</th>
+                      <th scope="col">Last match</th>
                     </tr>
                   </thead>
                   <tbody>

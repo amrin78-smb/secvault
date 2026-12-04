@@ -197,10 +197,10 @@ export default function LdapRolesPanel() {
               </colgroup>
               <thead>
                 <tr>
-                  <th>Group</th>
-                  <th>Role</th>
-                  <th>Note</th>
-                  <th />
+                  <th scope="col">Group</th>
+                  <th scope="col">Role</th>
+                  <th scope="col">Note</th>
+                  <th scope="col" />
                 </tr>
               </thead>
               <tbody>

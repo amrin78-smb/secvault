@@ -155,7 +155,13 @@ describe('a sortable header states the sort it actually performs', () => {
   it('⛔ aria-sort is on the <th> and is "none" when inactive', () => {
     const fn = PAGE_CODE.slice(PAGE_CODE.indexOf('function SortableTh('));
     const body = fn.slice(0, fn.indexOf('\n}'));
-    assert.match(body, /<th\n?\s*aria-sort=\{active \? SORT_DIRECTION\[sortKey\][^}]*: 'none'\}/);
+    // ⛔ OTHER ATTRIBUTES MAY SIT BETWEEN `<th` AND `aria-sort` — the v2.244.12
+    // sweep inserted `scope="col"` immediately after `<th` on every header in
+    // the product, which broke the adjacency this regex had assumed. What is
+    // asserted is that `aria-sort` is ON THE `<th>` and that it resolves to
+    // 'none' when the column is not the active sort; neither depends on
+    // attribute order.
+    assert.match(body, /<th\b[^>]*?aria-sort=\{active \? SORT_DIRECTION\[sortKey\][^}]*: 'none'\}/s);
   });
 
   it('⛔ the arrow glyph is aria-hidden — aria-sort is the answer, not the arrow', () => {

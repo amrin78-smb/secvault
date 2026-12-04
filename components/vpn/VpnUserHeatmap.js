@@ -442,12 +442,12 @@ export default async function VpnUserHeatmap({ deviceId, days, topUsers }) {
                   </colgroup>
                   <thead>
                     <tr>
-                      <th style={TH}>User</th>
-                      <th style={{ ...TH, textAlign: 'right' }} title="Total distinct hours in which this user authenticated during the window. Not connected time.">
+                      <th scope="col" style={TH}>User</th>
+                      <th scope="col" style={{ ...TH, textAlign: 'right' }} title="Total distinct hours in which this user authenticated during the window. Not connected time.">
                         Hrs
                       </th>
                       {dayMeta.map((d) => (
-                        <th
+                        <th scope="col"
                           key={d.key}
                           style={{
                             ...DAY_TH,

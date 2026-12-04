@@ -467,13 +467,13 @@ export default async function ExposurePage({ searchParams }) {
                   <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 980 }}>
                     <thead>
                       <tr>
-                        <th style={TH}>Severity</th>
-                        <th style={TH}>Device</th>
-                        <th style={TH}>Public address</th>
-                        <th style={TH}>Service</th>
-                        <th style={TH}>Internal target</th>
-                        <th style={TH}>Permitted by</th>
-                        <th style={TH}>Observed</th>
+                        <th scope="col" style={TH}>Severity</th>
+                        <th scope="col" style={TH}>Device</th>
+                        <th scope="col" style={TH}>Public address</th>
+                        <th scope="col" style={TH}>Service</th>
+                        <th scope="col" style={TH}>Internal target</th>
+                        <th scope="col" style={TH}>Permitted by</th>
+                        <th scope="col" style={TH}>Observed</th>
                       </tr>
                     </thead>
                     <tbody>

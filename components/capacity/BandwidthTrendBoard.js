@@ -440,13 +440,13 @@ export default function BandwidthTrendBoard({
           <Table minWidth={1040}>
             <thead>
               <tr>
-                <th style={{ width: '15%' }}>Firewall</th>
-                <th style={{ width: '12%' }}>Trend</th>
-                <th style={{ width: '12%' }}>Typical day</th>
-                <th style={{ width: '15%' }}>Rate of change</th>
-                <th style={{ width: '13%' }}>Growth</th>
-                <th style={{ width: '20%' }}>Projection</th>
-                <th style={{ width: '13%' }}>Days measured</th>
+                <th scope="col" style={{ width: '15%' }}>Firewall</th>
+                <th scope="col" style={{ width: '12%' }}>Trend</th>
+                <th scope="col" style={{ width: '12%' }}>Typical day</th>
+                <th scope="col" style={{ width: '15%' }}>Rate of change</th>
+                <th scope="col" style={{ width: '13%' }}>Growth</th>
+                <th scope="col" style={{ width: '20%' }}>Projection</th>
+                <th scope="col" style={{ width: '13%' }}>Days measured</th>
               </tr>
             </thead>
             <tbody>

@@ -166,7 +166,7 @@ function ObjectTable({ rows, headers, valueMode, detailType }) {
       <thead>
         <tr>
           {headers.map((h) => (
-            <th key={h}>{h}</th>
+            <th scope="col" key={h}>{h}</th>
           ))}
         </tr>
       </thead>
@@ -191,7 +191,7 @@ function CollapsibleObjectTable({ rows, headers, valueMode, detailType, limit = 
         <thead>
           <tr>
             {headers.map((h) => (
-              <th key={h}>{h}</th>
+              <th scope="col" key={h}>{h}</th>
             ))}
           </tr>
         </thead>

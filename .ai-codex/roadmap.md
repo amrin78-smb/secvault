@@ -1280,8 +1280,11 @@ argument.
 half AND 89k's 404 CLOSED in v2.244.6; 89b CLOSED in v2.244.7; **89h AND the
 two-bandings question CLOSED in v2.244.8; 89i's ICON and CONTRAST halves CLOSED in
 v2.244.9. ⛔ 89g's ruleset composition bar is REFUSED on measurement — see the row; **89c's SHELL
-half CLOSED in v2.244.10, its cache half still open.** Everything else is open as written. Next by the
-order at the foot of this row: **89i's structural half**, then 89g's DISTINCT count. ⛔ **89f is NOT fully closed** — the linear-scale
+half CLOSED in v2.244.10, its cache half still open; 89i CLOSED ENTIRELY in v2.244.11 +
+v2.244.12 (two of its four items were not what the review said — see the row); 89g's
+DISTINCT problem-rule count CLOSED in v2.244.12.** Everything else is open as written.
+Next by the order at the foot of this row: **89k's all-dash rows**, then the rest of 89g
+and 89j. ⛔ **89d and 89e still need a DECISION before any code.** ⛔ **89f is NOT fully closed** — the linear-scale
 problem on Threats by severity (Critical 2 invisible beside Informational 1,254,905) and
 the bar/donut duplication on the compliance cards are both still open, and both are
 chart-design judgements rather than quick fixes.
@@ -1787,14 +1790,72 @@ trap the shared stripper exists for**: `CVEBadge.js`'s header comment names
 `var(--tint-danger)` while explaining why the badge is NOT one, and a raw scan read the
 explanation as the defect.
 
-⛔ **STILL OPEN — the half the review correctly called more consequential:** card titles
-that look and read like headings are styled `div`s, so a multi-screen device page has one
-`h1` and no outline; no tab strip carries `role="tab"` / `aria-selected` / arrow keys;
-tables carry no `th scope` and no `aria-sort` outside `/devices`; and there is no
-`aria-live` row count anywhere. ⛔ **These are a BIGGER job than the two halves closed
-here, not a smaller one** — the card-title change touches every widget in the product and
-the tab semantics touch three separate strips — so they were deliberately not started in
-the remaining window rather than left half-done.
+⛔ **THE STRUCTURAL HALF IS NOW CLOSED TOO (v2.244.11 + v2.244.12), AND TWO OF ITS FOUR
+ITEMS TURNED OUT NOT TO BE WHAT THE REVIEW SAID.**
+
+**1. CARD TITLES — CLOSED v2.244.11.** `CardTitle` rendered a `<div>`, so no card in the
+product reached the document outline. `titleAs` defaults to `h2` with **no `h1` in the
+set** (the page owns the only one) and an unrecognised value falls back to a HEADING
+rather than a div. ⛔ **THE LEVEL RULE WAS GOT WRONG FIRST AND CAUGHT BY RENDERING, NOT BY
+THE TEST.** The hardcoded device-route list included `/compliance/[deviceId]` on the
+reasoning that a page titled *"Compliance — <firewall>"* is firewall-titled — but that
+route does **not** mount `DeviceContextHeader`: its `PageHeader` is a plain `h1`, so
+forcing `h3` there produced **h1 → h3, a skipped level**, which is the same class of
+defect as a missing heading. `tests/cardHeadings.test.js` now DERIVES the set by finding
+the pages that mount `DeviceContextHeader`, so the mistake cannot recur. Measured after:
+`/devices/[id]/changes` reads h1 firewall → h2 Changes → h3 Baseline Drift, the Overview
+reads h1 → nine h2, and **zero level skips on any page checked**.
+⛔ **VISUALLY INERT, AND THAT IS MEASURED.** `div`, `h2` and `h3` carrying `.card-title`
+or `.card-title-compact` compute IDENTICAL font-size, weight, colour, all four margins,
+line-height and letter-spacing against the real stylesheet (`differing: []` for both
+classes) — because `globals.css` opens with a universal `margin: 0`.
+
+**2. `th scope` — CLOSED v2.244.12. 430 of 453 headers carried none.** Swept to **0 across
+449 real `<th>` elements** (the earlier 453 counted four `<th>` written inside COMMENTS).
+`tests/tableScope.test.js` holds it at zero, with a vacuity check so the scan cannot
+silently stop matching. ⛔ **It cost three other guards, and that is the interesting
+part**: `cvssScaleDisplay` counted `/<th>/g` to check its `colgroup` had one `<col>` per
+header — with every header now `<th scope="col">` that count became **0**, so the guard
+would have gone green over a mismatched table. `indicatorSurface` matched
+`/<th>Actions<\/th>/` and `inventorySummary` required `aria-sort` to sit IMMEDIATELY after
+`<th`. All three asserted a tag's SPELLING where the invariant was about the column, and
+all three were widened rather than worked around.
+
+**3. TAB SEMANTICS — THE REVIEW NAMED THE WRONG THREE STRIPS, AND THE RIGHT ONE IS NOW
+DONE (v2.244.12).** `TabRows`, `ComplianceTabs` and `IntentTabs` are `<Link>`
+**NAVIGATION** — every tab is a URL. ⛔ `role="tab"` on them would be wrong in three ways:
+it promises a `tabpanel` in the same document when the page actually navigates, it
+overrides the link role so assistive tech stops announcing "link", and arrow-key
+activation would fire a page load on every keypress. They already carry the correct
+pattern — a labelled `<nav>` plus `aria-current="page"` — so **this half is a REFUSAL, not
+a gap.** ⛔ **What the review missed is `components/compliance/StandardTabs.js`, the one
+real tablist in the product**: `useState` swaps the panel with no route change, and it had
+no `role`, no `aria-selected`, no `aria-controls` and no arrow keys — selection carried by
+colour and a border alone. It now has the full pattern with a roving tabindex (**one tab
+stop, measured**), automatic activation (correct here because revealing the panel is pure
+client state — if it ever fetches, this must become manual activation), a real
+`role="tabpanel"` that `aria-controls` resolves to, and `tabIndex` on the panel **only
+when it holds nothing focusable**, which is the ARIA practice verbatim. The status filters
+beside it are a TOGGLE GROUP, so they took `aria-pressed` and never `role="tab"` —
+marking them as tabs would claim nine panels where there are five.
+⛔ **Verified by driving the keyboard, not by reading:** ArrowRight/ArrowLeft/Home/End all
+move selection AND focus, wrap at both ends, and the panel's `aria-labelledby` follows.
+
+**4. `aria-live` ROW COUNT — CLOSED v2.244.12, and `aria-sort` IS A NON-DEFECT.**
+`components/ui/FilterBar.js` already rendered *"Showing N of M <noun>"* — the right
+sentence, never announced. It is a live region now; **no copy changed**, so it cannot
+drift from the visible text the way a separate hidden announcer would.
+⛔ **A live region only announces a MUTATION of an existing node, and these filters are
+SERVER navigations, so that the node survives was measured rather than assumed**: same DOM
+node before and after (a property stamped on it survived), text *"Showing 8 of 8
+firewalls"* → *"Showing 1 of 8 firewalls"* in 300 ms.
+⛔ **`aria-sort` outside `/devices` is TRUE AND DESCRIBES NOTHING TO FIX.** Checked: the
+only table in the product with **sortable column headers** is `/devices`, which has
+carried `aria-sort` since v2.219.0. `/devices/[id]/rules` sorts from a labelled
+`<select>`, where the control already announces the sort. Marking the matching column
+there would be a genuine small gain and is **deliberately NOT done**: it needs a sort-key
+→ column mapping, and a wrong mapping announces a sort the table is not in, which is worse
+than silence. Recorded as a follow-up rather than guessed at.
 
 ### 89j — the token system is real and components keep going round it. Counts UNCHECKED (reviewer measured one device page)
 
@@ -1849,8 +1910,8 @@ which is a contract change, when the defect is one presentational cell. Reordere
 | ~~3~~ | ~~**89b**~~ | ✅ **DONE v2.244.7** — and it forced CoverageStrip out of the page so the guard could fire | small |
 | ~~4~~ | ~~**89c**~~ | ✅ **THE SHELL HALF DONE v2.244.10** — and its first implementation was a no-op that passed its own guard, which is the part worth reading. The compliance snapshot read is still open and is a behaviour change, not a presentational one | medium |
 | ~~5~~ | ~~**89h**~~, 89k (all-dash rows) | ✅ **89h AND 89k's 404 DONE**; the all-dash-rows half of 89k is still open | small |
-| 6 | **89i** (structural half) | ✅ **icons + contrast DONE v2.244.9**; the headings, tab semantics, `th scope` and `aria-live` work remains, and is bigger than what was closed | medium |
-| 7 | **89g**, **89j** | ⛔ **89g's ruleset bar is REFUSED on measurement** (see the row — it would over-state problem rules by 13% and hide the overlap it was meant to show); what is worth doing there is the DISTINCT count it exposed. 89j is a sweep wanting the token decisions settled first | medium |
+| ~~6~~ | ~~**89i**~~ | ✅ **ALL FOUR HALVES DONE** — icons + contrast v2.244.9, card headings v2.244.11, `th scope` + tab semantics + `aria-live` v2.244.12. Two of the four were not what the review said: the three named tab strips are NAVIGATION and `role="tab"` on them is refused, and `aria-sort` outside `/devices` has nothing to fix | medium |
+| 7 ← next | **89g** (rest), **89j** | ⛔ **89g's ruleset bar stays REFUSED and the DISTINCT count it exposed is DONE (v2.244.12)** — the panel now says how many rules carry a problem at all. What remains there is the rule-hygiene stacked bars, the score contribution bar, sparklines and the fleet map's colour attribute. 89j is a sweep wanting the token decisions settled first | medium |
 | 8 | **89d**, **89e** | both need a DECISION before any code — one reverses part of v2.227.0, the other needs a schema column | large |
 
 ## Row 88 — `tests/dataDirAcl.test.js` can be satisfied by prose (opened 2026-12-03)
