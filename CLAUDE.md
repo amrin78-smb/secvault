@@ -6618,7 +6618,7 @@ guard-that-cannot-fire pattern), and each behind its own script:
 
 | script | what it proves | scale |
 |---|---|---|
-| `npm run smoke` | every PAGE renders with a real session and a per-page content marker | 28 pages |
+| `npm run smoke` | every PAGE renders with a real session and a per-page content marker | `STATIC_ROUTES` + the per-device pages it discovers (42 on production 2026-12-04) |
 | `npm run apisweep` (v2.163.0) | every API route is auth-gated, refuses bad params, and does not 500 | 82 route files, 375 assertions |
 | `npm run dbcheck` (v2.163.0) | every READ function's SQL executes against the real schema | 104 functions, 537 statements |
 
@@ -6688,7 +6688,12 @@ clean, the deploy verified, and because a production build withholds the message
 sensitive details" the only symptom was a digest on an empty page. The same blindness produced the
 v2.86.1 outage (a wrong column name), where "the only real gate was loading the page".
 
-`scripts/smoke.js` signs in and loads all 28 of them, asserting a per-page CONTENT MARKER.
+`scripts/smoke.js` signs in and loads every one of them, asserting a per-page CONTENT MARKER.
+⛔ **THE COUNT IS NOT FIXED AND IS DELIBERATELY NOT RESTATED HERE — THIS SENTENCE SAID "all 28 of
+them" WHILE THE SWEEP WAS LOADING 42.** `STATIC_ROUTES` holds 33 entries and `discoverRoutes()`
+appends the per-device pages for whatever the fleet actually holds, so the total is a function of
+the fleet and moves without anyone editing a line. Count `STATIC_ROUTES` if you need the static
+half; read the run's own `N/N pages rendered` for the real one.
 ⛔ **A marker may never be a NAV LABEL** — the sidebar renders those into every page from the
 shared layout, so such a marker is satisfied by a working shell around a dead page, which is the
 exact failure being hunted. Pinned by `tests/smokeHarness.test.js`, which also feeds the verdict
