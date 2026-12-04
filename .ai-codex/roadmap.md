@@ -1276,6 +1276,9 @@ up as a Claude Doc, "SecVault UI and usability review"
 records what was CHECKED against the code, the corrections, and the order, not the
 argument.
 
+⛔ **STATUS, 2026-12-04: 89a AND 89f ARE CLOSED in v2.244.5. Everything else is open
+as written.** Next by the order at the foot of this row: **89b**.
+
 ⛔ **ITS OBSERVATIONS ARE A READER'S ACCOUNT OF THE RUNNING CONSOLE, NOT MEASUREMENTS
 TAKEN FROM THIS REPO**, and this file's rule is that every number in it is measured.
 So each sub-item says CHECKED or UNCHECKED. Four claims were checked on 2026-12-04;
@@ -1321,7 +1324,7 @@ printed as body prose in the main reading path, and work nobody can own.
 **CHECKED and CORRECT:** there is no `app/not-found.js`, so the raw-framework-404
 finding stands (89k).
 
-### 89a — ⛔ `/devices` superimposes two opposite-polarity measures on ONE glyph. CHECKED, and the cause is not what the review inferred
+### 89a — ⛔ **CLOSED v2.244.5.** `/devices` superimposed two opposite-polarity measures on ONE glyph. CHECKED, and the cause was not what the review inferred
 
 Its strongest finding, and the half it got exactly right is *"a higher score carrying
 a worse label than a lower one means the band is not derived from the number shown"*
@@ -1355,11 +1358,50 @@ is the SUPERIMPOSITION. Cheapest first: state the direction in the column header
 figure so it reads as a second measure, or keep the band's hue on the label alone and
 take it off the figure and the bar.
 
-⛔ **WHATEVER IS DECIDED MUST BE SAID ON THREE SURFACES, NOT ONE.** Overview's "Top
-risky devices" prints the RAW risk score (95, 60 — higher is worse) and Rule hygiene
-uses that direction too, so the inconsistency the review met is real across pages even
-though no band is broken. **UNCHECKED:** whether the three can be made to agree
+⛔ **WHAT SHIPPED (v2.244.5).** The figure and its proportional bar take
+`securityBand` — `securityScoreBand()`'s answer, already computed at
+`deviceInventory.js:338` and simply never read by the cell — so width and hue now come
+from ONE measure; the risk band became a `Badge` reading **"Risk: <band>"** below the
+bar, naming its own measure, because a bare "Critical" under a number is what got read
+AS that number's band; and the column header states **"higher is better" on screen**,
+through a new named `note` prop on `SortableTh`, rather than only in the `title` where
+it was before — touch never reaches a hover, and v2.244.0's rule is that a
+qualification goes one click away rather than into one. **Neither engine was touched.**
+
+⛔ **THE FIGURE'S COLOUR ALSO MOVED FROM THE RAW RAMP TO `--tint-*-fg`.** It is
+700-weight at `--text-lg`, which is not WCAG large text, so the raw ramp's ~3.3-3.6:1
+failed 1.4.3 there while being correct on the bar (1.4.11, 3:1). **This closes one
+instance of row 63 and confirms that row's premise**: the v2.228.7 sweep could not see
+this site because the hue arrived through a VARIABLE rather than as a literal.
+
+⛔ **`tests/devicePostureScoreCell.test.js` ASSERTS THE PROPERTY, NOT A COLOUR TABLE,
+and that distinction is the file's whole value.** Every individual cell was internally
+consistent on the broken code, so a per-case table of expected hues passes happily. The
+defect appears only when two rows with the SAME security band and DIFFERENT risk bands
+are compared — which is how a human meets it. Four mutations verified red, the original
+defect taking 3 of 8 tests with it.
+
+⛔ **STILL OPEN AND NOT FIXED BY THIS:** Overview's "Top risky devices" prints the RAW
+risk score (95, 60 — higher is worse) and Rule hygiene uses that direction too, so a
+reader moving between pages still meets both directions. What v2.244.5 removed is the
+collision WITHIN one cell. **UNCHECKED:** whether the three can be made to agree
 without inventing a third definition — do not invent one.
+
+⛔ **AND THE WORK TURNED UP A SECOND FINDING, LEFT OPEN: THERE ARE TWO SHARED
+HIGHER-IS-BETTER BANDINGS WITH DIFFERENT CUT POINTS.** `securityScore.js`'s
+`securityScoreBand()` is 90 / 75 / 50 → excellent/good/fair/poor;
+`components/compliance/ComplianceMatrix.js`'s `scoreColor()` is >80 / >=60 →
+success/warning/danger, and CLAUDE.md records the latter as exported *"so the per-device
+page can reuse the same bands instead of re-deriving the cut points"*. Both are
+canonical, both are imported in several places, and they disagree: **a 78 is `good` by
+one and `warning` by the other.** v2.244.5 used `securityScoreBand()` — the security
+score's OWN band function, already on the row, and the right call for this cell — which
+does not resolve the disagreement. ⛔ **This is v2.228.12's defect one level up**: that
+release found a LOCAL COPY of `scoreColor` drawing 55% red in one widget and yellow in
+its neighbour, and fixed it by pointing the copy at the shared function. Here there are
+TWO shared functions, so "point at the shared one" is not a well-defined instruction.
+**Needs a decision about which measure each governs, written down, before another
+surface picks one.**
 
 ### 89b — the compliance methodology prose is v2.244.0's own lesson, one page over. UNCHECKED here (measured by the reviewer on the live page)
 
@@ -1445,14 +1487,26 @@ same commit.
 - **The compliance cards draw the same data twice**: a stacked pass/fail/warning/na bar
   and then a donut of the same percentage. Keep the bar, which carries four states in
   one object. UNCHECKED.
-- ⛔ **CVE severity repeats "No change since yesterday" under each of four numbers.
-  CHECKED — and it is a local copy of a shared decision.** `CveSeveritySummary.js`
+- ⛔ **CLOSED v2.244.5. CVE severity repeated "No change since yesterday" under each of
+  four numbers — a local copy of a shared decision.** `CveSeveritySummary.js`
   carries its OWN `deltaLabel()` returning that full sentence and never calls
   `components/ui/DeltaBadge.js`, whose v2.215.0 decision replaced exactly that string
   with a `▬ 0` glyph while keeping the phrase for screen readers — three states kept
   apart on purpose (no prior value / measured and unchanged / changed). So v2.215.0's
   fix never reached this panel. Route it through `DeltaBadge` rather than editing the
-  local string, or the next change to that decision misses it again.
+  local string**, into `StatCard`'s `delta` slot — the comparison belongs in the slot
+  built for it, and the local label was in `sub`, the descriptive one.
+  ⛔ **TWO FURTHER FAULTS IN THE SAME FOUR LINES, found only by making the swap.** The
+  local label carried **no direction at all**, so a rise and a fall rendered
+  identically — `DeltaBadge`'s own header warns that colouring every arrow alike would
+  show "more urgent CVEs than yesterday" as a reassuring green tick; it now passes
+  `GOOD.down`. And the comparison was read as `comparison[…] ?? 0`, **a fabricated zero
+  prior**, which is precisely what `DeltaBadge`'s rule 1 refuses ("a 0 here would read
+  as unchanged, which is a different and unearned claim") — on `cve_critical` that
+  prints "+2 since yesterday" for a fleet that held 2 all along. The coalesce is gone
+  and an absent comparison renders nothing. ⛔ Only the PERIOD stays local, because the
+  panel knows how old the comparison row is (a snapshot several days old must not claim
+  "since yesterday") and the component cannot.
 
 ### 89g — five figures that want to be pictures, and a map coloured by the wrong attribute. UNCHECKED
 
@@ -1540,9 +1594,9 @@ which is a contract change, when the defect is one presentational cell. Reordere
 
 | order | sub-item | why it is first | size |
 |---|---|---|---|
-| 1 | **89a** | the only finding that actively MISLEADS, it maps onto a Critical Rule this codebase already carries, and it is one component | small |
-| 2 | **89f** (CVE severity) | CHECKED, one import, and it restores a decision already taken | trivial |
-| 3 | **89b** | v2.244.0's lesson with v2.244.0's remedy, on the heaviest page | small |
+| ~~1~~ | ~~**89a**~~ | ✅ **DONE v2.244.5** — and it closed an instance of row 63 and opened the two-bandings question above | small |
+| ~~2~~ | ~~**89f**~~ | ✅ **DONE v2.244.5** — the swap itself exposed a missing direction and a fabricated zero prior | trivial |
+| **3 ← next** | **89b** | v2.244.0's lesson with v2.244.0's remedy, on the heaviest page | small |
 | 4 | **89c** | removes the impression the product is slow; the compliance half is a cache read of a row that already exists | medium |
 | 5 | **89h**, **89k** (404, all-dash rows) | cheap, visible, and 89h is a rule being broken at a shipped setting | small |
 | 6 | **89i** | a day, and it is what a procurement accessibility questionnaire asks for | small |

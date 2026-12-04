@@ -3879,6 +3879,20 @@ a.fact:hover .fact-label { color: var(--primary); }
 a.th-sort:hover { color: var(--primary); text-decoration: underline; }
 .th-sort[data-active] { color: var(--text-primary); font-weight: 700; }
 .th-sort-glyph { color: var(--primary); font-weight: 700; }
+/* Column-header note: the DIRECTION of a 0-100 figure. ⛔ VISIBLE, not a title
+   attribute — touch never reaches a hover, and the v2.244.0 rule is that a
+   qualification goes one click away rather than into one. `--text-secondary`
+   rather than `--text-muted`: the muted token is itself one of the two marginal
+   light-theme contrast cases and is deliberately out of scope, so a NEW element
+   must not be added to it. Block, so it cannot widen the column. */
+.th-note {
+  display: block;
+  font-size: var(--text-xs);
+  font-weight: 400;
+  color: var(--text-secondary);
+  letter-spacing: 0;
+  text-transform: none;
+}
 a.th-sort:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;

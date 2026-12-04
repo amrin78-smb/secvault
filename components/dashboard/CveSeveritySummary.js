@@ -1,5 +1,15 @@
 import { pool } from '../../lib/db';
 import StatCard from '../ui/StatCard';
+// ⛔ THE SHARED DELTA, NOT A LOCAL STRING. This file carried its own
+// `deltaLabel()` returning the full sentence "No change since yesterday", and
+// v2.215.0 had already replaced exactly that string with a "▬ 0" glyph (phrase
+// kept verbatim for screen readers) BECAUSE the identical sentence under four
+// adjacent tiles reads as texture rather than information. That decision never
+// reached this panel, so the external review of 2026-12-04 met it printed four
+// times under four numbers — a quarter of the card. Roadmap row 89f.
+// ⛔ GOOD travels WITH the badge: fewer CVEs is better, so GOOD.down. The local
+// label carried NO direction at all, so a rise and a fall rendered identically.
+import DeltaBadge, { GOOD } from '../ui/DeltaBadge';
 import KpiRow from '../ui/KpiRow';
 import EmptyState from '../ui/EmptyState';
 
@@ -45,11 +55,35 @@ export default async function CveSeveritySummary() {
           all divide. */}
       <KpiRow cols={4}>
         {SEVERITY.map(({ key, label, color }) => {
-          const sub = comparison
-            ? deltaLabel(live[key] - Number(comparison[snapshotKey[key]] ?? 0), comparisonGapDays)
-            : undefined;
           const tileColor = live[key] > 0 ? color : 'var(--text-muted)';
-          return <StatCard key={key} label={label} value={live[key]} color={tileColor} sub={sub} compact />;
+          return (
+            <StatCard
+              key={key}
+              label={label}
+              value={live[key]}
+              color={tileColor}
+              /* ⛔ `delta`, not `sub`. `sub` is the descriptive slot ("Patch
+                 now"); the comparison belongs in the slot built for it, which
+                 is also how HeadlineStats wires the same component. */
+              delta={
+                comparison ? (
+                  <DeltaBadge
+                    current={live[key]}
+                    /* ⛔ NO `?? 0`. The old code coerced a missing comparison to
+                       zero, which DeltaBadge's own rule 1 exists to refuse: a
+                       zero prior reads as "unchanged" when the truth is "we
+                       have no baseline", and on `cve_critical` it would print
+                       "+2 since yesterday" for a fleet that had 2 all along.
+                       Passed through, an absent value renders nothing. */
+                    previous={comparison[snapshotKey[key]]}
+                    goodDirection={GOOD.down}
+                    comparisonLabel={comparisonLabel(comparisonGapDays)}
+                  />
+                ) : undefined
+              }
+              compact
+            />
+          );
         })}
       </KpiRow>
       <div style={{ fontSize: 10, color: 'var(--text-secondary)' }}>
@@ -133,9 +167,16 @@ function pickComparisonSnapshot(snapshots) {
 // a comparison row that's several days old -- the label must say so rather
 // than always claiming "since yesterday", which would misrepresent a
 // multi-day delta as a single day's change.
-function deltaLabel(delta, gapDays) {
-  const suffix = gapDays === 1 ? 'since yesterday' : `vs ${gapDays}d ago`;
-  if (delta > 0) return `+${delta} ${suffix}`;
-  if (delta < 0) return `${delta} ${suffix}`;
-  return `No change ${suffix}`;
+// ⛔ ONLY THE PERIOD IS LOCAL NOW — the arithmetic, the direction, the colour
+// and the three states all belong to DeltaBadge. What this panel genuinely
+// knows that the component cannot is HOW OLD the comparison row is, which is
+// the reason the gap is threaded at all (found 2026-07-18: if the daily job is
+// down for a stretch and resumes, pickComparisonSnapshot can legitimately
+// choose a row several days old, and the label must say so rather than claim
+// "since yesterday" for a multi-day delta).
+// ⛔ A `from`-SHAPED PHRASE, because DeltaBadge swaps the leading "from" for
+// "since" in its own no-change sentence. "vs 3d ago" has no leading "from" and
+// is correct as it stands, which is exactly the case its comment allows for.
+function comparisonLabel(gapDays) {
+  return gapDays === 1 ? 'from yesterday' : `vs ${gapDays}d ago`;
 }

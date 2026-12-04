@@ -10,31 +10,76 @@ import { haStatus } from '../../lib/engines/deviceHealth';
 // Presentational cells shared by the Devices table. Server components (no
 // interactivity), defined at module top level per CLAUDE.md.
 
-// ⛔ ONE NUMBER, ONE MEANING. The mockup showed a Risk Level column AND a
-// Security Score column side by side. They are both roughly 0-100 and they move
-// in OPPOSITE directions (risk: higher is worse; security score: higher is
-// better), which is a reliable way to get one read as the other. Per the user's
-// decision, the security score is the only FIGURE and the risk band is carried
-// as its COLOUR plus a text label underneath.
-// The band names ARE the severity ramp, so they use the semantic aliases
-// rather than raw hues — --sev-low is deliberately NOT used here: in this map
-// "low" means the device is in good shape, which is --sev-ok (green), not the
-// slate reserved for a low-severity finding.
-const RISK_COLOR = {
-  critical: 'var(--sev-crit)',
-  high: 'var(--sev-high)',
-  medium: 'var(--sev-med)',
-  low: 'var(--sev-ok)',
+// ⛔ TWO MEASURES THAT MOVE IN OPPOSITE DIRECTIONS, AND THEY MAY NOT SHARE ONE
+// GLYPH. The FIGURE is the security score (`securityScore.js`, 0-100, higher is
+// BETTER). The RISK BAND is `riskScore.js`'s (0-100, higher is WORSE).
+//
+// This cell used to print the first and take its colour, its bar fill AND its
+// label from the second. The pairing was deliberate — the mockup carried Risk
+// Level and Security Score as adjacent columns and "they move in OPPOSITE
+// directions, which is a reliable way to get one read as the other", so per the
+// user's decision the score became the only figure and the band its colour.
+// ⛔ BUT STACKING THEM DID NOT REMOVE THE COLLISION, IT HID WHICH MEASURE WAS
+// WHICH, and an external review of the live console on 2026-12-04 is the
+// evidence: given `37 /100 High risk` and `47 /100 Critical risk` two rows
+// apart it concluded THE BANDING WAS BROKEN — "a higher score carrying a worse
+// label than a lower one means the band is not derived from the number shown".
+// It is not derived from it, by design; a label that disagrees with the number
+// above it can only be read as one inconsistent scale. Roadmap row 89a.
+//
+// ⛔ THE BAR WAS THE WORST OF IT AND NOBODY HAD NOTICED: `width` was the
+// security score while `background` was the risk band, so a firewall at 24/100
+// drew a SHORT bar in CRITICAL red — length saying "little of something", hue
+// saying "bad", in a single object. Width and hue now come from one measure.
+//
+// ⛔ NEITHER ENGINE'S POLARITY CHANGED, AND NEITHER MAY BE CHANGED HERE. The
+// review's own remedy was "pick one direction and apply it everywhere";
+// `securityScore.js` records that the inversion lives in exactly one place and
+// nowhere else, and CLAUDE.md makes a polarity change a document-it-first
+// contract. This is a PRESENTATION fix and must stay one.
+
+// Tone for the figure, from the figure's OWN band.
+// ⛔ THE CUT POINTS ARE NOT RE-DERIVED HERE. `securityBand` is
+// `securityScoreBand()`'s answer, computed once in `deviceInventory.js` and
+// passed in — a local copy of a 0-100 banding is what once had one widget
+// drawing 55% red while its neighbour drew the same number yellow.
+// ⛔ TEXT TAKES `--tint-*-fg`; THE BAR TAKES THE RAW RAMP. The raw ramp measures
+// ~3.3-3.6:1, which clears 1.4.11's 3:1 for a graphic and FAILS 1.4.3's 4.5:1
+// for text — and this figure is weight 700 at `--text-lg`, which is not WCAG
+// large text. The old code put the raw ramp on the number, and the v2.228.7
+// sweep could not see it because the hue arrived through a variable rather than
+// as a literal (roadmap row 63).
+const SCORE_FG = {
+  excellent: 'var(--tint-success-fg)',
+  good: 'var(--tint-success-fg)',
+  fair: 'var(--tint-warn-fg)',
+  poor: 'var(--tint-danger-fg)',
 };
 
-const RISK_LABEL = {
-  critical: 'Critical risk',
-  high: 'High risk',
-  medium: 'Medium risk',
-  low: 'Low risk',
+const SCORE_BAR = {
+  excellent: 'var(--sev-ok)',
+  good: 'var(--sev-ok)',
+  fair: 'var(--sev-med)',
+  poor: 'var(--sev-crit)',
 };
 
-export function SecurityScoreCell({ score, riskBand, components }) {
+// The risk band keeps its own hue, on a Badge — a tint wash with its paired fg,
+// so contrast is the design system's problem rather than this file's.
+// ⛔ `low` is GREEN, not the `--sev-low` slate: here "low" means the firewall is
+// in good shape, which is the ramp's OK end, not the colour reserved for a
+// low-severity finding. (Carried over from the map this replaced.)
+const RISK_BADGE = {
+  critical: 'danger',
+  high: 'orange',
+  medium: 'warning',
+  low: 'success',
+};
+
+const RISK_TITLE =
+  'Rule-hygiene risk band, from the risk score — higher is worse. A SEPARATE '
+  + 'measure from the security score above it, which runs the other way.';
+
+export function SecurityScoreCell({ score, securityBand, riskBand, components }) {
   // Null is "nothing measurable yet", NOT zero — the app-wide rule. A device
   // with no rules collected and no compliance run must not read as 0/100,
   // which would say "measured, and terrible".
@@ -45,7 +90,8 @@ export function SecurityScoreCell({ score, riskBand, components }) {
   }
   // A score with no band was produced but not classified — --unmeasured, the
   // hueless "not measured" colour, never a point on the ramp.
-  const color = RISK_COLOR[riskBand] || 'var(--unmeasured)';
+  const figureFg = SCORE_FG[securityBand] || 'var(--unmeasured)';
+  const figureBar = SCORE_BAR[securityBand] || 'var(--unmeasured)';
   // Hover shows the decomposition — an opaque composite nobody can explain
   // gets ignored.
   const breakdown = Array.isArray(components)
@@ -55,24 +101,36 @@ export function SecurityScoreCell({ score, riskBand, components }) {
   return (
     <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }} title={breakdown}>
       <span style={{ display: 'flex', alignItems: 'baseline', gap: 3 }}>
-        <span style={{ fontWeight: 700, fontSize: 'var(--text-lg)', color }}>{score}</span>
+        <span style={{ fontWeight: 700, fontSize: 'var(--text-lg)', color: figureFg }}>{score}</span>
         <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>/100</span>
       </span>
-      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
-        {riskBand ? RISK_LABEL[riskBand] : 'Not analysed'}
-      </span>
-      {/* Proportional bar, same hue as the figure. */}
+      {/* ⛔ Proportional bar — WIDTH AND HUE FROM THE SAME MEASURE. The width is
+          the security score, so the hue must be the security score's band too;
+          taking it from the risk band made 24/100 a short CRITICAL-red bar. */}
       <span style={{ display: 'block', height: 3, background: 'var(--border)', borderRadius: 'var(--radius-pill)' }}>
         <span
           style={{
             display: 'block',
             height: '100%',
             width: `${Math.max(0, Math.min(100, score))}%`,
-            background: color,
+            background: figureBar,
             borderRadius: 'var(--radius-pill)',
           }}
         />
       </span>
+      {/* ⛔ THE RISK BAND NAMES ITS OWN MEASURE, and that is the whole fix. A
+          bare "Critical" under a number is what got read AS that number's band;
+          "Risk: Critical" on a badge cannot be. It sits BELOW the bar so the
+          figure and its bar group as one measure and this reads as a second. */}
+      {riskBand ? (
+        <Badge color={RISK_BADGE[riskBand] || 'muted'} title={RISK_TITLE}>
+          {`Risk: ${titleCase(riskBand)}`}
+        </Badge>
+      ) : (
+        /* Hueless, and it says WHICH measure is missing — the score above it was
+           produced, so "Not analysed" alone read as though nothing had been. */
+        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--unmeasured)' }}>Risk not analysed</span>
+      )}
     </span>
   );
 }

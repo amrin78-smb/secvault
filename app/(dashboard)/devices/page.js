@@ -271,7 +271,18 @@ function buildDevicesHref(searchParams, overrides = {}) {
 // than a gap: every key has one deliberate direction (worst score first, most
 // rules first). Clicking an active header is therefore a no-op, so it is
 // rendered as plain text rather than as a link that appears to do something.
-function SortableTh({ activeSortKey, sortKey, label, title, searchParams, width, priority }) {
+// ⛔ `note` IS A SEPARATE PROP, AND `label` STAYS A BARE STRING. The first
+// attempt at the direction note made `label` a JSX fragment, which broke
+// `tests/inventorySummary.test.js`'s "THE COLUMN LABEL MATCHES THE KEY IT SORTS
+// BY" — the guard that exists because `Support` was once wired to sortKey
+// "site", so the fleet reordered by site while the header claimed support
+// expiry. That guard reads `label="..."` as a literal, and its invariant (a
+// header names the fact it orders by) is one this change had no business
+// weakening to fit a second line of text. So the note is its own concept.
+// ⛔ It renders OUTSIDE the link/span, so the sort control's accessible name
+// stays exactly the column name and the note is static header text rather than
+// part of a control.
+function SortableTh({ activeSortKey, sortKey, label, note, title, searchParams, width, priority }) {
   const active = activeSortKey === sortKey;
   return (
     <th
@@ -295,6 +306,7 @@ function SortableTh({ activeSortKey, sortKey, label, title, searchParams, width,
           {label}
         </Link>
       )}
+      {note && <span className="th-note">{note}</span>}
     </th>
   );
 }
@@ -620,7 +632,8 @@ export default async function DevicesPage({ searchParams }) {
                 activeSortKey={sortKey}
                 sortKey="score"
                 label="Score"
-                title="Security Score — composite of vulnerability posture, rule hygiene and compliance (higher is better). Sorts worst first. Colour shows the rule-hygiene risk band."
+                note="higher is better"
+                title="Security Score — composite of vulnerability posture, rule hygiene and compliance. Sorts worst first. The figure and its bar are coloured by this score's own band; the risk badge beneath is a separate measure that runs the other way."
                 searchParams={searchParams}
               />}
               {show('version') && <th data-col-priority={colPriority.version}>Version</th>}
@@ -692,6 +705,7 @@ export default async function DevicesPage({ searchParams }) {
                   <td data-col-priority={colPriority.score}>
                     <SecurityScoreCell
                       score={d.securityScore}
+                      securityBand={d.securityBand}
                       riskBand={d.riskBand}
                       components={d.securityComponents}
                     />
