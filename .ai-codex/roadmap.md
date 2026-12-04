@@ -1279,8 +1279,9 @@ argument.
 ⛔ **STATUS, 2026-12-04: 89a AND 89f CLOSED in v2.244.5; 89f's duplicated-severity-label
 half AND 89k's 404 CLOSED in v2.244.6; 89b CLOSED in v2.244.7; **89h AND the
 two-bandings question CLOSED in v2.244.8; 89i's ICON and CONTRAST halves CLOSED in
-v2.244.9. ⛔ 89g's ruleset composition bar is REFUSED on measurement — see the row.** Everything else is open as written. Next by the
-order at the foot of this row: **89c**. ⛔ **89f is NOT fully closed** — the linear-scale
+v2.244.9. ⛔ 89g's ruleset composition bar is REFUSED on measurement — see the row; **89c's SHELL
+half CLOSED in v2.244.10, its cache half still open.** Everything else is open as written. Next by the
+order at the foot of this row: **89i's structural half**, then 89g's DISTINCT count. ⛔ **89f is NOT fully closed** — the linear-scale
 problem on Threats by severity (Critical 2 invisible beside Informational 1,254,905) and
 the bar/donut duplication on the compliance cards are both still open, and both are
 chart-design judgements rather than quick fixes.
@@ -1477,13 +1478,74 @@ bullet) — `StandardCard` draws a stacked pass/fail/warning/na bar AND a donut 
 percentage — and the review's "about 260 words removed" figure was never re-measured
 after the fact. The word count was not the point; the placement was.
 
-### 89c — perceived performance. Timings UNCHECKED (reviewer's, over the VPN); the compliance half is a FACT about this product
+### 89c — perceived performance. ⛔ **THE SHELL HALF IS CLOSED (v2.244.10); THE CACHE HALF IS STILL OPEN** — and the `/work` timing turned out to be CHECKED all along, by this repo's own measurement
 
 ~15s on `/work` with the entire content area blank but for a centred spinner — header,
 title and filters all gone, so nothing on screen confirmed the click landed — and 6-8s
 on `/devices`, `/analysis` and `/compliance`. Three changes that touch no query: render
 the shell (title, subtitle, filter bar) immediately, put skeleton rows in the data
 region, and stream counts ahead of rows.
+
+⛔ **THE `/work` TIMING NEEDED NO NEW MEASUREMENT AND THIS ROW SAID IT WAS UNCHECKED.**
+`app/(dashboard)/work/page.js` awaits `evaluateSegmentation(pool)` before it renders a
+byte, and CLAUDE.md already records that call at **9.8s cold over 1,803 rules, 16
+firewalls and a 65-day evidence window** — "that is what `/work` pays on a cold render".
+So the reviewer's ~15s is corroborated by our own figure plus the other ten sources, and
+the premise was never in doubt. ⛔ **The lesson is about the WORD "UNCHECKED"**: it was
+written to mean "the reviewer measured it and we did not", which is right, and was then
+read as "nobody knows" — when the number was in the contract document. Check this repo's
+own measurements before deferring an item for want of one.
+
+⛔ **WHAT SHIPPED (v2.244.10): THE LOADING BOUNDARY NAMES THE PAGE.** `loadingTitleFor()`
+in `lib/navRegistry.js` + `app/(dashboard)/loading.js` + `tests/loadingTitle.test.js`.
+⛔ **A NAME, NOT A SKELETON, AND THE SKELETON HALF OF THE REVIEW'S PROPOSAL STAYS
+REFUSED** — `loading.js` already carried that refusal in its own header and still does: a
+grid of grey bars pre-announces rows that may never arrive, on a product whose pages
+legitimately come back empty or as a coverage gap. A page's NAME is not a claim about its
+answer; it is known before the first query runs. That distinction is the whole argument
+for doing one and not the other.
+⛔ **THE TITLE IS THE NAV LABEL, so it cannot disagree with the h1 the page is about to
+render** — `tests/pageTitles.test.js` already pins label-to-h1 equality in BOTH
+directions. `tests/loadingTitle.test.js` then checks the fallback's title against each
+page's real `PageHeader` title parsed from source, not against the registry it derives
+from, which would only prove the derivation self-consistent.
+⛔ **EXACT MATCH ONLY. It refuses to name a route it cannot name exactly**, because the
+sidebar's own prefix resolver answers "Firewalls" for `/devices/<id>/rules`, whose h1 is
+the FIREWALL'S NAME — printing one name and landing on another is the v2.220.0 defect in
+the one moment the reader has nothing else on screen to correct it with. Two named
+exceptions (`/work`, whose h1 is the GROUP label "Work queue"; `/`, which has no static
+title), the same two `tests/pageTitles.test.js` exempts, for the same reasons.
+
+⛔ **THE FIRST IMPLEMENTATION WAS A NO-OP THAT PASSED ITS OWN GUARD, AND THAT IS THE
+DURABLE PART.** It was a SERVER component taking the pathname from middleware's forwarded
+header — the mechanism `app/(dashboard)/layout.js` uses for the device-scope refusal, so
+it read as the house way of doing it. Probed against a real build with a 4s delay on two
+pages: the spinner appeared and `document.querySelector('h1')` was **null** through the
+whole wait, on a hard load and on three client navigations. `headers()` did not throw and
+nothing was logged — the header is simply absent from whatever request renders a Suspense
+fallback. **The feature shipped doing nothing, with a green test, because the test
+asserted the MECHANISM and no unit test in this suite can render a fallback.** Fixed by
+`'use client'` + `usePathname()`, chosen from the SAME probe, which had recorded that
+`location.pathname` is already the target route while the spinner is up. Moved to
+`.ai-codex/gotchas.md`.
+
+⛔ **VERIFIED BY RENDERING, ON A RUNNING BUILD AGAINST `secvault_mock` (2026-12-04).**
+Hard load of `/work`: the fallback's `<h1>Work queue</h1>` is streamed at byte **24,340**,
+before the spinner marker at 24,834, with the page's own h1 arriving at 121,019 after
+**4.1s**. Client navigation `/devices` → `/work` → `/devices`: the title is the TARGET
+route's own name at every sample and never a stale one, which was the open question (a
+group-level boundary shared by twenty routes could have reused one rendered fallback).
+`/devices/<id>`: **no h1 before the spinner at all** and the page's only h1 is the
+firewall's name — the refusal working. `/`: no invented title. One h1 after settle, so no
+duplicate heading is left behind.
+
+⛔ **STILL OPEN — the cache half, which this row calls the cheapest item in it.** The
+compliance headline is a stored `fleet_dashboard_snapshots` row being recomputed on every
+visit, and the card itself labels it a daily snapshot. Serving it from that row with a
+quiet background refresh is a BEHAVIOUR change (a stored verdict read as fact is the
+thing CLAUDE.md warns about most), so it was not folded into a presentational commit.
+Rule hygiene aggregating 1,957 findings over 1,822 rules per load has no snapshot behind
+it and needs the shell, not a cache — which it now has.
 
 ⛔ **The compliance headline is already a stored artefact being recomputed on every
 visit** — a nightly `fleet_dashboard_snapshots` row, which the card itself labels as a
@@ -1785,7 +1847,7 @@ which is a contract change, when the defect is one presentational cell. Reordere
 | ~~1~~ | ~~**89a**~~ | ✅ **DONE v2.244.5** — and it closed an instance of row 63 and opened the two-bandings question above | small |
 | ~~2~~ | ~~**89f**~~ | ✅ **DONE v2.244.5** — the swap itself exposed a missing direction and a fabricated zero prior | trivial |
 | ~~3~~ | ~~**89b**~~ | ✅ **DONE v2.244.7** — and it forced CoverageStrip out of the page so the guard could fire | small |
-| **4 ← next** | **89c** | removes the impression the product is slow; the compliance half is a cache read of a row that already exists | medium |
+| ~~4~~ | ~~**89c**~~ | ✅ **THE SHELL HALF DONE v2.244.10** — and its first implementation was a no-op that passed its own guard, which is the part worth reading. The compliance snapshot read is still open and is a behaviour change, not a presentational one | medium |
 | ~~5~~ | ~~**89h**~~, 89k (all-dash rows) | ✅ **89h AND 89k's 404 DONE**; the all-dash-rows half of 89k is still open | small |
 | 6 | **89i** (structural half) | ✅ **icons + contrast DONE v2.244.9**; the headings, tab semantics, `th scope` and `aria-live` work remains, and is bigger than what was closed | medium |
 | 7 | **89g**, **89j** | ⛔ **89g's ruleset bar is REFUSED on measurement** (see the row — it would over-state problem rules by 13% and hide the overlap it was meant to show); what is worth doing there is the DISTINCT count it exposed. 89j is a sweep wanting the token decisions settled first | medium |

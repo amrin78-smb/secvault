@@ -183,6 +183,46 @@ survive a real `flex-basis` and the decoration a large `flex-shrink` (240px / 20
 `min-width: 0` on a `white-space: nowrap` text run lets THAT item shrink but does not change what
 its PARENT reports as its own min-content, which is how a brand block floored a whole bar at 127px.
 
+## ⛔ `headers()` IS EMPTY IN A `loading.js`, SO A FALLBACK BUILT ON IT RENDERS NOTHING (measured 2026-12-04, v2.244.10)
+
+`app/(dashboard)/loading.js` was given the page's own title so a slow navigation would
+stop looking like a frozen screen (roadmap 89c). The obvious implementation is a SERVER
+component reading middleware's forwarded pathname header — the mechanism
+`app/(dashboard)/layout.js` already uses for the device-scope refusal, so it is the house
+way of answering "what route is this".
+
+⛔ **IT RENDERED NO TITLE AT ALL, ON EVERY ROUTE AND BOTH NAVIGATION KINDS.** Probed
+against a real `npm run build` with a 4s delay planted in two pages: the spinner appeared
+and `document.querySelector('h1')` was **null** through the whole wait, on a hard load and
+on three client-side navigations. `headers().get(PATHNAME_HEADER)` returned null;
+`headers()` did NOT throw and **nothing was logged**, so there was no signal of any kind —
+the header is simply absent from whatever request renders a Suspense fallback.
+
+⛔ **THE TEST WAS GREEN THE WHOLE TIME.** It asserted the wiring —
+`headers().get(PATHNAME_HEADER)`, the import, the call — which was all present and all
+correct-looking. No unit test in this suite can render a Suspense fallback, so a guard
+over this file can only ever assert its source text, and this is the fourth time in this
+repo a source-shape assertion has passed over something that does not work. **A feature
+whose only verification is a source scan is unverified.**
+
+⛔ **THE SIGNAL THAT WORKS IS `usePathname()` IN A CLIENT COMPONENT**, and the same probe
+is what found it: `location.pathname` is ALREADY the target route while the fallback is up,
+because Next updates the URL before the server responds. A `loading.js` may be a client
+component; `'use client'` + `usePathname()` renders correctly on the streamed hard load
+AND on client navigation.
+
+⛔ **AND THE OTHER OPEN QUESTION WAS ALSO ONLY ANSWERABLE BY PROBING.** One group-level
+`loading.js` is shared by twenty routes, so a rendered fallback that Next cached and reused
+would show the PREVIOUS page's name — worse than showing none. Measured
+`/devices` → `/work` → `/devices`: the title is the target route's own name at every
+sample, never stale.
+
+⛔ **The general rule this is an instance of is already in CLAUDE.md** — "Probe the running
+server before acting on this — the `/_next/image` note in `middleware.js` is what happens
+when Next's internal behaviour is reasoned about instead of measured." Reasoning about
+which request context a framework hands a component is exactly that, and it cost a shipped
+no-op.
+
 ## ⛔ A `position: sticky` HEADING MUST CARRY ITS OWN OPAQUE BACKGROUND (found 2026-11-20)
 
 Reported from production: on `/vulnerability` the CVE table's column headings and its first row of
