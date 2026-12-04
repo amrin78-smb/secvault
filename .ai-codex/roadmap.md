@@ -1279,7 +1279,7 @@ argument.
 ⛔ **STATUS, 2026-12-04: 89a AND 89f CLOSED in v2.244.5; 89f's duplicated-severity-label
 half AND 89k's 404 CLOSED in v2.244.6; 89b CLOSED in v2.244.7; **89h AND the
 two-bandings question CLOSED in v2.244.8; 89i's ICON and CONTRAST halves CLOSED in
-v2.244.9.** Everything else is open as written. Next by the
+v2.244.9. ⛔ 89g's ruleset composition bar is REFUSED on measurement — see the row.** Everything else is open as written. Next by the
 order at the foot of this row: **89c**. ⛔ **89f is NOT fully closed** — the linear-scale
 problem on Threats by severity (Critical 2 invisible beside Informational 1,254,905) and
 the bar/donut duplication on the compliance cards are both still open, and both are
@@ -1584,10 +1584,39 @@ same commit.
 
 ### 89g — five figures that want to be pictures, and a map coloured by the wrong attribute. UNCHECKED
 
-Ruleset overview's seven plain numbers (1,822 total · 1,324 enabled · 498 disabled ·
-963 unused · 169 shadow · 13 redundant · 13 any-any) → one composition bar; ⛔ the
-paragraph currently needed above it to explain that the classes OVERLAP and will not
-sum to the total is what a well-drawn bar makes self-evident. Rule hygiene's four
+⛔ **THE RULESET COMPOSITION BAR IS REFUSED AS SPECIFIED — MEASURED ON PRODUCTION
+2026-12-04, AND THE REVIEW HAS THIS EXACTLY BACKWARDS.** Its proposal: the seven plain
+numbers (1,822 total · 1,324 enabled · 498 disabled · 963 unused · 169 shadow · 13
+redundant · 13 any-any) become "a single horizontal composition bar of the ruleset with
+the problem classes called out", and — the stated justification — *"a paragraph above it
+currently has to explain that the categories overlap and will not sum to the total, which
+a well drawn bar would make self evident."*
+
+⛔ **A COMPOSITION BAR IS A PARTITION, SO IT DOES NOT MAKE OVERLAP SELF-EVIDENT — IT
+MAKES OVERLAP INVISIBLE.** Segments of one bar assert mutual exclusivity; that is the
+whole grammar of the form. `RulesetOverview.js` says so itself, TWICE, in comments that
+predate this review: one rule can carry more than one finding type at once (both `unused`
+AND `shadow`), so these four "do not partition `total` and must never be rendered as" one.
+
+⛔ **AND THE OVERLAP IS REAL, NOT THEORETICAL.** Measured against production:
+**1,158 finding rows over 1,022 DISTINCT rules** — so **136 rules carry two or more of
+the four classes**. (The 1,158 is exactly 963+169+13+13, i.e. the four figures the panel
+prints and the review quoted, which is how we know the arithmetic lines up.) A bar built
+from them would draw 1,158 segments-worth of problem out of 1,822, asserting 1,158
+problem rules where there are **1,022 — a 13% over-statement**, in the one panel whose
+job is to say how much of the estate needs work.
+
+⛔ **WHAT IS HONEST HERE, AND IT IS A SMALLER CHANGE THAN THE REVIEW'S:**
+`enabled + disabled` genuinely DOES partition the total (1,324 + 498 = 1,822, checked),
+so a composition bar over THAT axis alone is sound. The four problem classes stay counts.
+⛔ **AND THE REVIEW MISSED THE REAL GAP, WHICH THIS MEASUREMENT EXPOSES:** the panel
+prints four overlapping counts and NO distinct total, so the question an operator
+actually has — *how many of my rules have a problem at all?* — cannot be answered from
+it. **1,022** is that number and nothing on screen shows it. Adding it needs one
+`count(DISTINCT rule_id)`, and it is worth more than the bar.
+⛔ **Not built on 2026-12-04**: it was picked expecting the bar, the measurement says the
+bar is the wrong object, and swapping a visual redesign for a new aggregate query on a
+dashboard panel is a different decision from the one that was taken. Rule hygiene's four
 boxes plus a 17×5 numeric matrix → a stacked bar per device sorted by critical count,
 table beneath. The security score's "Vuln 49, Rule 47, Compliance 48" → a three-segment
 contribution bar; all three being near-equal is itself a finding the text hides.
@@ -1759,7 +1788,7 @@ which is a contract change, when the defect is one presentational cell. Reordere
 | **4 ← next** | **89c** | removes the impression the product is slow; the compliance half is a cache read of a row that already exists | medium |
 | ~~5~~ | ~~**89h**~~, 89k (all-dash rows) | ✅ **89h AND 89k's 404 DONE**; the all-dash-rows half of 89k is still open | small |
 | 6 | **89i** (structural half) | ✅ **icons + contrast DONE v2.244.9**; the headings, tab semantics, `th scope` and `aria-live` work remains, and is bigger than what was closed | medium |
-| 7 | **89g**, **89j** | real, but they are sweeps and want the token decisions settled first | medium |
+| 7 | **89g**, **89j** | ⛔ **89g's ruleset bar is REFUSED on measurement** (see the row — it would over-state problem rules by 13% and hide the overlap it was meant to show); what is worth doing there is the DISTINCT count it exposed. 89j is a sweep wanting the token decisions settled first | medium |
 | 8 | **89d**, **89e** | both need a DECISION before any code — one reverses part of v2.227.0, the other needs a schema column | large |
 
 ## Row 88 — `tests/dataDirAcl.test.js` can be satisfied by prose (opened 2026-12-03)
