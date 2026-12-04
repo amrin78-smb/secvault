@@ -1277,7 +1277,8 @@ records what was CHECKED against the code, the corrections, and the order, not t
 argument.
 
 ⛔ **STATUS, 2026-12-04: 89a AND 89f CLOSED in v2.244.5; 89f's duplicated-severity-label
-half AND 89k's 404 CLOSED in v2.244.6; 89b CLOSED in v2.244.7.** Everything else is open as written. Next by the
+half AND 89k's 404 CLOSED in v2.244.6; 89b CLOSED in v2.244.7; **89h AND the
+two-bandings question CLOSED in v2.244.8.** Everything else is open as written. Next by the
 order at the foot of this row: **89c**. ⛔ **89f is NOT fully closed** — the linear-scale
 problem on Threats by severity (Critical 2 invisible beside Informational 1,254,905) and
 the bar/donut duplication on the compliance cards are both still open, and both are
@@ -1404,8 +1405,20 @@ does not resolve the disagreement. ⛔ **This is v2.228.12's defect one level up
 release found a LOCAL COPY of `scoreColor` drawing 55% red in one widget and yellow in
 its neighbour, and fixed it by pointing the copy at the shared function. Here there are
 TWO shared functions, so "point at the shared one" is not a well-defined instruction.
-**Needs a decision about which measure each governs, written down, before another
-surface picks one.**
+⛔ **RESOLVED 2026-12-04 (v2.244.8), AND THE ANSWER WAS KEEP BOTH:**
+`securityScoreBand()` governs the composite security score everywhere, `scoreColor()`
+governs compliance percentages everywhere. The divergence is DELIBERATE — a compliance
+score is a PASS RATE over answerable checks, the security score is a WEIGHTED COMPOSITE
+of three subscores one of which is an inverted risk score, and there is no reason a pass
+rate and a composite should break at the same numbers. **What was wrong was never that
+they differ; it was that a surface could pick either without saying so.** The table is in
+CLAUDE.md under "TWO higher-is-better BANDINGS, AND WHICH GOVERNS WHAT", and
+`tests/scoreBandingDivision.test.js` pins both sets of cut points — so it guards against
+the "FIX" rather than the bug: a session meeting the disagreement, reading it as
+v2.228.12's local-copy defect and silently re-converging the two would move compliance
+colours on the matrix, the donuts, the per-device page and the audit PDF, or move the
+four-word vocabulary the executive summary and the custom report print as WORDS. Either
+is a real change to a published document and has to be deliberate.
 
 ### 89b — ⛔ **CLOSED v2.244.7.** The compliance methodology prose was v2.244.0's own lesson, one page over
 
@@ -1587,7 +1600,7 @@ labels.
 CSS the way `IndicatorMatchTrend.js` and `IndicatorMatchBreakdown.js` are, importing
 `CHART_TITLE_STYLE` from the one chart grammar.
 
-### 89h — table truncation. UNCHECKED, cheap, and it violates a rule this file already carries
+### 89h — ⛔ **CLOSED v2.244.8.** Table truncation — and all three cases were an existing fix that never reached the site
 
 `/devices` Collected shows "2026-12-03 17:..." on **every** row, which tells the reader
 nothing; HA truncates to "Active, version r", Version to "v7.4.9,build2829,2...", and
@@ -1597,6 +1610,31 @@ truncated cell, and no mid-word clipping. ⛔ **Density was already Dense in tha
 session, and CLAUDE.md's density rule is that density changes ROW GEOMETRY ONLY and
 "must never hide a column, truncate a value or drop a badge"** — so this is that rule
 being broken at a setting the control offers.
+
+⛔ **WHAT SHIPPED (v2.244.8) — AND ALL THREE CASES WERE THE SAME SHAPE: A FIX THAT
+ALREADY EXISTED AND NEVER REACHED THE SITE.**
+- **Collected** → `components/ui/TimeAgo.js`, which was BUILT FOR THIS and whose own
+  header names this very table: *"27 places rendered a bare `2026-09-09 06:11 UTC` … on
+  the devices table the `title` tooltip was the SAME string, so hovering added nothing."*
+  The cell was still `title={formatDateTime(x)}>{formatDateTime(x)}` — the identical
+  string twice — so it clipped to `2026-12-03 17:...` on every row and the hover added
+  nothing. `empty="Never"` is load-bearing: never collected is a different state from
+  collected long ago, and a monitoring-only device holds a NULL here for ever by design.
+  The page's now-dead local `formatDateTime` was REMOVED rather than left, because a dead
+  local formatter is how a second definition comes back.
+- **HA** carried a `title` ONLY when degraded, so the one state where the value was
+  unreadable was also the one with nothing on hover. Always present now.
+- **The poll-health note** ("Failing, config collection 0% succ…") had no `title` at all.
+  The visible text is unchanged; the end of the sentence is now reachable.
+
+⛔ **The Version column was already correct** (`title={d.version_string}`) and was left
+alone: the review listed it with the others, but its clipping is CSS on a cell whose
+value IS reachable.
+⛔ **NO TEST WAS ADDED FOR THESE THREE, and that is stated rather than implied.** They are
+`title` attributes — exactly the kind of assertion this repo has repeatedly watched pass
+over a broken render — so the honest statement is that they were verified by reading the
+diff and the build, not by a guard. The one real invariant here, that density may not
+truncate a value, is a CSS property no unit test in this suite can measure.
 
 ### 89i — accessibility: structural, not contrast, and about a day's work. PARTLY CHECKED (v2.223.1 did the h1; none of the below)
 
@@ -1668,7 +1706,7 @@ which is a contract change, when the defect is one presentational cell. Reordere
 | ~~2~~ | ~~**89f**~~ | ✅ **DONE v2.244.5** — the swap itself exposed a missing direction and a fabricated zero prior | trivial |
 | ~~3~~ | ~~**89b**~~ | ✅ **DONE v2.244.7** — and it forced CoverageStrip out of the page so the guard could fire | small |
 | **4 ← next** | **89c** | removes the impression the product is slow; the compliance half is a cache read of a row that already exists | medium |
-| 5 | **89h**, 89k (all-dash rows) | ✅ **89k's 404 DONE v2.244.6**; 89h still open and is a rule being broken at a shipped setting | small |
+| ~~5~~ | ~~**89h**~~, 89k (all-dash rows) | ✅ **89h AND 89k's 404 DONE**; the all-dash-rows half of 89k is still open | small |
 | 6 | **89i** | a day, and it is what a procurement accessibility questionnaire asks for | small |
 | 7 | **89g**, **89j** | real, but they are sweeps and want the token decisions settled first | medium |
 | 8 | **89d**, **89e** | both need a DECISION before any code — one reverses part of v2.227.0, the other needs a schema column | large |

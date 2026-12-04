@@ -1405,6 +1405,38 @@ unmeasurable → `null`, rendered "—". `monitor`-band CVEs contribute nothing 
 
 **Any change to these weights or to the polarity must be documented here before the code changes.**
 
+### ⛔ TWO higher-is-better BANDINGS, AND WHICH GOVERNS WHAT (decided 2026-12-04, v2.244.8)
+
+There are **two** shared band functions for a 0-100 higher-is-better figure and **they
+have different cut points**:
+
+| function | cut points | bands | governs |
+|---|---|---|---|
+| `securityScore.js`'s `securityScoreBand()` | 90 / 75 / 50 | excellent · good · fair · poor | **the composite SECURITY SCORE**, everywhere |
+| `ComplianceMatrix.js`'s `scoreColor()` | >80 / >=60 | success · warning · danger | **COMPLIANCE percentages**, everywhere |
+
+**A 78 is `good` by the first and `warning` by the second.** Both are imported in several
+places, and until this was written down nothing said which applied where.
+
+⛔ **THE DIVERGENCE IS DELIBERATE AND MUST NOT BE "HARMONISED".** A compliance score is a
+PASS RATE over checks that were actually answerable; the security score is a WEIGHTED
+COMPOSITE of three subscores, one of which is an inverted risk score. They are different
+measures, they are read in different places, and there is no reason a pass rate and a
+composite should break at the same numbers. ⛔ What was wrong was never that they differ —
+it was that a surface could pick either without saying so, which is how v2.228.12's
+defect happened one level down (a LOCAL COPY of `scoreColor` drew 55% red in one widget
+and yellow in its neighbour). **With two shared functions, "point at the shared one" is
+not a well-defined instruction, so the instruction is the table above.**
+
+⛔ **Found while fixing roadmap 89a**, which needed a band for the `/devices` figure and
+could have taken either. It took `securityScoreBand()` — the security score's own
+function, already computed on the row — which is correct and does not by itself settle
+anything for the next surface.
+
+⛔ **Changing either function's cut points needs this table changed FIRST**, same contract
+as the weights above, and `tests/scoreBandingDivision.test.js` pins both sets so a drift
+toward the other goes red rather than silently re-converging the two vocabularies.
+
 ### ⛔ A VENDOR-PUBLISHED 0.0 IS A SCORE — DECIDED 2026-09-19, DO NOT REOPEN
 
 Palo Alto publishes `baseScore: 0` with `baseSeverity: "NONE"` on advisories titled

@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { getDiscoveredDevices } from '../../../lib/engines/deviceDiscovery';
 import { vendorLabel } from '../../../components/devices/vendorMeta';
 import MonitoringOnlyMark from '../../../components/devices/MonitoringOnlyMark';
+import TimeAgo from '../../../components/ui/TimeAgo';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { getServerSession } from 'next-auth/next';
@@ -177,13 +178,6 @@ async function deleteDeviceAction(formData) {
     redirect(`/devices/${id}?tab=manage&deleteError=${encodeURIComponent(failure)}`);
   }
   redirect(`/devices/${id}?tab=manage&deleteJob=${jobId}`);
-}
-
-function formatDateTime(value) {
-  if (!value) return '—';
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return '—';
-  return d.toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
 }
 
 // Filtering is applied to the FULL decorated row set (server-side), so a
@@ -767,7 +761,23 @@ export default async function DevicesPage({ searchParams }) {
                   </td>
                 )}
                 {show('collected') && (
-                  <td data-col-priority={colPriority.collected} title={formatDateTime(d.last_collected_at)}>{formatDateTime(d.last_collected_at)}</td>
+                  <td data-col-priority={colPriority.collected}>
+                    {/* ⛔ RELATIVE TIME, WITH THE EXACT VALUE ON HOVER (roadmap
+                        89h). This printed the absolute timestamp AND the SAME
+                        string in its own `title`, so the hover added nothing
+                        and the cell clipped to "2026-12-03 17:..." on every row
+                        at the Dense density this fleet actually runs — a column
+                        telling the reader nothing at all. `TimeAgo` was built
+                        for exactly this and its own header names THIS TABLE as
+                        the case: "on the devices table the `title` tooltip was
+                        the SAME string, so hovering added nothing." It was
+                        never converted here.
+                        ⛔ `empty="Never"` is load-bearing: a firewall that has
+                        NEVER been collected is a different state from one
+                        collected long ago, and a monitoring-only device keeps a
+                        NULL here for ever by design. "—" collapses both. */}
+                    <TimeAgo value={d.last_collected_at} empty="Never" />
+                  </td>
                 )}
                 {show('actions') && (
                   <td data-col-priority={colPriority.actions}>

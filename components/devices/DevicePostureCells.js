@@ -230,7 +230,13 @@ export function HaCell({
   return (
     <span
       style={{ display: 'flex', flexDirection: 'column', gap: 1 }}
-      title={degraded ? ha.reasons.join(' ') : undefined}
+      /* ⛔ A TITLE ALWAYS, NOT ONLY WHEN DEGRADED (roadmap 89h). This column is
+         10% wide and clipped "Active, version r…" on the live console, and a
+         healthy row had no title at all — so the one case where the value was
+         unreadable was also the case with nothing on hover. The degraded
+         reasons are still appended when there are any. */
+      title={[mode || 'HA', localState ? titleCase(localState) : 'no local HA state reported',
+        degraded ? ha.reasons.join(' ') : null].filter(Boolean).join(' · ')}
     >
       <span style={{ color: degraded ? 'var(--red)' : 'var(--text-primary)' }}>{mode || 'HA'}</span>
       <span style={{ fontSize: 'var(--text-xs)', color: degraded ? 'var(--red)' : 'var(--text-muted)' }}>
@@ -427,6 +433,12 @@ export function PollHealthNote({ band, health }) {
       : '';
   return (
     <span
+      /* ⛔ THE FULL SENTENCE ON HOVER (roadmap 89h). This clipped to "Failing,
+         config collection 0% succ" under the device name on the live console —
+         a sentence cut mid-word, in the cell that reports whether SecVault can
+         reach the firewall at all. The visible text is unchanged; what was
+         missing was any way to read the end of it. */
+      title={`${tone.label}${pct}`}
       style={{
         fontSize: 'var(--text-xs)',
         // healthy/flaky returned above, so the fall-through band is 'unknown'
