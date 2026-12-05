@@ -63,7 +63,7 @@ function Bars({ rows, labelOf, valueOf, displayOf, color }) {
               <Measure text={displayOf(r)} />
             </span>
           </div>
-          <div style={{ height: 6, background: 'var(--surface-subtle)', borderRadius: 3, overflow: 'hidden' }}>
+          <div style={{ height: 6, background: 'var(--surface-subtle)', borderRadius: 'var(--radius-bar)', overflow: 'hidden' }}>
             <div style={{
               width: `${max > 0 ? Math.max(2, Math.round((valueOf(r) / max) * 100)) : 0}%`,
               height: '100%',

@@ -92,7 +92,7 @@ function statusChip(control) {
           width: 10,
           height: 6,
           flex: 'none',
-          borderRadius: 2,
+          borderRadius: 'var(--radius-bar)',
           border: '1px solid var(--border)',
           background: 'var(--hatch)',
           backgroundColor: 'var(--bg-card)',

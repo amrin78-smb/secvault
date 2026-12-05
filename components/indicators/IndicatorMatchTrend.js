@@ -484,7 +484,7 @@ function RibbonSwatch({ state }) {
     height: RIBBON_HEIGHT,
     flex: 'none',
     border: '1px solid var(--border)',
-    borderRadius: 2,
+    borderRadius: 'var(--radius-bar)',
     verticalAlign: 'middle',
   };
   if (state === 'watched') {
@@ -849,7 +849,7 @@ export default function IndicatorMatchTrend({ series }) {
               gap,
               marginTop: 'var(--s1)',
               border: '1px solid var(--border)',
-              borderRadius: 2,
+              borderRadius: 'var(--radius-bar)',
               overflow: 'hidden',
               background: 'var(--surface-subtle)',
             }}

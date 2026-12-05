@@ -27,7 +27,7 @@ import StandardCard from '../../../components/compliance/StandardCard';
 // than scanned as source — a mutation that neutralised its gap line survived a
 // source scan. See the file's own header.
 import CoverageStrip, { CoveragePips } from '../../../components/compliance/CoverageStrip';
-import ComplianceTabs from '../../../components/compliance/ComplianceTabs';
+import ComplianceViewToggle from '../../../components/compliance/ComplianceViewToggle';
 import ComplianceTrendChart from '../../../components/compliance/ComplianceTrendChart';
 import TopFailingControls from '../../../components/compliance/TopFailingControls';
 import { gatherControls } from '../../../lib/engines/complianceControlsData';
@@ -551,7 +551,9 @@ function coverageLegend(coverageByStandard) {
   );
 }
 
-// ⛔ THE VIEW TOGGLE MOVED TO components/compliance/ComplianceTabs.js (v2.227.0)
+// ⛔ THE VIEW TOGGLE LIVES IN components/compliance/ComplianceViewToggle.js
+// (moved out of here v2.227.0 as ComplianceTabs; narrowed back to the two
+// `?view=` renderings of THIS route in v2.244.14 — see roadmap 89d)
 // because the third view — Controls — is a ROUTE rather than a `?view=` on
 // this page, and so has to render the same strip from its own file. Left as a
 // private helper here the two copies would have drifted the first time a tab
@@ -644,7 +646,7 @@ export default async function CompliancePage({ searchParams }) {
         <PageHeader
           eyebrow="Compliance"
           title="Scores"
-          subtitle="Compare PCI DSS, ISO 27001, CIS v8, NIST, and SANS scores across every active device. Switch to Cards to see one firewall's full donut breakdown, or Controls to read the library across the fleet."
+          subtitle="Compare PCI DSS, ISO 27001, CIS v8, NIST, and SANS scores across every active device. Switch to Cards for one firewall's full donut breakdown; Controls and Exceptions are in the sidebar."
           actions={
             <span style={{ display: 'flex', gap: 8 }}>
               <DownloadButton
@@ -665,7 +667,7 @@ export default async function CompliancePage({ searchParams }) {
             </span>
           }
         />
-        <ComplianceTabs active={view} />
+        <ComplianceViewToggle active={view} />
         {coverageLegend(fleetCoverage)}
         {freshnessBanner(devices)}
         {/* ⛔ TREND BEFORE THE MATRIX: how the fleet is MOVING, then the
@@ -696,9 +698,9 @@ export default async function CompliancePage({ searchParams }) {
         <PageHeader
           eyebrow="Compliance"
           title="Scores"
-          subtitle="View one firewall's PCI DSS, ISO 27001, CIS v8, NIST, and SANS posture, or switch to Compare firewalls for a fleet-wide table and Controls for the check library."
+          subtitle="View one firewall's PCI DSS, ISO 27001, CIS v8, NIST, and SANS posture, or switch to Compare firewalls for a fleet-wide table. Controls and Exceptions are in the sidebar."
         />
-        <ComplianceTabs active={view} />
+        <ComplianceViewToggle active={view} />
         <EmptyState message="No active devices — add a device first." />
       </div>
     );
@@ -831,7 +833,7 @@ export default async function CompliancePage({ searchParams }) {
 
       <AnswerHeader answer={complianceAnswer} evidence={complianceEvidence} />
 
-      <ComplianceTabs active={view} />
+      <ComplianceViewToggle active={view} />
 
       <DeviceSelect devices={activeDevices} selectedId={selected.id} />
 

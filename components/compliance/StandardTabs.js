@@ -136,7 +136,7 @@ export default function StandardTabs({ standards, findings, deviceId }) {
 
   // ⛔ THIS IS THE ONE STRIP IN THE PRODUCT THAT IS A REAL TABLIST, AND THE
   // REVIEW THAT ASKED FOR TAB SEMANTICS NAMED THE OTHER THREE (roadmap 89i).
-  // `TabRows`, `ComplianceTabs` and `IntentTabs` are `<Link>` NAVIGATION — each
+  // `TabRows`, `ComplianceViewToggle` and `IntentTabs` are `<Link>` NAVIGATION — each
   // tab is a URL — so `role="tab"` on them would be wrong in three ways: it
   // promises a tabpanel in the same document when the page actually navigates,
   // it overrides the link role so assistive tech stops announcing "link", and

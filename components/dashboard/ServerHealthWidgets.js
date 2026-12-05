@@ -105,13 +105,13 @@ export default async function ServerHealthWidgets() {
               {d.totalBytes === null ? (
                 <div
                   style={{
-                    height: 8, borderRadius: 4, background: 'var(--hatch)',
+                    height: 8, borderRadius: 'var(--radius-bar)', background: 'var(--hatch)',
                     border: '1px dashed var(--border)',
                   }}
                   title="not measured"
                 />
               ) : (
-                <div style={{ height: 8, background: 'var(--surface-subtle)', borderRadius: 4, overflow: 'hidden' }}>
+                <div style={{ height: 8, background: 'var(--surface-subtle)', borderRadius: 'var(--radius-bar)', overflow: 'hidden' }}>
                   <div
                     style={{
                       width: `${Math.min(100, Math.max(1, d.usedPct))}%`,

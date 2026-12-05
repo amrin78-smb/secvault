@@ -26,7 +26,7 @@ import { resolvePage, pageWindow, DEFAULT_PAGE_SIZE } from '../../../../../lib/p
 export const dynamic = 'force-dynamic';
 
 // This page is a SERVER component, so both of its long lists page through the
-// URL (lib/pagination.js's convention) — `?page=` for Configuration Changes,
+// URL (lib/pagination.js's convention) — `?page=` for Configuration changes,
 // `?bpage=` for Config Backups (components/ui/Pagination's `paramName` prop).
 // Two params, not one: a shared `page=` would move both lists at once, so
 // clicking "next" on the backups table would silently repaginate the change
@@ -494,7 +494,7 @@ export default async function DeviceChangesPage({ params, searchParams }) {
           scoped to this firewall by getDeviceChangeOutcome, so every count here
           is this firewall's. */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <h2 style={SECTION_HEADING_STYLE}>What Followed These Changes</h2>
+        <h2 style={SECTION_HEADING_STYLE}>What followed these changes</h2>
         <ChangeOutcomeBoard
           devices={outcome.device ? [outcome.device] : []}
           summary={outcome.summary}
@@ -505,7 +505,7 @@ export default async function DeviceChangesPage({ params, searchParams }) {
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <h2 style={SECTION_HEADING_STYLE}>Configuration Changes</h2>
+        <h2 style={SECTION_HEADING_STYLE}>Configuration changes</h2>
 
         {diffTotal === 0 ? (
           <EmptyState message="No configuration changes detected yet" />
@@ -572,7 +572,7 @@ export default async function DeviceChangesPage({ params, searchParams }) {
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <h2 style={SECTION_HEADING_STYLE}>Config Backups</h2>
+        <h2 style={SECTION_HEADING_STYLE}>Config backups</h2>
 
         {canWrite && <BackupActions deviceId={device.id} />}
 

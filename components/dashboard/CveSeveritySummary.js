@@ -86,7 +86,7 @@ export default async function CveSeveritySummary() {
           );
         })}
       </KpiRow>
-      <div style={{ fontSize: 10, color: 'var(--text-secondary)' }}>
+      <div style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-secondary)' }}>
         {total} scored CVE assessment{total === 1 ? '' : 's'} across active devices.
       </div>
     </div>

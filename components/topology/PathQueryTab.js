@@ -109,15 +109,31 @@ const FIELD_LABEL_STYLE = {
   color: 'var(--text-muted)',
 };
 
-const INPUT_STYLE = {
-  width: '100%',
-  padding: '6px 10px',
-  border: '1px solid var(--border)',
-  borderRadius: 'var(--radius)',
-  background: 'var(--bg-primary)',
-  color: 'var(--text-primary)',
-  fontSize: 'var(--text-sm)',
-};
+// ⛔ THE SHARED .input / .select CLASSES, NOT A LOCAL STYLE OBJECT (v2.244.14,
+// roadmap 89j). This file and components/analysis/AccessPathTab.js — the same
+// query at two grains — each carried a BYTE-IDENTICAL `INPUT_STYLE` with
+// `padding: '6px 10px'`, `borderRadius: 'var(--radius)'`,
+// `background: 'var(--bg-primary)'` and `fontSize: 'var(--text-sm)'`. Every one
+// of those four disagrees with app/globals.css's `.input` (9px 12px,
+// --radius-sm, --bg-card, --text-base), so the path-query form was the one form
+// in the product at its own size, on its own ground, with its own corner — and
+// components/ui/FilterBar.js's own comment already states the rule it broke: "a
+// control that hardcodes its own padding and border opts itself out of the
+// density and corner settings silently".
+// ⛔ THE REVIEW CALLED THIS "the native select for Protocol sitting beside
+// custom dropdowns everywhere else", WHICH IS WRONG IN WORDS AND RIGHT IN
+// SUBSTANCE. There is no custom dropdown anywhere in this codebase — all 66
+// selects are native <select>. What `.select` does is `appearance: none` plus
+// the house chevron plus a focus ring, so a select without it renders the raw
+// OS control: the difference the reviewer saw was real, the mechanism they
+// named was not.
+// ⛔ WHAT IT ALSO GAINS: `.input:focus` / `.select:focus` set a --primary border
+// and a 3px --focus-ring. The local object set none, so these five controls had
+// only the user-agent default focus indicator.
+// ⛔ The select carries width: '100%' because `.select` deliberately has NO
+// width of its own (see the ⛔ beside it in globals.css — an uncapped .select
+// inside a flex column detaches its option popup in Chromium), and here it sits
+// in a fixed-width flex field beside 100%-width inputs.
 
 // ⛔ A REAL HEADING, SO THE CAVEATS ARE IN THE DOCUMENT OUTLINE (roadmap 89i's
 // rule, one level down). The treatment is the small-label idiom this file
@@ -230,7 +246,7 @@ function GapSwatch() {
         width: 14,
         height: 8,
         flex: 'none',
-        borderRadius: 3,
+        borderRadius: 'var(--radius-bar)',
         border: '1px solid var(--border)',
         background: 'var(--hatch)',
         backgroundColor: 'var(--surface-subtle)',
@@ -457,7 +473,7 @@ export default function PathQueryTab({ initialSrcIp = '', starters = null }) {
               </label>
               <input
                 id="topology-path-src"
-                style={INPUT_STYLE}
+                className="input"
                 value={srcIp}
                 onChange={(e) => setSrcIp(e.target.value)}
                 placeholder="10.1.2.3"
@@ -469,7 +485,7 @@ export default function PathQueryTab({ initialSrcIp = '', starters = null }) {
               </label>
               <input
                 id="topology-path-dst"
-                style={INPUT_STYLE}
+                className="input"
                 value={dstIp}
                 onChange={(e) => setDstIp(e.target.value)}
                 placeholder="10.5.0.10"
@@ -481,7 +497,8 @@ export default function PathQueryTab({ initialSrcIp = '', starters = null }) {
               </label>
               <select
                 id="topology-path-protocol"
-                style={INPUT_STYLE}
+                className="select"
+                style={{ width: '100%' }}
                 value={protocol}
                 onChange={(e) => setProtocol(e.target.value)}
               >
@@ -497,7 +514,7 @@ export default function PathQueryTab({ initialSrcIp = '', starters = null }) {
               </label>
               <input
                 id="topology-path-port"
-                style={INPUT_STYLE}
+                className="input"
                 type="number"
                 min="0"
                 max="65535"

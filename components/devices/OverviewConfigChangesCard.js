@@ -155,7 +155,7 @@ export default async function OverviewConfigChangesCard({ deviceId, days = 7 }) 
     <Card>
       <CardBody>
         <div style={{ fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-primary)', marginBottom: 12 }}>
-          Configuration Changes (Last {days} Days)
+          Configuration changes (last {days} days)
         </div>
 
         {totalCount === 0 ? (
@@ -175,7 +175,7 @@ export default async function OverviewConfigChangesCard({ deviceId, days = 7 }) 
                 <div style={{ fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-primary)' }}>
                   {totalCount}
                 </div>
-                <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+                <div style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-muted)' }}>
                   Change{totalCount === 1 ? '' : 's'}
                 </div>
               </div>
@@ -206,7 +206,7 @@ export default async function OverviewConfigChangesCard({ deviceId, days = 7 }) 
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                    <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+                    <span style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-muted)' }}>
                       {formatDateTime(r.detected_at)}
                     </span>
                     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>

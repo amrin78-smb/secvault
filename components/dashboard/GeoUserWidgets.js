@@ -31,7 +31,7 @@ function Num({ value }) {
 
 function Bar({ pct, tone }) {
   return (
-    <div aria-hidden="true" style={{ height: 5, borderRadius: 3, background: 'var(--border)', overflow: 'hidden' }}>
+    <div aria-hidden="true" style={{ height: 5, borderRadius: 'var(--radius-bar)', background: 'var(--border)', overflow: 'hidden' }}>
       <div style={{ width: `${Math.max(0, Math.min(100, pct))}%`, height: '100%', background: tone }} />
     </div>
   );

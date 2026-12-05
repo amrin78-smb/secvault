@@ -5,7 +5,6 @@ import AnswerHeader from '../../../../components/ui/AnswerHeader';
 import KpiRow from '../../../../components/ui/KpiRow';
 import StatCard from '../../../../components/ui/StatCard';
 import EmptyState from '../../../../components/ui/EmptyState';
-import ComplianceTabs from '../../../../components/compliance/ComplianceTabs';
 import ControlsFilters from '../../../../components/compliance/ControlsFilters';
 import ControlsTable from '../../../../components/compliance/ControlsTable';
 import { gatherControls } from '../../../../lib/engines/complianceControlsData';
@@ -73,8 +72,6 @@ export default async function ComplianceControlsPage({ searchParams }) {
         title="Controls"
         subtitle="Every check in the library, measured across the whole fleet. A control is failing if any firewall fails it — the firewall counts beside each one are the split behind that."
       />
-
-      <ComplianceTabs active="controls" />
 
       <AnswerHeader answer={answer} />
 

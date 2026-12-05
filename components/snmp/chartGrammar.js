@@ -302,7 +302,7 @@ export function SeriesKey({ items }) {
         <span key={it.label} style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--s1)' }}>
           <span
             aria-hidden="true"
-            style={{ width: 10, height: 2, flex: 'none', background: it.color, borderRadius: 1 }}
+            style={{ width: 10, height: 2, flex: 'none', background: it.color, borderRadius: 'var(--radius-bar)' }}
           />
           {it.label}
         </span>

@@ -637,7 +637,7 @@ function reportingGapBanner(data) {
           <span
             aria-hidden="true"
             style={{
-              width: 14, height: 10, flex: 'none', marginTop: 4, borderRadius: 3,
+              width: 14, height: 10, flex: 'none', marginTop: 4, borderRadius: 'var(--radius-bar)',
               border: '1px solid var(--border)',
               background: 'var(--hatch)', backgroundColor: 'var(--surface-subtle)',
             }}

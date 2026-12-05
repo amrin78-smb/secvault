@@ -167,7 +167,7 @@ function coverageTable(coverageByStandard) {
         width: 13,
         height: 8,
         flex: 'none',
-        borderRadius: 3,
+        borderRadius: 'var(--radius-bar)',
         border: '1px solid var(--border)',
         background: on ? 'var(--unmeasured)' : 'var(--surface-subtle)',
         backgroundImage: on ? 'none' : 'var(--hatch)',

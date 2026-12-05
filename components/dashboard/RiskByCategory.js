@@ -65,7 +65,7 @@ export default async function RiskByCategory() {
     <Card>
       <div className="card-body-compact">
         <CardTitle compact>Risk by category</CardTitle>
-        <div style={{ marginTop: 2, marginBottom: 8, fontSize: 10, color: 'var(--text-muted)' }}>
+        <div style={{ marginTop: 2, marginBottom: 8, fontSize: 'var(--text-2xs)', color: 'var(--text-muted)' }}>
           Derived from each CVE&apos;s CWE classification; uncategorized CVEs land under &quot;Other&quot;.
         </div>
 

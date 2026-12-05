@@ -335,7 +335,7 @@ export default function SettingsPage() {
           <SecurityPanel />
             <Card>
               <CardHeader>
-                <CardTitle>Change Your Password</CardTitle>
+                <CardTitle>Change your password</CardTitle>
               </CardHeader>
               <CardBody>
                 {/* ⛔ A DIRECTORY ACCOUNT IS TOLD SO, RATHER THAN SHOWN A FORM
@@ -420,7 +420,7 @@ export default function SettingsPage() {
         <div style={{ maxWidth: 620 }}>
             <Card>
               <CardHeader>
-                <CardTitle>Feed Sync</CardTitle>
+                <CardTitle>Feed sync</CardTitle>
               </CardHeader>
               <CardBody>
                 <form onSubmit={handleGeneralSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>

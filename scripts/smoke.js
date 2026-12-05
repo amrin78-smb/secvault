@@ -561,7 +561,7 @@ async function discoverRoutes() {
           out.push({
             path: `/devices/${dev.id}${suffix}`,
             markers: suffix === '' ? ['← Back to firewalls', '&#x2190; Back to firewalls', dev.name]
-              : suffix === '/changes' ? ['Configuration Changes']
+              : suffix === '/changes' ? ['Configuration changes']
                 : [dev.name],
             // ⛔ THE A7 BOARD IS A SECOND SECTION ON THIS PAGE, so it needs an AND
             // rather than another OR branch. It is a server component handing a

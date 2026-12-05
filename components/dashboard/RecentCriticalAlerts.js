@@ -81,7 +81,7 @@ export default async function RecentCriticalAlerts({ limit = 5 }) {
                   </span>
                   <span
                     style={{
-                      fontSize: 10,
+                      fontSize: 'var(--text-2xs)',
                       color: 'var(--text-muted)',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',

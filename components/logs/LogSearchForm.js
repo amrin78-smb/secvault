@@ -19,7 +19,7 @@ import {
 
 const LABEL = {
   display: 'block',
-  fontSize: 11,
+  fontSize: 'var(--text-xs)',
   fontWeight: 700,
   letterSpacing: '0.06em',
   textTransform: 'uppercase',

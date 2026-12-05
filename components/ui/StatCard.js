@@ -44,6 +44,16 @@ const TEXT_SAFE_VALUE = {
   // Matches severityRamp.js's SEVERITY_TEXT_COLOR, where both `low` and
   // `info` resolve to --text-muted.
   'var(--sev-low)': 'var(--text-muted)',
+  // ⛔ THE SERIES FAMILY (v2.244.14, roadmap 89j). --series-* are RAW hues, so a
+  // tile passed one renders its number in a colour that clears 1.4.11's 3:1 for
+  // a graphic and NOT 1.4.3's 4.5:1 for text — which is exactly the hole
+  // --sev-low fell through above, and the device SNMP page passes these as
+  // `color` on four tiles. They resolve to the same --tint-*-fg pairs their
+  // underlying hues do, so a series tile and a --blue tile cannot print the
+  // same number in two colours.
+  'var(--series-1)': 'var(--tint-info-fg)',
+  'var(--series-2)': 'var(--tint-purple-fg)',
+  'var(--series-3)': 'var(--tint-teal-fg)',
 };
 
 export default function StatCard({

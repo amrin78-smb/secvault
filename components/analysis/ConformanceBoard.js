@@ -585,7 +585,7 @@ function Swatch({ weight }) {
         width: 14,
         height: 8,
         flex: 'none',
-        borderRadius: 3,
+        borderRadius: 'var(--radius-bar)',
         border: weight.border,
         background: hatched ? 'var(--hatch)' : weight.background,
         backgroundColor: hatched ? 'var(--surface-subtle)' : undefined,

@@ -213,7 +213,7 @@ export default async function ComplianceStandardsBreakdown() {
                     aria-hidden="true"
                     style={{
                       height: 6,
-                      borderRadius: 3,
+                      borderRadius: 'var(--radius-bar)',
                       background: 'var(--border)',
                       overflow: 'hidden',
                     }}

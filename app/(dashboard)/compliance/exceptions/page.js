@@ -5,7 +5,6 @@ import AnswerHeader from '../../../../components/ui/AnswerHeader';
 import KpiRow from '../../../../components/ui/KpiRow';
 import StatCard from '../../../../components/ui/StatCard';
 import EmptyState from '../../../../components/ui/EmptyState';
-import ComplianceTabs from '../../../../components/compliance/ComplianceTabs';
 import FleetExceptionsTable from '../../../../components/compliance/FleetExceptionsTable';
 import {
   listFleetExceptions,
@@ -67,8 +66,6 @@ export default async function ComplianceExceptionsPage() {
         title="Exceptions"
         subtitle="Failing checks an operator has formally accepted, with the compensating control, the owner and the expiry. An exception never changes a finding's status and never moves the compliance score."
       />
-
-      <ComplianceTabs active="exceptions" />
 
       <AnswerHeader answer={answer} />
 

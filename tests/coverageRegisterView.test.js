@@ -762,8 +762,25 @@ describe('the view obeys the design system', () => {
     for (const m of CODE.matchAll(/padding:\s*'([^']+)'/g)) {
       assert.match(m[1], /^var\(--s\d\)(\s+var\(--s\d\))?$/, `padding "${m[1]}" is outside the scale`);
     }
+    // ⛔ THE ALLOW-LIST IS DERIVED FROM globals.css, NOT TYPED OUT (v2.244.14).
+    // It was `--radius(-sm|-lg|-pill)?` and so FAILED ON CORRECT CODE the day
+    // --radius-bar was added — a guard crying wolf over a token doing exactly
+    // what this test asks for. Reading the real :root is also stricter: a
+    // `var(--radius-xl)` nobody defined now fails here instead of resolving to
+    // nothing in the browser.
+    const RADIUS_TOKENS = [...fs.readFileSync(path.join(REPO, 'app/globals.css'), 'utf8')
+      .matchAll(/^\s*(--radius[a-z-]*):/gm)].map((m) => m[1]);
+    assert.ok(RADIUS_TOKENS.length >= 4, 'expected globals.css to define the radius scale');
     for (const m of CODE.matchAll(/borderRadius:\s*'([^']+)'/g)) {
-      assert.match(m[1], /^var\(--radius(-sm|-lg|-pill)?\)$/, `radius "${m[1]}" is hardcoded`);
+      for (const part of m[1].split(/\s+/)) {
+        if (part === '0' || part === '50%') continue;
+        const tok = /^var\(\s*(--[a-z0-9-]+)\s*\)$/.exec(part);
+        assert.ok(tok, `radius "${m[1]}" is hardcoded`);
+        assert.ok(
+          RADIUS_TOKENS.includes(tok[1]),
+          `radius "${m[1]}" names ${tok[1]}, which globals.css does not define`
+        );
+      }
     }
     for (const m of CODE.matchAll(/fontSize:\s*'([^']+)'/g)) {
       assert.match(m[1], /^var\(--text-[a-z0-9]+\)$/, `font size "${m[1]}" is hardcoded`);

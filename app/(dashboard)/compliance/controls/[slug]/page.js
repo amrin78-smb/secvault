@@ -2,7 +2,6 @@ import Link from 'next/link';
 import { pool } from '../../../../../lib/db';
 import PageHeader from '../../../../../components/ui/PageHeader';
 import EmptyState from '../../../../../components/ui/EmptyState';
-import ComplianceTabs from '../../../../../components/compliance/ComplianceTabs';
 import ControlDetail from '../../../../../components/compliance/ControlDetail';
 import { gatherControlDetail } from '../../../../../lib/engines/complianceControlsData';
 import { CONTROL_CLAIM } from '../../../../../lib/engines/complianceControls';
@@ -54,7 +53,6 @@ export default async function ControlDetailPage({ params }) {
           title="Control not in the library"
           subtitle="This page names a check that the compliance library does not currently contain."
         />
-        <ComplianceTabs active="controls" />
         <EmptyState
           message={`No check with the slug “${slug}” is in the compliance library. A check can be removed from the library while exceptions and links to it remain, so a link that worked before can legitimately land here. This says nothing about the fleet — it is a statement about SecVault's curated check library.`}
         />
@@ -76,8 +74,6 @@ export default async function ControlDetailPage({ params }) {
         title={detail.control.name}
         subtitle="One control, every firewall's answer to it, and how to fix it. A control has no single fleet-wide verdict — the counts below are the split behind the roll-up."
       />
-
-      <ComplianceTabs active="controls" />
 
       <ControlDetail detail={detail} />
 

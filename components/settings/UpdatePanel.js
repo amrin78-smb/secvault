@@ -114,7 +114,7 @@ function CountdownNumber({ value }) {
     // SAME face (identical advance width) while 600 is its own. Same fix
     // .stat-value took in v2.200.0; at 40px with nothing else on screen, 600
     // carries the figure perfectly.
-    <div style={{ fontSize: 40, fontWeight: 600, lineHeight: 1, margin: '4px 0 10px', color: 'var(--primary)' }}>
+    <div style={{ fontSize: 'var(--text-3xl)', fontWeight: 600, lineHeight: 1, margin: '4px 0 10px', color: 'var(--primary)' }}>
       {value}
     </div>
   );
@@ -312,9 +312,9 @@ function UpdatingOverlay({ preUpdateCommit }) {
         }}
       >
         {phase !== 'back_up' && !isError && !isMoved && <LoadingSpinner size={44} />}
-        {phase === 'back_up' && <div style={{ fontSize: 40, color: 'var(--green)' }}>&#10003;</div>}
-        {isMoved && <div style={{ fontSize: 40, color: 'var(--primary)' }}>&#8594;</div>}
-        {isError && <div style={{ fontSize: 40, color: 'var(--yellow)' }}>&#9888;</div>}
+        {phase === 'back_up' && <div style={{ fontSize: 'var(--text-3xl)', color: 'var(--green)' }}>&#10003;</div>}
+        {isMoved && <div style={{ fontSize: 'var(--text-3xl)', color: 'var(--primary)' }}>&#8594;</div>}
+        {isError && <div style={{ fontSize: 'var(--text-3xl)', color: 'var(--yellow)' }}>&#9888;</div>}
 
         <div style={{ fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-primary)', marginTop: 14 }}>
           Updating {PRODUCT_NAME}…

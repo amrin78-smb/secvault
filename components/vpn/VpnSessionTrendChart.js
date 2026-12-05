@@ -76,7 +76,7 @@ export default function VpnSessionTrendChart({ points }) {
   return (
     <Card>
       <CardBody>
-        <div style={CHART_TITLE_STYLE}>Active VPN Sessions (polled)</div>
+        <div style={CHART_TITLE_STYLE}>Active VPN sessions (polled)</div>
         {rows.length === 0 ? (
           // ⛔ An empty axis pair would read as "measured, and nobody is
           // connected". Say which question went unanswered instead.

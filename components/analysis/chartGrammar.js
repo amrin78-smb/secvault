@@ -133,7 +133,7 @@ export function ChartTooltip({
                 width: 8,
                 height: 8,
                 flex: 'none',
-                borderRadius: 2,
+                borderRadius: 'var(--radius-bar)',
                 background: measured ? entry.color || 'var(--text-muted)' : 'var(--unmeasured)',
               }}
             />

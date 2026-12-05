@@ -84,7 +84,7 @@ async function computeLiveFleetCompliance(dbPool) {
 }
 
 const subtextStyle = {
-  fontSize: 10,
+  fontSize: 'var(--text-2xs)',
   color: 'var(--text-muted)',
   marginBottom: 8,
 };

@@ -293,7 +293,7 @@ function sourceBar(pct, unmanaged) {
   return (
     <div
       aria-hidden="true"
-      style={{ height: 4, borderRadius: 2, background: 'var(--border)', overflow: 'hidden', marginTop: 5 }}
+      style={{ height: 4, borderRadius: 'var(--radius-bar)', background: 'var(--border)', overflow: 'hidden', marginTop: 5 }}
     >
       <div
         style={{

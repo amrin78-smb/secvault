@@ -18,7 +18,7 @@ export default function CVEBadge({ kevListed }) {
         alignItems: 'center',
         borderRadius: 'var(--radius-sm)',
         padding: '3px 7px',
-        fontSize: '10px',
+        fontSize: 'var(--text-2xs)',
         fontWeight: 600,
         textTransform: 'uppercase',
         letterSpacing: '0.04em',

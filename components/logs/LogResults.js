@@ -423,7 +423,7 @@ export default function LogResults({ result, deviceNames, searchParams, exportEr
                         </Link>
                       ) : (
                         <>
-                          <span style={{ fontFamily: 'ui-monospace, Consolas, monospace' }}>
+                          <span style={{ fontFamily: 'var(--font-mono)' }}>
                             {String(r.sourceIp || '').replace('/32', '')}
                           </span>{' '}
                           <Badge color="warning">unmanaged</Badge>
@@ -506,7 +506,7 @@ export default function LogResults({ result, deviceNames, searchParams, exportEr
                           the truth — so this names the file it is in. */}
                       {r.message ? (
                         <details style={{ marginTop: 3 }}>
-                          <summary style={{ cursor: 'pointer', color: 'var(--text-muted)', fontSize: 10 }}>
+                          <summary style={{ cursor: 'pointer', color: 'var(--text-muted)', fontSize: 'var(--text-2xs)' }}>
                             raw
                           </summary>
                           <pre
@@ -515,7 +515,7 @@ export default function LogResults({ result, deviceNames, searchParams, exportEr
                               padding: 8,
                               background: 'var(--bg-primary)',
                               borderRadius: 'var(--radius-sm)',
-                              fontSize: 10,
+                              fontSize: 'var(--text-2xs)',
                               whiteSpace: 'pre-wrap',
                               wordBreak: 'break-all',
                               maxWidth: 620,
@@ -525,9 +525,9 @@ export default function LogResults({ result, deviceNames, searchParams, exportEr
                           </pre>
                         </details>
                       ) : (
-                        <div style={{ marginTop: 3, fontSize: 10, color: 'var(--text-muted)' }}>
+                        <div style={{ marginTop: 3, fontSize: 'var(--text-2xs)', color: 'var(--text-muted)' }}>
                           raw line in archive{' '}
-                          <code style={{ fontSize: 10 }}>{archiveFileFor(r.receivedAt)}</code>
+                          <code style={{ fontSize: 'var(--text-2xs)' }}>{archiveFileFor(r.receivedAt)}</code>
                         </div>
                       )}
                     </Cell>

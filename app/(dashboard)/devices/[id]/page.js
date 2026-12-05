@@ -901,14 +901,14 @@ export default async function DeviceDetailPage({ params, searchParams }) {
                   <StatCard
                     label="CPU"
                     value={snmpSnapshot.cpu_percent !== null && snmpSnapshot.cpu_percent !== undefined ? `${snmpSnapshot.cpu_percent}%` : '—'}
-                    color="var(--red)"
+                    color="var(--series-2)"
                   />
                   <StatCard
                     label="Memory"
                     value={snmpSnapshot.memory_percent !== null && snmpSnapshot.memory_percent !== undefined ? `${snmpSnapshot.memory_percent}%` : '—'}
-                    color="var(--blue)"
+                    color="var(--series-1)"
                   />
-                  <StatCard label="Sessions" value={snmpSnapshot.session_count ?? '—'} color="var(--accent-teal)" />
+                  <StatCard label="Sessions" value={snmpSnapshot.session_count ?? '—'} color="var(--series-3)" />
                   <StatCard label="Uptime" value={formatSnmpUptime(snmpSnapshot.uptime_seconds)} color="var(--text-muted)" />
                 </div>
                 <SnmpTrendMini points={snmpHistory} />

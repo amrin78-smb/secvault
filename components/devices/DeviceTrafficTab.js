@@ -48,7 +48,7 @@ function Num({ value }) {
 function Bar({ value, max, color = 'var(--primary)' }) {
   const pct = max > 0 ? Math.max(2, Math.round((value / max) * 100)) : 0;
   return (
-    <div style={{ height: 6, background: 'var(--surface-subtle)', borderRadius: 3, overflow: 'hidden' }}>
+    <div style={{ height: 6, background: 'var(--surface-subtle)', borderRadius: 'var(--radius-bar)', overflow: 'hidden' }}>
       <div style={{ width: `${pct}%`, height: '100%', background: color }} />
     </div>
   );
@@ -340,7 +340,7 @@ export default async function DeviceTrafficTab({ deviceId, deviceName, canSearch
                     ? `${maxHour > 0 ? Math.max(3, Math.round((r.events / maxHour) * 100)) : 3}%`
                     : '100%',
                   background: r.measured ? 'var(--primary)' : 'var(--hatch)',
-                  borderRadius: '2px 2px 0 0',
+                  borderRadius: 'var(--radius-bar) var(--radius-bar) 0 0',
                 }}
               />
             ))}

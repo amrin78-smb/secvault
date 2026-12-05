@@ -52,7 +52,7 @@ function SecVaultLogo() {
         className="sv-wordmark"
         style={{
           fontFamily: 'var(--font-sans)',
-          fontSize: 22,
+          fontSize: 'var(--text-xl)',
           fontWeight: 700,
           letterSpacing: '-0.3px',
           lineHeight: 1,

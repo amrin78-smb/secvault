@@ -279,29 +279,29 @@ describe('⛔ alsoMarkers is an AND, which is the point of it', () => {
 
   const twoSection = {
     path: '/devices/x/changes',
-    markers: ['Configuration Changes'],
+    markers: ['Configuration changes'],
     alsoMarkers: ['compared with how much that firewall normally varies'],
   };
 
   it('the FIRST section alone is NOT a pass', () => {
-    const v = pageVerdict(twoSection, { status: 200, body: SHELL + 'Configuration Changes' });
+    const v = pageVerdict(twoSection, { status: 200, body: SHELL + 'Configuration changes' });
     assert.equal(v.ok, false, 'this is the case an OR marker would have passed');
     assert.match(v.reason, /REQUIRED second section did not/);
     assert.match(v.reason, /one section of this page is blank/);
   });
 
   it('it names the section that did not render, not just that something failed', () => {
-    const v = pageVerdict(twoSection, { status: 200, body: SHELL + 'Configuration Changes' });
+    const v = pageVerdict(twoSection, { status: 200, body: SHELL + 'Configuration changes' });
     // An operator reading the deploy log has to know WHICH half is dead.
     assert.match(v.reason, /normally varies/);
   });
 
   it('both sections present is a pass', () => {
-    const body = SHELL + 'Configuration Changes'
+    const body = SHELL + 'Configuration changes'
       + ' ... compared with how much that firewall normally varies from one day to the next.';
     const v = pageVerdict(twoSection, { status: 200, body });
     assert.equal(v.ok, true);
-    assert.equal(v.marker, 'Configuration Changes');
+    assert.equal(v.marker, 'Configuration changes');
   });
 
   it('⛔ the SECOND section alone is still a failure', () => {

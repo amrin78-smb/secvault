@@ -166,7 +166,7 @@ export function WithheldNotice({ withheld }) {
           width: 18,
           height: 18,
           marginTop: 2,
-          borderRadius: 4,
+          borderRadius: 'var(--radius-bar)',
           border: '1px solid var(--border)',
           background: 'var(--hatch)',
           backgroundColor: 'var(--surface-subtle)',

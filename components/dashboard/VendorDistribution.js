@@ -44,7 +44,7 @@ export default async function VendorDistribution() {
               }}
             >
               <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>{label}</span>
-              <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>
+              <span style={{ color: 'var(--text-muted)', fontSize: 'var(--text-2xs)' }}>
                 {row.count} ({pct}%)
               </span>
             </div>
@@ -70,7 +70,7 @@ export default async function VendorDistribution() {
           </div>
         );
       })}
-      <div style={{ fontSize: 10, color: 'var(--text-secondary)', marginTop: 2 }}>
+      <div style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-secondary)', marginTop: 2 }}>
         {total} device{total === 1 ? '' : 's'} across {rows.length} vendor{rows.length === 1 ? '' : 's'}.
       </div>
     </div>

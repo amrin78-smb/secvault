@@ -42,12 +42,22 @@ import {
 // SSR pass, and those fallbacks had already drifted off the very tokens they
 // named: a literal opts a chart out of both the token layer and dark mode, in
 // the one code path nobody ever looks at.
-// ⛔ --red/--blue here are SERIES colours, not severity -- they exist only to
-// tell the CPU line from the Memory line, and they match the CPU/Memory
-// StatCard tiles this trend sits directly under (devices/[id]/page.js).
-const CPU_COLOR = 'var(--red)';
-const MEM_COLOR = 'var(--blue)';
-const SESSION_COLOR = 'var(--accent-teal)';
+// ⛔ THE SERIES FAMILY, NOT THE SEVERITY RAMP (v2.244.14, roadmap 89j). CPU was
+// `var(--red)` and the comment above it said "these are SERIES colours, not
+// severity" — which was TRUE, and did not reach anybody: the reader sees a
+// healthy CPU at 7.9% drawn in the one hue app/globals.css reserves for danger
+// and reads it as danger. A comment in a source file is not a thing the screen
+// can say. --series-1/2/3 alias --blue/--purple/--teal, none of which carries a
+// --sev-* alias, so there is no severity hue left in this chart. Memory keeps
+// its appearance (--series-1 IS --blue); only the red moved.
+const CPU_COLOR = 'var(--series-2)';
+const MEM_COLOR = 'var(--series-1)';
+// ⛔ --series-3, not --accent-teal. --accent-teal is `var(--primary)`, i.e. the
+// INTERACTIVE hue, so a session line drawn in it claims to be clickable.
+// --series-3 is --teal, which sits within a hair of --primary in light and is
+// identical in dark — so this is honest about what it is rather than fixed, and
+// the ⛔ beside --series-* in globals.css is why there is no --series-4.
+const SESSION_COLOR = 'var(--series-3)';
 
 const CPU_MEM_KEY = [
   { label: 'CPU %', color: CPU_COLOR },

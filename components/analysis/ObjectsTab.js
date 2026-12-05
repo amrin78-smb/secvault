@@ -290,7 +290,7 @@ export default async function ObjectsTab({ deviceId, searchParams }) {
       )}
 
       <div>
-        <h3 style={{ fontSize: 'var(--text-md)', marginBottom: 'var(--s2)' }}>Unused Objects</h3>
+        <h3 style={{ fontSize: 'var(--text-md)', marginBottom: 'var(--s2)' }}>Unused objects</h3>
         {unused.length === 0 ? (
           <EmptyState message="No unused objects found." />
         ) : (
@@ -314,7 +314,7 @@ export default async function ObjectsTab({ deviceId, searchParams }) {
       </div>
 
       <div>
-        <h3 style={{ fontSize: 'var(--text-md)', marginBottom: 'var(--s2)' }}>Duplicate Objects</h3>
+        <h3 style={{ fontSize: 'var(--text-md)', marginBottom: 'var(--s2)' }}>Duplicate objects</h3>
         {duplicates.length === 0 ? (
           <EmptyState message="No duplicate objects found." />
         ) : (

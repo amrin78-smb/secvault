@@ -1283,24 +1283,45 @@ v2.244.9. ⛔ 89g's ruleset composition bar is REFUSED on measurement — see th
 half CLOSED in v2.244.10, its cache half still open; 89i CLOSED ENTIRELY in v2.244.11 +
 v2.244.12 (two of its four items were not what the review said — see the row); 89g's
 DISTINCT problem-rule count CLOSED in v2.244.12.** Everything else is open as written.
-⛔ **89k CLOSED and 89f CLOSED in v2.244.13.** What is LEFT of the twenty: **89j's token
-sweep** (the radii, the font-size scale and the series-vs-status colour question all want a
-DECISION first) and **89d / 89e**, which need a decision before any code. ⛔ **Everything
-remaining in this row is now a decision, not an implementation.**
+⛔ **89k CLOSED and 89f CLOSED in v2.244.13; 89j AND 89d CLOSED in v2.244.14.** What is
+LEFT of the twenty is **89e alone**, which needs a schema column before any code (see
+correction 3 and the row itself).
 
 ⛔ **RUNNING TALLY OF THE REVIEW'S ACCURACY, because it is the useful thing to know about
 the next external review:** of the twenty items, **three were wrong before work started**
-(recorded at the top of this row), and **five more turned out to be non-defects or wrong as
-specified once measured** — 89g's composition bar (would over-state problem rules by 13%),
-89i's three tab strips (navigation, not tabs), 89i's `aria-sort` (nothing outside `/devices`
-sorts by header), 89f's bar/donut duplication (the donut is the only printed score and the
-entire null state), and 89k's global search (CVEs and pages are both searched). ⛔ **Its
-headline judgement was still right**, and three of its findings were defects nothing in
-this repo could see: the heading-less card titles, 430 unscoped table headers, and the
-loading boundary that erased the page name. ⛔ **89f is NOT fully closed** — the linear-scale
-problem on Threats by severity (Critical 2 invisible beside Informational 1,254,905) and
-the bar/donut duplication on the compliance cards are both still open, and both are
-chart-design judgements rather than quick fixes.
+(recorded at the top of this row), and **EIGHT more turned out to be non-defects or wrong
+as specified once measured** — 89g's composition bar (would over-state problem rules by
+13%), 89i's three tab strips (navigation, not tabs), 89i's `aria-sort` (nothing outside
+`/devices` sorts by header), 89f's bar/donut duplication (the donut is the only printed
+score and the entire null state), 89k's global search (CVEs and pages are both searched),
+and three from 89j: the **17px that does not exist in source** (it is what
+`.stat-value-compact` RENDERED at before v2.203.0 fixed it), the **"custom dropdowns
+everywhere else"** that are all 66 native `<select>`, and the **14 breakpoints**, which
+are ~12 per-widget decisions with four measurements recorded beside them and were REFUSED.
+⛔ **A ninth item was already fixed before the row was worked**: 89j's Arial leak went in
+v2.244.13.
+
+⛔ **THE PATTERN IN THE MISSES IS WORTH MORE THAN THE COUNT.** The review measured the
+RUNNING CONSOLE and could not see the repository, so its errors cluster in one place: it
+reported computed values (17px), named mechanisms it could not inspect ("custom
+dropdowns", a bot wall), and counted artefacts rather than decisions (14 breakpoints, 115
+elements at 12px, which is the smallest TOKEN). ⛔ **Every one of those was still pointing
+at something real** — a figure off the ramp, a control that looked wrong, a number nobody
+had written down — so the right response to the next external review is to treat its
+MECHANISM as a hypothesis and its OBSERVATION as evidence, never the other way round.
+
+⛔ **Its headline judgement was still right**, and three of its findings were defects
+nothing in this repo could see: the heading-less card titles, 430 unscoped table headers,
+and the loading boundary that erased the page name. ⛔ **And the work it prompted found
+defects IT could not see either** — 89j turned up `--radius-lg` outside the corners
+switch, a login field with no perceivable boundary (1.30:1), white-on-brand at 2.17:1 in
+dark theme on every authenticated page, and two existing tests that pinned spelling and
+failed on correct code.
+
+⛔ **89f is NOT fully closed** — the linear-scale problem on Threats by severity (Critical
+2 invisible beside Informational 1,254,905) and the bar/donut duplication on the
+compliance cards are both still open, and both are chart-design judgements rather than
+quick fixes.
 
 ⛔ **ITS OBSERVATIONS ARE A READER'S ACCOUNT OF THE RUNNING CONSOLE, NOT MEASUREMENTS
 TAKEN FROM THIS REPO**, and this file's rule is that every number in it is measured.
@@ -1570,27 +1591,79 @@ cheapest item in this row. ⛔ Rule hygiene aggregating 1,957 findings over 1,82
 per load is the same shape and has no snapshot behind it, so it needs the skeleton,
 not a cache.
 
-### 89d — navigation: 20 destinations across three overlapping strips. LARGE, and a DECISION rather than a sweep
+### 89d — ⛔ **CLOSED v2.244.14** as "split the two jobs", NOT as the group→leaf collapse the review proposed
 
-Sidebar 20 destinations / 6 groups, plus the Overview's own 7-tab strip, plus a third
-strip inside Compliance Scores. The overlaps are direct: Controls and Exceptions each
-have two routes with nothing saying which you are on; Overview's Rules duplicates Risk
-→ Rule hygiene; Fleet Health duplicates Assets → Lifecycle and health. Parents only
-expand, so the click produces nothing a user reads as progress, and with three groups
-open the sidebar itself scrolls past Settings.
+⛔ **THE DECISION (Amrin, 2026-12-05): each destination appears in exactly ONE
+navigation.** The sidebar group stays the navigation; the in-page strip drops Controls
+and Exceptions and becomes what it was before v2.227.0 — a two-item VIEW TOGGLE over
+the one `/compliance` route (`components/compliance/ComplianceViewToggle.js`). Every
+href is unchanged and `tests/navigation.test.js` still passes untouched.
 
-⛔ **IT MUST NOT BE DONE AS A RENAME, AND THREE SUCCESSIVE RESTRUCTURES HAVE ALREADY
-SAID SO**: "HREFS ARE UNCHANGED … Do not finish the job by renaming the routes", and
-`tests/navigation.test.js` asserts every historical destination is still in the
-registry with a page behind it. The review's own proposal keeps every href, which is
-the right constraint. ⛔ **It partly REVERSES v2.227.0**, which promoted Compliance
-from leaf to group precisely BECAUSE all three children had become real routes, after
-`lib/navRegistry.js` had refused the group while four of six candidate children were
-`?view=` params — "a disclosure containing one real destination and two entries that
-cannot be opened is a menu that lies about what the product does". Collapsing Controls
-and Exceptions back into tabs is defensible but that refusal must be re-read first,
-and `isActive` matches by PREFIX, so a second top-level leaf under `/compliance/...`
-lights two sections at once.
+⛔ **THE OTHER WAY ROUND WAS REFUSED FOR THE REASON THIS ROW ALREADY RECORDED.**
+Collapsing Compliance back to a leaf reverses v2.227.0, which promoted it from leaf to
+group precisely BECAUSE all three children had become real routes — `lib/navRegistry.js`
+had refused the group while four of six candidate children were `?view=` params, on the
+grounds that "a disclosure containing one real destination and two entries that cannot
+be opened is a menu that lies about what the product does". Three of three are routes
+now, so the group is the honest shape and the STRIP was the part claiming more than it
+is.
+
+⛔ **THE DEFECT, EXACTLY.** On `/compliance/controls` the sidebar showed Compliance →
+Scores / **Controls** / Exceptions with Controls lit, and the page showed Cards /
+Compare firewalls / **Controls** / Exceptions with Controls lit too: two controls for
+one route, each telling the reader it was the thing that got them there, and the same
+two labels on one screen twice.
+
+⛔ **THE OVERVIEW'S TWO COLLIDING LABELS WERE RENAMED AND THE KEYS WERE NOT.**
+`Rules` → **`Ruleset`** (its own description's word; `Rule hygiene` is a different
+page), `Fleet Health` → **`Fleet`**. ⛔ Every near-miss was worse and that is recorded
+in `lib/dashboardTabs.js`: `Fleet health` still ends in the same noun as
+`Lifecycle & health`, and `Device health` ends in the same noun as `Data health`, which
+is about SecVault's COLLECTION rather than the firewalls — one word apart is how
+somebody reads our gap as their fault. `?tab=rules` and `?tab=fleet` still resolve.
+⛔ `Compliance` was deliberately NOT renamed: it collides with a GROUP HEADER, which
+navigates nowhere, and the review named only the other two.
+
+⛔ **THE FOURTH COMPLAINT — "with three groups open the sidebar itself scrolls past
+Settings" — WAS REAL, AND MEASURED BEFORE AND AFTER IN A REAL BROWSER.** `.sv-nav` was
+both the scroller AND Settings' parent, pinned with `margin-top: auto` — and an auto
+margin has no slack once its box overflows. Four groups open at 1440x900: the scroller
+overflowed by 328px and the old shape, reproduced in the live DOM, put Settings at
+y=1088-1148, i.e. **248px below the fold**. ⛔ **At RAIL width it was worse and older**:
+every destination renders flat there, so 21 rows overflow a 760px-tall window by 135px
+with no group open at all. Fixed by making the SCROLLER an inner element
+(`.sv-nav-scroll`) with Settings as its sibling — still inside the `<nav>` landmark,
+because it is a destination. Verified pinned and visible in all three nav shapes.
+⛔ **THE FIX THEN BROKE ITS OWN NEIGHBOUR, caught by LOOKING rather than by reading**:
+`.sv-nav-group + .sv-nav-group-pinned` stopped matching, because the pinned row is no
+longer the sibling of a `.sv-nav-group`. Settings rendered flush against the last
+scrolled destination. That is the SECOND time that one rule has been broken by a
+selector describing a DOM shape that moved — the first is recorded in the stylesheet
+above it.
+
+⛔ **"Parents only expand, so the click produces nothing a user reads as progress" is a
+RECORDED REFUSAL, not an oversight.** CLAUDE.md: "A SECTION HEADER IS A BUTTON AND
+NAVIGATES NOWHERE" — two outcomes for one gesture, no single accessible name, no
+explainable keyboard behaviour. The section's landing page is its FIRST CHILD, so
+nothing sits further away than its own label. Unchanged.
+
+⛔ **THE GUARD IS `tests/navigationOverlap.test.js`** (9 assertions, 9 mutations
+verified), and it exists because **nothing in this repository could compare the three
+navigations**: `tests/navigation.test.js` knows the sidebar, `tests/dashboardTabs.test.js`
+knows the tab model, neither knows the other exists, so a label collision was invisible
+to both by construction — which is how it accumulated through three restructures. It
+pins: no Overview tab label equals a sidebar DESTINATION (a group header is a category
+and is deliberately excluded); none ends in the same noun as one; the strip names
+exactly one route; no view label is a sidebar label; the three child routes do not mount
+the toggle AND `/compliance` both imports and RENDERS it; each child keeps a breadcrumb
+on EVERY `PageHeader` branch; and the tab keys are untouched.
+⛔ **TWO OF ITS OWN FIRST-DRAFT ASSERTIONS WERE INERT AND MUTATION FOUND BOTH.** The
+near-miss check could not catch the one pair its own comment named, and the
+`/compliance` check was satisfied by the IMPORT LINE — deleting every render left it
+green, which is the `useFocusTrap` trap CLAUDE.md already records.
+
+⛔ **WHAT 89d DID NOT DO:** no route moved, no group was collapsed, and the 36 selects
+and the two responsive systems named in 89j above are still open.
 
 ### 89e — work-queue ownership and bulk action. Blocked on the schema decision in correction 3
 
@@ -1859,7 +1932,7 @@ would have gone green over a mismatched table. `indicatorSurface` matched
 all three were widened rather than worked around.
 
 **3. TAB SEMANTICS — THE REVIEW NAMED THE WRONG THREE STRIPS, AND THE RIGHT ONE IS NOW
-DONE (v2.244.12).** `TabRows`, `ComplianceTabs` and `IntentTabs` are `<Link>`
+DONE (v2.244.12).** `TabRows`, `ComplianceViewToggle` and `IntentTabs` are `<Link>`
 **NAVIGATION** — every tab is a URL. ⛔ `role="tab"` on them would be wrong in three ways:
 it promises a `tabpanel` in the same document when the page actually navigates, it
 overrides the link role so assistive tech stops announcing "link", and arrow-key
@@ -1894,19 +1967,119 @@ there would be a genuine small gain and is **deliberately NOT done**: it needs a
 → column mapping, and a wrong mapping announces a sort the table is not in, which is worse
 than silence. Recorded as a follow-up rather than guessed at.
 
-### 89j — the token system is real and components keep going round it. Counts UNCHECKED (reviewer measured one device page)
+### 89j — ⛔ **CLOSED v2.244.14.** Every count is now CHECKED: four were right, three were wrong, and one was already fixed
 
-19 distinct text colours against a target of 4-5, including **six ad-hoc `rgba` whites
-at .22/.4/.45/.5/.6/.62 — a secondary text scale invented in component CSS beside the
-tokens the app already defines**; 10 font sizes including a 17px that is off every
-scale, with 115 elements at 12px or below; 7 radii including 1, 2 and 3px; Arial on 5
-elements, a fallback leak from unstyled native controls; 14 breakpoints against 4-5
-named. Plus the native `select` for Protocol on `/topology` sitting beside custom
-dropdowns everywhere else; title-case headings ("Vulnerability Trends", "Device
-Details", "SNMP Monitoring") against the sentence case the rest of the product uses;
-and ⛔ **series colour conflated with status colour** on the device page (CPU 7.90% in
-RED, Memory 42.63% in blue), which needs two token families — the rest of the product
-uses red for danger and a reader will read it that way whatever it encodes.
+⛔ **THE FOUR DECISIONS AMRIN TOOK, 2026-12-05**, each of which is now a token:
+`--text-2xs: 10px` (name the step, do not raise it to 12); `--radius-bar: 3px`
+flattened by the corners switch; a `--series-*` family for chart series; and the
+`?view=` split in 89d below.
+
+⛔ **WHAT WAS RIGHT.**
+· **The radii.** ~45 sites hardcoded 1/2/3/4px, and the cost was NOT untidiness:
+  `--radius`, `--radius-sm` and `--radius-pill` all flatten to 0 under Settings →
+  Appearance → square corners and a literal does not, so the switch was silently
+  defeated on every one of them. `--radius-bar` is the named step for a 4-10px tall
+  graphic; `--radius-sm` (6px) is wrong for the geometry, because 6px on a 4px-tall
+  track is a full pill.
+· **The text colours.** The headline "19 distinct" was close: on the non-flipping
+  grounds it was **FOURTEEN distinct white alphas over 19 `color:` declarations**, a
+  secondary scale invented one rule at a time. ⛔ **EIGHT OF THE NINETEEN WERE TEXT
+  UNDER WCAG 1.4.3 AND ONE UNDER 1.4.11** — measured on all three real grounds, every
+  alpha below 0.5 fails 4.5:1 everywhere, and the login input's PLACEHOLDER at 0.3 was
+  2.60:1. Closed onto three steps with 0.5 as a measured FLOOR and deliberately no
+  fainter token.
+· **The series/status conflation.** Real, and the thing that kept it alive was a
+  source comment saying *"--red/--blue here are SERIES colours, not severity"* — true,
+  and invisible to the reader, who meets a healthy CPU drawn in the hue this palette
+  reserves for danger. ⛔ The numbers mattered as much as the lines: those four tiles
+  pass `color` to `StatCard`, so the FIGURE printed in danger ink too.
+· **The title-case headings.** Real, and WIDER than this row recorded — see below.
+
+⛔ **WHAT WAS WRONG, AND IT IS WORTH KNOWING WHICH.**
+· **"a 17px that is off every scale" — NO 17px EXISTS IN SOURCE.** `app/globals.css`
+  line 1013 explains it: `.stat-value-compact` *rendered* at 17px until v2.203.0 moved
+  it to `--text-md` (18px). The reviewer measured a computed value from a release that
+  had already shipped the fix.
+· **"115 elements at 12px or below"** conflates the smallest TOKEN with a defect. 12px
+  IS `--text-xs`. The real finding underneath was **10px at 23 unnamed sites**, plus
+  11/22/24/26/40 scattered beside it — and 22 and 40 were EXACT duplicates of
+  `--text-xl` and `--text-3xl`, i.e. a token spelled as a literal.
+· **"the native `select` for Protocol sitting beside custom dropdowns everywhere
+  else"** — wrong in words, right in substance. **There is no custom dropdown anywhere
+  in this codebase: all 66 `<select>` are native.** What `.select` does is
+  `appearance: none` plus the house chevron plus a focus ring, so a select without it
+  renders the raw OS control — the difference seen was real, the mechanism named was
+  not. `/topology` and `/devices/[id]/analysis?tab=access-path` carried a
+  **byte-identical copy-pasted `INPUT_STYLE`** disagreeing with `.input` on padding,
+  radius token, background AND font size, and setting no focus style at all. Both
+  converted. ⛔ **30 of 66 selects use the shared class and 36 do not** — that sweep is
+  filed below, not done, because it touches every multi-field form in the product.
+· **"14 breakpoints against 4-5 named" — REFUSED, and the registry is the answer.**
+  The count of NUMBERS is right; the count of DECISIONS is ~12, each keyed on one
+  widget's own content and four of them carrying their measurement in the stylesheet.
+  The two apparent duplicates (1080 twice, 1000 twice) are ONE breakpoint each used by
+  two rules of the same widget. Consolidating would re-break layouts this file records
+  PROBING. `app/globals.css` now carries the full registry plus the one rule that does
+  bind — no width query may name 1024 or 1280, `lib/navLayout.js`'s rail breakpoints.
+  ⛔ **What IS worth knowing and is filed rather than guessed at: the two responsive
+  SYSTEMS disagree** — `.kpi-row` steps at 1320/1100/860/640 and the column chooser at
+  1200/1000/820, sharing not one number.
+
+⛔ **"Arial on 5 elements" WAS ALREADY CLOSED IN v2.244.13** by the form-control font
+reset (`button, input, select, textarea, optgroup { font-family: inherit; }`). What
+remained was four `fontFamily: 'ui-monospace, Consolas, monospace'` literals skipping
+`--font-mono` entirely, so a CVE id rendered in Consolas while every other mono string
+in the product rendered in IBM Plex Mono.
+
+⛔ **TITLE CASE: THE TWO "BLOCKED" ONES WERE NOT BLOCKED, AND ONE OF THEM WAS THE
+DANGEROUS HALF.** This row recorded *"Two title-case headings left: 'Feed Sync' (also a
+settings tab label) and 'Change Your Password' (asserted by a test)"*. 'Feed Sync' is a
+`CardTitle`, not a tab label — `lib/settingsTabs.js` only mentions it in prose. Both
+were asserted by `tests/settingsTabs.test.js`, in OPPOSITE directions: one that the
+string is PRESENT in the Security block, one that it is **ABSENT** from General.
+Renaming the heading alone would have left a negative assertion that can never fail
+again, which is this file's guard-that-cannot-fire pattern reached from the other side.
+Both renamed with their assertions. ⛔ **Six more headings and three chart titles were
+found that this row never listed**, including "Configuration Changes", which is a SMOKE
+MARKER — renamed in `scripts/smoke.js` in the same commit or the production sweep fails.
+
+⛔ **FOUR DEFECTS THIS WORK FOUND THAT THE REVIEW DID NOT.**
+1. **`--radius-lg` was missing from the square-corners block for its whole life**, so
+   one more token was defeated even where no literal was involved. Its one caller is
+   the idle-timeout modal, i.e. the thing that appears unbidden over whatever you were
+   reading. Latent only because there is exactly one caller.
+2. **The login input's border was 1.30:1 against its own fill** (and the field's own
+   0.06 fill is 1.19:1 against the card), so on the one page every user of this product
+   meets, the input had **no perceivable boundary in either direction** — WCAG 1.4.11.
+   `--shell-edge` at 0.45 measures 3.70:1 in the running browser.
+3. **White ink on a `--primary` fill at 2.17:1 in dark theme**, on the job-centre
+   badge, the account avatar (every authenticated page) and the compliance view
+   toggle's active label. `--btn-primary-fg` has existed for exactly this since the
+   SOLID-FILL BUTTON INK block was written.
+4. **Two existing tests pinned SPELLING and failed on correct code.**
+   `tests/buttonContrast.test.js` required the literal `#fff` on `.btn-navy` while its
+   own comment and its own failure message both named `--shell-fg` as the rule;
+   `tests/coverageRegisterView.test.js` carried a hand-typed radius allow-list. Both
+   rewritten to assert the OUTCOME — the ink is resolved in both themes and required to
+   be identical, and the radius allow-list is derived from `:root`.
+
+⛔ **THE GUARD IS `tests/designTokenScale.test.js`** — 12 assertions, 12 mutations
+verified, covering all four scales: every radius token must be flattened by the corners
+switch (from both ends), no literal radius in CSS or JSX, `--text-2xs` is the floor, the
+only literal font-size is the documented `@media print` base, no component font-size
+literal INCLUDING one that equals a token, no `--series-*` may alias a hue the severity
+ramp claims, `StatCard`'s `TEXT_SAFE_VALUE` must cover every series token, every shell
+text token clears 4.5:1 on all three grounds, no raw white as text on an inherited shell
+ground, and `--shell-edge` clears 3:1 against the control fill. ⛔ **Comments are
+stripped before every scan and that is load-bearing** — the comments written FOR this
+change quote the defects they describe, which is the fourth time that trap has appeared
+in this repo.
+
+⛔ **STILL OPEN, FILED RATHER THAN SWEPT:** the 36 `<select>` and the handful of
+hand-rolled field styles that bypass `.input`/`.select`. Two of them carry a RECORDED
+REASON (`ExposureFilters` needs an `<optgroup>` of unassessable firewalls;
+`LogSearchForm` pins a measured 34px control height so its action row squares up), so
+this is a per-file judgement across every multi-field form in the product, not a regex.
 
 ### 89k — ⛔ **CLOSED v2.244.13** (the 404 went in v2.244.6). Two of its four items were NOT defects
 
@@ -2016,8 +2189,8 @@ which is a contract change, when the defect is one presentational cell. Reordere
 | ~~4~~ | ~~**89c**~~ | ✅ **THE SHELL HALF DONE v2.244.10** — and its first implementation was a no-op that passed its own guard, which is the part worth reading. The compliance snapshot read is still open and is a behaviour change, not a presentational one | medium |
 | ~~5~~ | ~~**89h**~~, ~~89k~~ | ✅ **ALL DONE** — 89h and the 404 in v2.244.6/.8, the all-dash rows, the topology opening and the search guidance in v2.244.13. Two of 89k's items were non-defects (the search) or refused with a reason (recent searches, recent paths) | small |
 | ~~6~~ | ~~**89i**~~ | ✅ **ALL FOUR HALVES DONE** — icons + contrast v2.244.9, card headings v2.244.11, `th scope` + tab semantics + `aria-live` v2.244.12. Two of the four were not what the review said: the three named tab strips are NAVIGATION and `role="tab"` on them is refused, and `aria-sort` outside `/devices` has nothing to fix | medium |
-| 7 | **89g** (rest), **89j** (rest) | ⛔ **89g's ruleset bar stays REFUSED and the DISTINCT count it exposed is DONE (v2.244.12)** — the panel now says how many rules carry a problem at all. What remains there is the rule-hygiene stacked bars, the score contribution bar, sparklines and the fleet map's colour attribute. 89j is a sweep wanting the token decisions settled first | medium |
-| 8 | **89d**, **89e** | both need a DECISION before any code — one reverses part of v2.227.0, the other needs a schema column | large |
+| 7 | **89g** (rest) · ⛔ **89j CLOSED v2.244.14** | ⛔ **89g's ruleset bar stays REFUSED and the DISTINCT count it exposed is DONE (v2.244.12)** — the panel now says how many rules carry a problem at all. What remains there is the rule-hygiene stacked bars, the score contribution bar, sparklines and the fleet map's colour attribute. ⛔ **89j is closed**: four token families added, three of its claims measured and found wrong, the breakpoint half REFUSED with a registry. The residual it filed is the 36 `<select>` bypassing the shared class | medium |
+| 8 | ⛔ **89d CLOSED v2.244.14** · **89e** | 89d shipped as "split the two jobs" — the in-page strip became a two-item `?view=` toggle and the sidebar group stayed the navigation, so v2.227.0 was NOT reversed; the Overview's two colliding labels were renamed without moving a key; and Settings is pinned outside the nav scroller, which was measured 248px below the fold with four groups open. ⛔ **89e is the last of the twenty** and still needs the schema column in correction 3 — do not add the control without it | large |
 
 ## Row 88 — `tests/dataDirAcl.test.js` can be satisfied by prose (opened 2026-12-03)
 

@@ -69,7 +69,11 @@ export default function UserMenu({ session }) {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            color: '#fff',
+            // ⛔ --btn-primary-fg, NOT '#fff'. White on the dark theme's
+            // --primary (#22C1D6) is 2.17:1 — the failure globals.css's
+            // SOLID-FILL BUTTON INK block was created for, on the avatar that
+            // renders on every authenticated page.
+            color: 'var(--btn-primary-fg)',
             fontWeight: 700,
             fontSize: 'var(--text-base)',
             flexShrink: 0,

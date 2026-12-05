@@ -192,9 +192,12 @@ export default async function DeviceSnmpPage({ params }) {
       />
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 16 }}>
-        <StatCard label="CPU" value={latest?.cpu_percent !== null && latest?.cpu_percent !== undefined ? `${latest.cpu_percent}%` : '—'} color="var(--red)" />
-        <StatCard label="Memory" value={latest?.memory_percent !== null && latest?.memory_percent !== undefined ? `${latest.memory_percent}%` : '—'} color="var(--blue)" />
-        <StatCard label="Sessions" value={latest?.session_count ?? '—'} color="var(--accent-teal)" />
+        {/* ⛔ --series-*, matching SnmpMetricsCharts' lines below. CPU was
+            var(--red) here too, so the figure itself printed through
+            StatCard's TEXT_SAFE_VALUE as danger ink on a healthy reading. */}
+        <StatCard label="CPU" value={latest?.cpu_percent !== null && latest?.cpu_percent !== undefined ? `${latest.cpu_percent}%` : '—'} color="var(--series-2)" />
+        <StatCard label="Memory" value={latest?.memory_percent !== null && latest?.memory_percent !== undefined ? `${latest.memory_percent}%` : '—'} color="var(--series-1)" />
+        <StatCard label="Sessions" value={latest?.session_count ?? '—'} color="var(--series-3)" />
         <StatCard label="Uptime" value={formatUptime(latest?.uptime_seconds)} color="var(--text-muted)" />
       </div>
       {latest && (

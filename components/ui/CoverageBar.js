@@ -107,7 +107,7 @@ function legendRow(item) {
           ...TONE_STYLE[uncountable ? 'gap' : tone],
           width: DOT_SIZE,
           height: DOT_SIZE,
-          borderRadius: 2,
+          borderRadius: 'var(--radius-bar)',
           border: uncountable || tone === 'gap' ? '1px solid var(--border)' : undefined,
           flex: 'none',
         }}

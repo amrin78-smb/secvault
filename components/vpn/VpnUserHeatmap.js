@@ -76,7 +76,7 @@ const TOP_OPTIONS = [10, 25, 50];
 
 const LABEL = {
   display: 'block',
-  fontSize: 11,
+  fontSize: 'var(--text-xs)',
   fontWeight: 700,
   letterSpacing: '0.06em',
   textTransform: 'uppercase',
@@ -107,7 +107,7 @@ function swatch({ background, backgroundColor, border, opacity }) {
         width: 14,
         height: 14,
         flex: 'none',
-        borderRadius: 3,
+        borderRadius: 'var(--radius-bar)',
         border: border || '1px solid var(--border-light)',
         background: background || 'transparent',
         backgroundColor: backgroundColor || 'transparent',
@@ -157,7 +157,7 @@ function cellVisual(cell, dayMeta) {
     display: 'block',
     width: '100%',
     height: 16,
-    borderRadius: 3,
+    borderRadius: 'var(--radius-bar)',
   };
 
   if (cell.state === 'active') {

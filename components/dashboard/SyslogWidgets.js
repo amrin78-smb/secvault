@@ -41,7 +41,7 @@ function Num({ value, suffix }) {
 
 function Bar({ pct, tone }) {
   return (
-    <div aria-hidden="true" style={{ height: 5, borderRadius: 3, background: 'var(--border)', overflow: 'hidden' }}>
+    <div aria-hidden="true" style={{ height: 5, borderRadius: 'var(--radius-bar)', background: 'var(--border)', overflow: 'hidden' }}>
       <div style={{ width: `${Math.max(0, Math.min(100, pct))}%`, height: '100%', background: tone }} />
     </div>
   );
@@ -98,13 +98,13 @@ export async function TrafficVolumeWidget() {
                 caption says whose traffic this actually covers. */}
             <div style={{ display: 'flex', gap: 18, alignItems: 'baseline', marginBottom: 10 }}>
               <div>
-                <div style={{ fontSize: 22, fontWeight: 700 }}><Num value={total} /></div>
+                <div style={{ fontSize: 'var(--text-xl)', fontWeight: 700 }}><Num value={total} /></div>
                 <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>events</div>
               </div>
               <div>
                 <div
                   style={{
-                    fontSize: 22,
+                    fontSize: 'var(--text-xl)',
                     fontWeight: 700,
                     // Unmeasurable gets the hueless token, never red and never
                     // the reassuring default — the same treatment volumeGb
@@ -127,7 +127,7 @@ export async function TrafficVolumeWidget() {
                 <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>denied / dropped</div>
               </div>
               <div>
-                <div style={{ fontSize: 22, fontWeight: 700 }}>
+                <div style={{ fontSize: 'var(--text-xl)', fontWeight: 700 }}>
                   {volumeGb === null ? <span style={{ color: 'var(--text-muted)' }}>—</span> : volumeGb + ' GB'}
                 </div>
                 <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>volume (measurable)</div>
@@ -154,7 +154,7 @@ export async function TrafficVolumeWidget() {
                     flex: 1,
                     height: r.measured ? `${max > 0 ? Math.max(3, (r.events / max) * 100) : 3}%` : '100%',
                     background: r.measured ? 'var(--accent-teal)' : 'var(--hatch)',
-                    borderRadius: 2,
+                    borderRadius: 'var(--radius-bar)',
                   }}
                 />
               ))}
@@ -348,7 +348,7 @@ export async function ThreatActivityWidget() {
           <>
             {/* ⛔ 600, NOT 800 -- 800 names no vendored face. See the ⛔ beside
                 the eventsPerSec figure below for the measurement. */}
-            <div style={{ fontSize: 26, fontWeight: 600, color: total > 0 ? 'var(--red)' : 'var(--text-primary)' }}>
+            <div style={{ fontSize: 'var(--text-xl)', fontWeight: 600, color: total > 0 ? 'var(--red)' : 'var(--text-primary)' }}>
               <Num value={total} />
             </div>
             <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginBottom: 8 }}>
@@ -398,11 +398,11 @@ export async function IngestHealthWidget() {
                     what .stat-value/.stat-value-compact were moved to in
                     v2.200.0 for this reason, and it is now the one weight every
                     headline figure in the product uses. */}
-                <div style={{ fontSize: 24, fontWeight: 600 }}><Num value={h.eventsPerSec} /></div>
+                <div style={{ fontSize: 'var(--text-xl)', fontWeight: 600 }}><Num value={h.eventsPerSec} /></div>
                 <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>events/sec</div>
               </div>
               <div>
-                <div style={{ fontSize: 24, fontWeight: 600, color: dropTone }}><Num value={h.dropped} /></div>
+                <div style={{ fontSize: 'var(--text-xl)', fontWeight: 600, color: dropTone }}><Num value={h.dropped} /></div>
                 <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>dropped</div>
               </div>
             </div>

@@ -82,7 +82,10 @@ const KPI_GRID = {
 };
 
 const MONO = {
-  fontFamily: 'var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)',
+  // ⛔ No fallback list: --font-mono is defined unconditionally in :root and
+  // already carries its own stack. A second stack here reads as though the
+  // token might be absent, and it is the only mono site in the repo that does.
+  fontFamily: 'var(--font-mono)',
   fontSize: 'var(--text-sm)',
 };
 
@@ -203,7 +206,7 @@ function exposureProportionBar(totals) {
               style={{
                 width: 10,
                 height: 10,
-                borderRadius: 2,
+                borderRadius: 'var(--radius-bar)',
                 border: '1px solid var(--border)',
                 background: s.bg,
                 display: 'inline-block',

@@ -218,7 +218,22 @@ export default function Sidebar({ version, capabilities }) {
         id="sv-primary-nav"
         className={`sv-sidebar${collapsed ? ' collapsed' : ''}`}
       >
+        {/* ⛔ THE SCROLLER IS AN INNER ELEMENT AND SETTINGS SITS OUTSIDE IT
+            (v2.244.14, roadmap 89d). `.sv-nav` used to be the scroller AND hold
+            Settings as its last child, pinned with `margin-top: auto` — which
+            works only while the groups FIT. Open three of the seven and the
+            content overflows, the auto margin collapses, and Settings is at the
+            bottom of the SCROLLED content rather than the sidebar: the review
+            reported exactly that ("with three groups open the sidebar itself
+            scrolls past Settings"), and it needs no unusual state, just three
+            disclosures on a 900px screen.
+            ⛔ Settings stays INSIDE the <nav> landmark — it is a destination,
+            and moving it out to pin it would drop it out of the primary
+            navigation for anyone listing landmarks. The element that scrolls
+            and the element that is pinned are now different, which is the only
+            way to have both. */}
         <nav className="sv-nav" aria-label="Primary">
+          <div className="sv-nav-scroll">
           {NAV_SECTIONS.map((section) => {
             const active = sectionIsActive(pathname, section);
 
@@ -294,6 +309,7 @@ export default function Sidebar({ version, capabilities }) {
               </div>
             );
           })}
+          </div>
 
           <div className="sv-nav-group sv-nav-group-pinned">
             <NavLink item={SETTINGS_ITEM} active={settingsActive} showLabels={showLabels} />

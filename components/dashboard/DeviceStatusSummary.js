@@ -57,7 +57,7 @@ export default async function DeviceStatusSummary() {
     <Card>
       <div className="card-body-compact">
         <CardTitle compact>Device connectivity</CardTitle>
-        <div style={{ marginTop: 2, marginBottom: 8, fontSize: 10, color: 'var(--text-muted)' }}>
+        <div style={{ marginTop: 2, marginBottom: 8, fontSize: 'var(--text-2xs)', color: 'var(--text-muted)' }}>
           Last connectivity test, not real-time monitoring.
         </div>
 
@@ -71,7 +71,7 @@ export default async function DeviceStatusSummary() {
               <StatCard label="Never Tested" value={summary.never_tested} color="var(--text-muted)" compact />
             </div>
             {summary.oldest_collected_at && (
-              <div style={{ marginTop: 8, fontSize: 10, color: 'var(--text-muted)' }}>
+              <div style={{ marginTop: 8, fontSize: 'var(--text-2xs)', color: 'var(--text-muted)' }}>
                 Longest since last collect: {timeAgo(summary.oldest_collected_at)}
               </div>
             )}

@@ -61,7 +61,7 @@ export default function ZoneClassificationBanner({ standards, deviceId }) {
           width: 14,
           height: 8,
           flex: 'none',
-          borderRadius: 3,
+          borderRadius: 'var(--radius-bar)',
           border: '1px solid var(--border)',
           background: 'var(--hatch)',
           backgroundColor: 'var(--surface-subtle)',

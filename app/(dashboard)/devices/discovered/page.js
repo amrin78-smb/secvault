@@ -34,7 +34,7 @@ const CELL = {
 const TH = {
   textAlign: 'left',
   padding: 'var(--row-pad-y) var(--row-pad-x)',
-  fontSize: 10,
+  fontSize: 'var(--text-2xs)',
   letterSpacing: '0.07em',
   textTransform: 'uppercase',
   color: 'var(--text-muted)',
@@ -43,7 +43,7 @@ const TH = {
 };
 
 const MONO = {
-  fontFamily: 'ui-monospace, Consolas, monospace',
+  fontFamily: 'var(--font-mono)',
   fontSize: 'var(--text-sm)',
 };
 

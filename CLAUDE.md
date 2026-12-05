@@ -1890,7 +1890,8 @@ is named on screen**, never dropped.
 ⛔ **IT IS NOT IN THE SIDEBAR, AND THE NAV MODEL DECIDED THAT RATHER THAN TASTE.** A second
 top-level leaf under `/compliance/...` makes `isActive` match BOTH entries by prefix, so two
 sections light at once — caught by `tests/navigation.test.js` on the first run. It is reached
-from the `ComplianceTabs` strip exactly as "Compare firewalls" is. **When fleet-wide
+from the sidebar's Compliance group (it was the `ComplianceTabs` strip until v2.244.14 —
+see ONE DESTINATION, ONE NAVIGATION below). **When fleet-wide
 Exceptions becomes a route, promote Compliance from a leaf to a group over Dashboard /
 Controls / Exceptions in the SAME commit** — the refusal recorded in `lib/navRegistry.js` was
 written when four of six candidate children were not routes, and stops applying the moment
@@ -5351,7 +5352,7 @@ mismatch. Match `/<th\b/g` (which does not match `<thead`), and tolerate attribu
 between `<th` and whatever you are asserting.
 
 ⛔ **`role="tab"` IS FOR AN IN-PAGE PANEL, AND THIS PRODUCT'S TAB STRIPS ARE MOSTLY
-NAVIGATION — DO NOT "FIX" THEM.** `TabRows`, `ComplianceTabs` and `IntentTabs` are
+NAVIGATION — DO NOT "FIX" THEM.** `TabRows`, `ComplianceViewToggle` and `IntentTabs` are
 `<Link>`s: each tab is a URL. `role="tab"` there promises a `tabpanel` in the same
 document when the page actually navigates, overrides the link role so assistive tech stops
 announcing "link", and under arrow-key activation would fire a page load per keypress.
@@ -5378,6 +5379,119 @@ column header, and it has carried `aria-sort` since v2.219.0. Everything else so
 labelled `<select>`, which already announces it. Marking the matching column would need a
 sort-key → column mapping, and a wrong one announces a sort the table is not in — worse
 than silence.
+
+### ⛔ FOUR TOKEN SCALES, AND A LITERAL OPTS OUT OF A SWITCH (v2.244.14)
+
+Roadmap 89j. `tests/designTokenScale.test.js` is the guard — 12 assertions, all
+mutation-verified.
+
+⛔ **A HARDCODED VALUE DOES NOT JUST LOOK DIFFERENT, IT LEAVES A SWITCH.** This file
+already records it for a table cell (`padding: 12px 16px` opts out of density) and for
+a hex (opts out of the palette). The same is true of a radius: `--radius`,
+`--radius-sm`, `--radius-pill`, `--radius-lg` and `--radius-bar` all flatten to 0 under
+`[data-corners="square"]` and a literal never does. ~45 small graphics hardcoded
+1/2/3/4px, so the corners switch was silently defeated on every one. ⛔ **`--radius-bar`
+(3px) is the named step for a 4-10px tall graphic** — a progress track, a legend swatch,
+a heatmap cell. `--radius-sm` (6px) is the wrong answer, not a stricter one: 6px on a
+4px-tall track renders as a full pill, so the track would change SHAPE to gain a token.
+⛔ **`--radius-lg` was outside that switch for its whole life** and nobody noticed
+because it has exactly one caller. The test asserts the two sets are EQUAL, from both
+ends, which is the only form that catches a token nobody thought about.
+
+⛔ **`--text-2xs` (10px) IS THE FLOOR OF THE TYPE SCALE AND NOTHING MAY BE SMALLER.** It
+was an unnamed step at 23 sites. Naming it was the smaller of the two fixes: raising
+them to `--text-xs` would make `.stat-sub-compact` byte-identical to `.stat-label`,
+which is the EXACT pair v2.203.0 records the production minifier MERGING the last time
+those two converged. ⛔ **The only literal font-size in the product is the `@media print`
+base**, which is off the ramp on purpose — the ramp is a SCREEN ramp (v2.203.0 raised
+`--text-base` for on-screen readability) and a printed document's constraint is
+pagination. ⛔ The test fails a component literal **including one that equals a token**:
+22 and 40 were exact duplicates of `--text-xl` and `--text-3xl`, which is the drift that
+is hardest to see because it renders correctly.
+
+⛔ **SERIES COLOUR IS A SEPARATE AXIS FROM SEVERITY, AND A COMMENT IS NOT A FIX.** The
+device page drew CPU in `var(--red)` under a source comment reading *"--red/--blue here
+are SERIES colours, not severity"*. The comment was TRUE and reached nobody: a reader
+meets a healthy CPU at 7.9% in the hue this palette reserves for danger and reads
+danger. `--series-1/2/3` alias `--blue`/`--purple`/`--teal`, and the **membership rule is
+that a series token may only alias a hue with NO `--sev-*` alias**. ⛔ There is no
+`--series-4`: `--teal` already sits within a hair of `--primary`, so a fourth series
+needs a new colour picked and measured, not a fifth alias. ⛔ **A raw series hue as TEXT
+must go through `StatCard`'s `TEXT_SAFE_VALUE`** — those four tiles pass `color`, so the
+FIGURE printed in danger ink too, and that map has already been caught with a hole in it
+once (`--sev-low`, v2.200.0).
+
+⛔ **THE ON-DARK TEXT FAMILY IS THREE STEPS AND 0.5 IS A MEASURED FLOOR.**
+`--shell-fg` / `--shell-fg-dim` (0.72) / `--shell-fg-muted` (0.5). Fourteen distinct
+white alphas had accumulated across 19 `color:` declarations on the non-flipping
+grounds, and **EIGHT were text under WCAG 1.4.3**: every alpha below 0.5 fails 4.5:1 on
+`--navy` in both themes AND on the login card, and the login placeholder at 0.3 was
+2.60:1 — under even the 3:1 graphic floor. ⛔ **There is deliberately NO fainter token**,
+because a token that cannot be used for text is a trap, and this file's own precedent
+proves the point: `.login-chrome-bottom` records being "lifted from 0.32, which was not
+legible", and it was lifted to 0.44, which still fails. ⛔ **The hierarchy survives the
+collapse** — `.sv-nav-group` was "brighter than a leaf link (0.5) because this is the
+heading layer", and group→dim / leaf→muted keeps that gap and widens it.
+
+⛔ **`--shell-edge` (0.45) IS A CONTROL BOUNDARY, NOT A TEXT COLOUR.** The login input's
+border was 1.30:1 against its own fill and 1.55:1 against the card, and the fill cannot
+carry the boundary either (1.19:1) — so on the one page every user meets, the field had
+no perceivable edge in either direction. ⛔ It is for CONTROLS only: a decorative rule or
+a hover wash is not a UI component and 1.4.11 does not reach it, so the ~30 surface
+alphas in that file are deliberately NOT swept onto it.
+
+⛔ **THE BREAKPOINTS WERE REFUSED, AND THE REGISTRY IS IN `app/globals.css`.** 14
+distinct numbers are ~12 per-widget DECISIONS, four carrying their measurement in the
+stylesheet; the apparent duplicates are one breakpoint used by two rules of one widget.
+Consolidating would re-break layouts this file records probing. ⛔ The one rule that
+binds: **no width query may name 1024 or 1280** — `lib/navLayout.js`'s rail breakpoints,
+stamped as `html[data-nav]`, which a `@media` would fork into a third language that also
+measures the viewport differently by a scrollbar.
+
+⛔ **ALL 66 `<select>` IN THIS CODEBASE ARE NATIVE; THERE IS NO CUSTOM DROPDOWN.** What
+`.select` does is `appearance: none` plus the house chevron plus a focus ring, so a
+select without it renders the raw OS control. 30 of 66 carry the class. `/topology` and
+`/devices/[id]/analysis?tab=access-path` carried a byte-identical copy-pasted
+`INPUT_STYLE` disagreeing with `.input` on padding, radius token, background and font
+size, and setting no focus style — both converted. The other 36 are a filed per-file
+judgement, because two of them have RECORDED REASONS.
+
+### ⛔ ONE DESTINATION, ONE NAVIGATION (v2.244.14)
+
+Roadmap 89d. `tests/navigationOverlap.test.js` is the guard — 9 assertions, 9 mutations.
+
+⛔ **A ROUTE MAY APPEAR IN EXACTLY ONE NAVIGATION.** On `/compliance/controls` the
+sidebar lit Compliance → **Controls** and the page's own strip lit **Controls** as well:
+two controls for one route, each claiming to be the thing that got you there. The strip
+is now a two-item VIEW TOGGLE over the `?view=` renderings of `/compliance` alone
+(`ComplianceViewToggle`), and the sidebar group is the navigation. ⛔ **The other
+direction was refused**: collapsing the group back to a leaf reverses v2.227.0, which
+promoted it precisely BECAUSE all three children became real routes.
+
+⛔ **NOTHING IN THIS REPO COULD SEE THE COLLISION, WHICH IS WHY IT NEEDED A TEST RATHER
+THAN A FIX.** `tests/navigation.test.js` knows the sidebar, `tests/dashboardTabs.test.js`
+knows the tab model, and neither knows the other exists — so a shared LABEL was invisible
+to both by construction and accumulated through three restructures.
+
+⛔ **A LABEL MAY NOT EQUAL, OR END IN THE SAME NOUN AS, A SIDEBAR DESTINATION.** The
+Overview's `Rules` and `Fleet Health` became `Ruleset` and `Fleet`; the KEYS did not
+move, because `lib/dashboardTabs.js`'s own contract is that a key is a URL value.
+⛔ **A GROUP HEADER IS EXCLUDED FROM THAT RULE ON PURPOSE** — it navigates nowhere, so
+it is a CATEGORY, and a dashboard section named after its domain is not two routes
+competing. ⛔ The final-noun rule is why `Fleet health` and `Device health` were both
+rejected: the first ends like `Lifecycle & health`, the second like `Data health`, which
+is about SecVault's COLLECTION rather than the firewalls.
+
+⛔ **"PINNED" MEANS OUTSIDE THE ELEMENT THAT SCROLLS.** `.sv-nav` was both the scroller
+and Settings' parent, held down by `margin-top: auto` — and an auto margin has no slack
+once its box overflows. Measured: four groups open at 1440x900 put Settings **248px
+below the fold**, and at rail width 21 flat rows overflow a 760px window by 135px with no
+group open at all. The scroller is now an inner `.sv-nav-scroll`; Settings stays inside
+the `<nav>` landmark because it is a destination. ⛔ **That fix then broke its own
+neighbour**: `.sv-nav-group + .sv-nav-group-pinned` stopped matching, because the pinned
+row is no longer a `.sv-nav-group`'s sibling. Second time one rule has been broken by a
+selector describing a DOM shape that moved, and it was caught by LOOKING at the rendered
+sidebar, not by reading the file.
 
 ### ⛔ THE RAMP ON `color:` IS ALWAYS TEXT, AND 24 SITES FAILED 1.4.3 (v2.228.7)
 
@@ -6259,17 +6373,23 @@ palette that answers "no results" to the product’s own former vocabulary is wo
 ### Tokens (`app/globals.css` is authoritative)
 
 Brand `--primary`/`--primary-dark`/`--primary-light`/`--focus-ring`/`--accent-teal` · shell
-`--navy*`, `--shell-fg*` · surfaces `--bg-primary`/`--bg-card`/`--surface-subtle`/`--border`/
+`--navy*`, `--shell-fg`/`--shell-fg-dim`(0.72)/`--shell-fg-muted`(0.5, the measured
+FLOOR — nothing fainter clears 4.5:1 on any shell ground)/`--shell-fg-ok`/`--shell-fg-bad`,
+plus `--shell-edge` for a CONTROL's boundary · surfaces `--bg-primary`/`--bg-card`/`--surface-subtle`/`--border`/
 `--border-light` · text `--text-primary`/`--text-secondary`/`--text-muted` · status
 `--red`/`--orange`/`--yellow`/`--green`/`--blue`/`--purple`/`--teal` with semantic aliases
 `--sev-crit`/`--sev-high`/`--sev-med`/`--sev-low`/`--sev-ok` (prefer the aliases in new code) ·
-unmeasured `--unmeasured`/`--hatch` · **sticky table heading `--table-head-bg`, OPAQUE in
+**series `--series-1`/`-2`/`-3`, which may only alias a hue with NO `--sev-*` alias —
+a chart of CPU against Memory has no severity in it** · unmeasured `--unmeasured`/`--hatch` · **sticky table heading `--table-head-bg`, OPAQUE in
 both themes** (a `position: sticky` th paints over the rows scrolling beneath it, and the plain `th`
 ground is `rgba(255,255,255,0.03)` in dark — never alias this onto `--surface-subtle`, which is
 also rgba there; `tests/stickyHeaderOpaque.test.js`, and the incident in `gotchas.md`) · tints
 `--tint-{info,success,warn,danger,purple,teal,orange}`
-and `-fg` · **space `--s1`(4px) … `--s9`(96px)** · radius `--radius-sm`/`--radius`/`--radius-lg`/
-`--radius-pill` · type `--text-xs` … `--text-3xl`, `--font-sans`, `--font-mono`.
+and `-fg` · **space `--s1`(4px) … `--s9`(96px)** · radius `--radius-bar`/`--radius-sm`/
+`--radius`/`--radius-lg`/`--radius-pill` — ⛔ **ALL FIVE flatten to 0 under
+`[data-corners="square"]`, and `--radius-bar` (3px) is the step for a 4-10px tall
+graphic; a literal leaves the switch** · type `--text-2xs`(10px, the FLOOR) … `--text-3xl`,
+`--font-sans`, `--font-mono`.
 
 Density adds `--row-pad-y` / `--row-pad-x` / `--row-font`.
 

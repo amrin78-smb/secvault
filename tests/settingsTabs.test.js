@@ -111,7 +111,7 @@ describe('⛔ an ungated tab may not reach a server-wide control', () => {
     assert.equal(groupForSettingsTab('feeds'), 'administration');
     // And it is no longer inside the general block.
     const general = PAGE.slice(PAGE.indexOf("effectiveTab === 'general'"));
-    assert.equal(/Feed Sync/.test(general.slice(0, 400)), false);
+    assert.equal(/Feed sync/.test(general.slice(0, 400)), false);
   });
 
   it('⛔ THE SESSION TIMEOUT DELIBERATELY STAYED PERSONAL, and this pins the reason', () => {
@@ -133,7 +133,7 @@ describe('⛔ an ungated tab may not reach a server-wide control', () => {
 
   it('⛔ your password and your second factor are in ONE place now', () => {
     assert.match(securityBlock(), /<SecurityPanel \/>/);
-    assert.match(securityBlock(), /Change Your Password/);
+    assert.match(securityBlock(), /Change your password/);
   });
 });
 

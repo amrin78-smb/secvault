@@ -202,6 +202,56 @@ optgroup {
      white on #22C1D6 is 2.17:1, near-black is 8.19:1. */
   --shell-fg-muted:   rgba(255, 255, 255, 0.5);
   --shell-accent-fg:  #0E1622;
+  /* ⛔ THE SHELL'S TEXT SCALE IS THREE STEPS AND 0.5 IS ITS FLOOR (completed
+     v2.244.14, roadmap 89j). The review counted 19 distinct text colours on one
+     device page; on the non-flipping grounds it was FOURTEEN distinct white
+     alphas across 19 `color:` declarations — 0.3 / .38 / .4 / .42 / .44 / .45 /
+     .5 / .58 / .6 / .62 / .7 / .72 / .74 / .92 — i.e. a secondary text scale
+     invented one rule at a time beside the family this comment block already
+     defines. v2.244.9 converted two of them and the other twelve stayed.
+     ⛔ EIGHT OF THE NINETEEN SITES WERE TEXT UNDER WCAG 1.4.3, AND THAT IS WHY
+     THE FLOOR IS A MEASUREMENT RATHER THAN A PREFERENCE. White-at-alpha
+     composited on the three real grounds (--navy light #101826, --navy dark
+     #0E1622, and the login card's sampled #17313D, which is the worst of the
+     three):
+
+         alpha   navy-light   navy-dark   login-card
+          0.30      2.69 XX     2.69 XX     2.60 XX   <- fails even 1.4.11's 3:1
+          0.38      3.57  *     3.59  *     3.28  *
+          0.40      3.80  *     3.80  *     3.47  *
+          0.42      4.06  *     4.08  *     3.70  *
+          0.44      4.35  *     4.37  *     3.91  *
+          0.45      4.49  *     4.50  *     4.02  *
+          0.50      5.27 ok     5.30 ok     4.59 ok   <- the floor
+          0.72      9.56 ok     9.75 ok     7.79 ok
+          1.00     17.79 ok    18.16 ok    13.61 ok
+
+     Every alpha below 0.5 fails 4.5:1 on EVERY ground, so there is deliberately
+     no fourth, fainter token: a token that cannot be used for text is a trap,
+     and this file already carries the precedent — .login-chrome-bottom's own
+     comment records being "lifted from 0.32, which was not legible on this
+     ground", and it was lifted to 0.44, which still fails.
+     ⛔ THE HIERARCHY SURVIVES THE COLLAPSE, which is the thing to check when
+     folding fourteen values onto three. .sv-nav-group's comment says it is
+     "brighter than a leaf link (0.5) because this is the heading layer"; group
+     0.62 -> dim and leaf 0.5 -> muted keeps that gap and widens it. The
+     sidebar's icon CHIP was 0.45, i.e. DIMMER than the label beside it, on the
+     glyph that is the only content at rail width — it joins the floor. */
+  --shell-fg-dim:     rgba(255, 255, 255, 0.72);
+  /* ⛔ THE PERCEIVABLE BOUNDARY OF A CONTROL ON A NON-FLIPPING DARK GROUND, AND
+     THE LOGIN FORM DID NOT HAVE ONE. .login-input's border was
+     rgba(255,255,255,0.14): measured 1.30:1 against the field's own 0.06 fill
+     and 1.55:1 against the card, where WCAG 1.4.11 asks 3:1 for the visual
+     boundary of a UI component. The fill cannot carry it either — 0.06 white on
+     #17313D is 1.19:1 against the card — so on the one page every user meets,
+     the input had no perceivable edge in either direction. 0.45 is the first
+     step clearing 3:1 against the fill (3.36:1) and clears it against the card
+     too (4.02:1). ⛔ It is for CONTROL boundaries only. A decorative rule or a
+     hover wash is not a UI component and 1.4.11 does not reach it, so the
+     surface alphas in this file are deliberately NOT swept onto this token —
+     doing so would raise ~30 washes to satisfy a rule that does not apply to
+     them. ⛔ Focus still outranks it: --shell-focus-ring is 0.75. */
+  --shell-edge:       rgba(255, 255, 255, 0.45);
   /* ⛔ THE FOCUS RING FOR ANY NON-FLIPPING DARK SURFACE — the shell and the
      login card. --focus-ring itself FLIPS (rgba teal 0.22 light / 0.34 dark)
      because it is picked for a light card, and the login card is DARK in both
@@ -243,6 +293,18 @@ optgroup {
      which use 50% directly) sit outside the switch; squaring those looks like
      a rendering bug rather than a style. */
   --radius-pill:    999px;
+  /* ⛔ THE RADIUS FOR A 4-10px TALL GRAPHIC — progress tracks and fills, legend
+     swatches, heatmap cells, sparkline bar caps (added v2.244.14, roadmap 89j).
+     ~45 sites spelled this as a bare 1/2/3/4 in component style objects, and the
+     cost was NOT untidiness: --radius, --radius-sm and --radius-pill all flatten
+     to 0 under [data-corners="square"] below and a literal does not, so the
+     corners switch was silently defeated on every one of them — the same failure
+     a hardcoded cell padding produces under the density switch.
+     ⛔ Pushing them to --radius-sm (6px) was the other option and is wrong for
+     the geometry: 6px on a 4px-tall track renders as a full pill, so the track
+     would change shape to gain a token. The step is real; it needed a name and a
+     place in the switch. */
+  --radius-bar:     3px;
   /* ── Table density. Row GEOMETRY only -- see lib/density.js. ──
      comfortable is the default and lives here; [data-density] below
      overrides only these three. A table cell that hardcodes its padding
@@ -323,6 +385,32 @@ optgroup {
   --sev-low:  #64748B;          /* SLATE, not blue — see the header note */
   --sev-ok:   var(--green);
 
+  /* ⛔ SERIES COLOUR IS A SEPARATE AXIS FROM SEVERITY, AND THE DEVICE PAGE WAS
+     DRAWING CPU IN --red (added v2.244.14, roadmap 89j). The source there said
+     so out loud — "--red/--blue here are SERIES colours, not severity" — and a
+     comment does not reach the reader: a healthy CPU at 7.9% printed in the hue
+     this file reserves for danger is read as danger, which is this palette's own
+     first rule ("Red is now reserved for danger and nothing else") broken by the
+     page that states it. Severity answers HOW BAD; a series colour answers
+     WHICH LINE, and a chart of CPU against Memory has no severity in it at all.
+     ⛔ MEMBERSHIP RULE: a series token may only alias a hue with NO --sev-*
+     alias. --blue, --purple and --teal already serve this role de facto (vendor
+     colours on the fleet map, risk categories, the compliance trend's five
+     standards, rule-stats series), so this names what is already true rather
+     than adding hues.
+     ⛔ THERE IS NO --series-4, DELIBERATELY. --teal sits within a hair of
+     --primary (#0A8FA3 against #098294 light, and they are the SAME value in
+     dark), so series-3 is already borrowing the interactive hue; a fourth series
+     needs a genuinely new colour picked and contrast-measured, not a fifth
+     alias onto something that already means something else.
+     ⛔ AS TEXT THEY MUST GO THROUGH components/ui/StatCard.js's
+     TEXT_SAFE_VALUE — these are raw hues and clear 1.4.11's 3:1 for a graphic,
+     not 1.4.3's 4.5:1 for a number. That map has already been caught with a
+     hole in it once (--sev-low, v2.200.0). */
+  --series-1: var(--blue);
+  --series-2: var(--purple);
+  --series-3: var(--teal);
+
   /* ⛔ NOT MEASURED is a first-class state and deliberately has NO HUE.
      A read that failed, a device with no ruleset, a check SecVault cannot
      ask — these are not "zero" and not "pass", and the UI must never colour
@@ -401,6 +489,16 @@ optgroup {
      comment further down). Moving xl would have moved every tile in the
      product; leaving it means the headline figures stay exactly where they
      are while everything beneath them gets legible. */
+  /* ⛔ THE 10px STEP WAS REAL AND UNNAMED, AT 23 CALL SITES (added v2.244.14,
+     roadmap 89j). It is the sub-caption / compact-table-header / uppercase
+     eyebrow size, and it was spelled as a bare `10` in component style objects
+     and in nine rules in this file. Naming it is the smaller of the two
+     available fixes: raising all 23 to --text-xs would make .stat-sub-compact
+     byte-identical to .stat-label, which is the EXACT pair v2.203.0 records the
+     production minifier MERGING the last time those two converged. ⛔ It is the
+     floor of the scale: nothing in this product may be smaller, and a caption
+     that needs to be is a caption that needs to be shorter. */
+  --text-2xs:  10px;
   --text-xs:   12px;
   --text-sm:   14px;
   --text-base: 16px;
@@ -518,7 +616,62 @@ optgroup {
   --radius:         0;
   --radius-sm:      0;
   --radius-pill:    0;
+  --radius-bar:     0;
+  /* ⛔ --radius-lg WAS MISSING FROM THIS BLOCK FOR ITS WHOLE LIFE (fixed
+     v2.244.14). The switch flattened three of the four radius tokens, so a
+     --radius-lg surface stayed rounded at 14px on a page the operator had asked
+     to square — and the one caller is components/layout/IdleTimeout.js, i.e. the
+     modal that appears unbidden over whatever you were reading. Latent rather
+     than loud because there is exactly one caller; a second would have made it
+     obvious. ⛔ Only TRUE circles stay outside the switch (status dots, avatars,
+     which use 50% directly): squaring those reads as a rendering bug. */
+  --radius-lg:      0;
 }
+
+/* ══ THE BREAKPOINT REGISTRY, AND WHY THEY ARE NOT CONSOLIDATED ════════════
+   (written v2.244.14, roadmap 89j)
+
+   The review counted 14 distinct width breakpoints "against 4-5 named" and
+   asked for a scale. ⛔ MEASURED, THAT IS A COUNT OF NUMBERS AND NOT A COUNT OF
+   DECISIONS, and consolidating them would re-break layouts this file records
+   PROBING. Every width query in this repository, with its owner:
+
+     1400 / 820  .dashboard-widget-grid      3 -> 2 -> 1 widget columns
+     1320 / 1100
+       / 860 / 640  .kpi-row[data-cols]      6->3, 4->2, 3->1, 2->1 (v2.220.0)
+     1200 / 1000
+       / 820        [data-col-priority]      table column drop (v2.221.0)
+     1080        .settings-layout + -rail-list  (TWO blocks, ONE breakpoint)
+     1000        .rpt-workspace + .rpt-rail     (TWO blocks, ONE breakpoint)
+      900        .ov-band (min-width)        the Overview band, PROBED at nine
+                                             widths — see its own ⛔
+      900        .dh-pill                    drops its second word
+      900        .login-*                    hides the pitch panel
+      700        .answer-header              stacks
+      640        .sv-wordmark                hides
+      540        .hdr-search                 hides
+      480        .jobc-panel                 goes full-bleed
+
+   ⛔ SO THE 14 NUMBERS ARE ~12 DECISIONS, each keyed on ONE widget's own
+   content, and four of them are measured values with the measurement written
+   beside them. The two apparent duplicates (1080 twice, 1000 twice) are one
+   breakpoint each, used by two rules of the same widget, which is correct.
+
+   ⛔ WHAT IS ACTUALLY WRONG IS THAT THE TWO *SYSTEMS* DISAGREE: .kpi-row steps
+   at 1320/1100/860/640 and the column chooser at 1200/1000/820, and they share
+   not one number. That is worth knowing and is NOT worth re-tuning blind —
+   each set was picked against its own content, so moving either means
+   re-probing the running page. Filed rather than guessed at.
+
+   ⛔ THE RULE THAT DOES BIND: NO WIDTH QUERY MAY NAME 1024 OR 1280. Those are
+   lib/navLayout.js's rail breakpoints, they are stamped as html[data-nav], and
+   a @media here would be a third copy of the number in a third language AND
+   would measure the viewport differently from the innerWidth the script reads
+   (they disagree by a scrollbar), putting one boundary in two places a few
+   pixels apart. tests/navLayout.test.js enforces it; this registry is the
+   reason a new widget should pick a NEIGHBOUR from the list above rather than
+   invent a 13th number. ══════════════════════════════════════════════════ */
+
 
 /* ⛔ THE DARK THEME IS SCOPED TO @media screen, and that is load-bearing.
 
@@ -649,7 +802,7 @@ html, body {
 /* ── Scrollbar ─────────────────────────────────────────────── */
 ::-webkit-scrollbar { width: 5px; height: 5px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: var(--border); border-radius: 10px; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: var(--radius); }
 ::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
 
 /* ── Tables ────────────────────────────────────────────────── */
@@ -1112,7 +1265,7 @@ tbody tr:hover td { background: var(--bg-primary); }
   margin-top: var(--s1);
 }
 .stat-label-compact { font-size: var(--text-xs); font-weight: 500; color: var(--text-secondary); margin-top: 2px; }
-.stat-sub-compact   { font-size: 10px; color: var(--text-muted); margin-top: 1px; }
+.stat-sub-compact   { font-size: var(--text-2xs); color: var(--text-muted); margin-top: 1px; }
 
 .card-header-compact {
   padding: 8px 12px;
@@ -1139,7 +1292,7 @@ tbody tr:hover td { background: var(--bg-primary); }
    so every other table in the app is unaffected) -- used only by the main
    Dashboard's Recent Activity widget, which needs to show more rows without
    scrolling. */
-.dashboard-compact-table th { padding: 6px 10px; font-size: 10px; }
+.dashboard-compact-table th { padding: 6px 10px; font-size: var(--text-2xs); }
 .dashboard-compact-table td { padding: 6px 10px; font-size: var(--text-xs); }
 
 /* Main Dashboard's widget grid -- fixed 3-per-row on desktop, not
@@ -1250,14 +1403,14 @@ tbody tr:hover td { background: var(--bg-primary); }
   font-size: var(--text-xs);
   /* Lifted from 0.32, which was not legible on this ground. It is a quiet
      element, not an invisible one. */
-  color: rgba(255,255,255,0.44);
+  color: var(--shell-fg-muted);
   letter-spacing: 0.04em;
 }
 .login-eyebrow {
   font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.18em;
-  color: rgba(255,255,255,0.42);
+  color: var(--shell-fg-muted);
   margin-top: 3px;
 }
 
@@ -1297,15 +1450,19 @@ tbody tr:hover td { background: var(--bg-primary); }
 .login-rule {
   width: 52px;
   height: 3px;
-  /* intentional: a 3px decorative sliver — a token radius would swallow it */
-  border-radius: 2px;
+  /* ⛔ --radius-bar (v2.244.14). The comment here used to read "a token radius
+     would swallow it", which was TRUE of the only tokens that existed then
+     (6/10/14px) and is the reason the literal was defensible. --radius-bar is
+     3px, which gives a 3px-tall sliver semicircular ends rather than swallowing
+     it — and it flattens with the corners switch, which a literal never did. */
+  border-radius: var(--radius-bar);
   background: var(--primary);
   margin-bottom: var(--s4);
 }
 .login-lede {
   font-size: var(--text-md);
   line-height: 1.6;
-  color: rgba(255,255,255,0.58);
+  color: var(--shell-fg-dim);
   margin: 0 0 var(--s6);
   max-width: 42ch;
 }
@@ -1316,7 +1473,7 @@ tbody tr:hover td { background: var(--bg-primary); }
   gap: var(--s3);
   font-size: var(--text-base);
   line-height: 1.45;
-  color: rgba(255,255,255,0.74);
+  color: var(--shell-fg-dim);
 }
 /* ⛔ --shell-accent: these ticks sit on the login page's own dark ground in
    both themes -- see .login-card's border-top above. */
@@ -1349,7 +1506,7 @@ tbody tr:hover td { background: var(--bg-primary); }
 }
 .login-card-sub {
   font-size: var(--text-base);
-  color: rgba(255,255,255,0.5);
+  color: var(--shell-fg-muted);
   margin: 0 0 var(--s5);
 }
 
@@ -1375,14 +1532,14 @@ tbody tr:hover td { background: var(--bg-primary); }
 .login-field label {
   font-size: var(--text-sm);
   font-weight: 600;
-  color: rgba(255,255,255,0.72);
+  color: var(--shell-fg-dim);
 }
-.login-field label .login-hint { font-weight: 400; color: rgba(255,255,255,0.4); }
+.login-field label .login-hint { font-weight: 400; color: var(--shell-fg-muted); }
 .login-input {
   width: 100%;
   box-sizing: border-box;
   background: rgba(255,255,255,0.06);
-  border: 1px solid rgba(255,255,255,0.14);
+  border: 1px solid var(--shell-edge);
   border-radius: var(--radius-sm);
   padding: 11px 13px;
   color: var(--shell-fg);
@@ -1391,7 +1548,13 @@ tbody tr:hover td { background: var(--bg-primary); }
   outline: none;
   transition: border-color 0.12s, background 0.12s, box-shadow 0.12s;
 }
-.login-input::placeholder { color: rgba(255,255,255,0.3); }
+/* ⛔ THE FLOOR, NOT A FAINTER STEP (v2.244.14). At 0.3 this measured 2.60:1 on
+   the card — under 1.4.11's 3:1, let alone 1.4.3's 4.5:1 — so the hint telling
+   someone what the field wants was the least legible text on the page every
+   user of this product meets. A placeholder is text and the rule applies to it;
+   if it reads as competing with the typed value, the fix is shorter placeholder
+   copy, not a fainter colour. */
+.login-input::placeholder { color: var(--shell-fg-muted); }
 /* ⛔ --shell-accent / --shell-focus-ring, NEVER --primary / --focus-ring. Same
    trap as the SSO button below and the sidebar in v2.201.0: this card is dark
    in BOTH themes and both of those tokens flip. See the ⛔ beside
@@ -1466,7 +1629,7 @@ tbody tr:hover td { background: var(--bg-primary); }
   margin: var(--s4) 0 var(--s3);
   /* Same rule as the button: this sits on the dark card, so it cannot use a
      token that flips with the theme. */
-  color: rgba(255,255,255,0.45);
+  color: var(--shell-fg-muted);
   font-size: var(--text-xs);
 }
 .login-sso-divider::before,
@@ -1484,8 +1647,8 @@ tbody tr:hover td { background: var(--bg-primary); }
   justify-content: center;
   gap: var(--s2);
   background: rgba(255,255,255,0.06);
-  color: rgba(255,255,255,0.92);
-  border: 1px solid rgba(255,255,255,0.22);
+  color: var(--shell-fg);
+  border: 1px solid var(--shell-edge);
   border-radius: var(--radius-sm);
   font-size: var(--text-md);
   font-weight: 600;
@@ -1493,7 +1656,13 @@ tbody tr:hover td { background: var(--bg-primary); }
   cursor: pointer;
   transition: background 0.12s, border-color 0.12s;
 }
-.login-sso:hover:not(:disabled) { background: rgba(255,255,255,0.13); border-color: rgba(255,255,255,0.34); }
+/* ⛔ NO border-color HERE ANY MORE. It brightened 0.22 -> 0.34 on hover, i.e.
+   from 2.00:1 to 2.92:1 against the card — both under 1.4.11's 3:1, so the
+   hover was lifting an invisible edge to a slightly-less-invisible one. With
+   the base on --shell-edge (0.45, 3.36:1 against the fill) the edge is already
+   perceivable at rest and hover is carried by the fill, which is what a hover
+   is for. */
+.login-sso:hover:not(:disabled) { background: rgba(255,255,255,0.13); }
 .login-sso:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--shell-focus-ring); }
 .login-sso:disabled { opacity: 0.6; cursor: default; }
 .login-submit:disabled { opacity: 0.6; cursor: default; }
@@ -1586,7 +1755,7 @@ tbody tr:hover td { background: var(--bg-primary); }
 .btn-secondary { background: var(--bg-card); color: var(--text-secondary); border: 1px solid var(--border); }
 .btn-secondary:hover { background: var(--bg-primary); }
 .btn-secondary:disabled { opacity: 0.5; cursor: not-allowed; }
-.btn-navy { background: var(--navy); color: #fff; border-color: var(--navy); }
+.btn-navy { background: var(--navy); color: var(--shell-fg); border-color: var(--navy); }
 .btn-navy:hover { background: var(--navy-light); }
 .btn-danger { background: var(--tint-danger); color: var(--tint-danger-fg); border: 1px solid var(--red); }
 /* The RESTING state is a tint pair and was always fine. Only this solid --red
@@ -1838,7 +2007,7 @@ select.input {
   cursor: pointer;
   transition: background 0.12s, color 0.12s;
 }
-.segmented button.active { background: var(--navy); color: #fff; }
+.segmented button.active { background: var(--navy); color: var(--shell-fg); }
 .segmented button:not(.active):hover { background: var(--bg-primary); }
 
 /* ── Modal overlay ─────────────────────────────────────────── */
@@ -1942,7 +2111,7 @@ select.input {
       names the product, so truncating it costs nothing. */
 .sv-topbar-subtitle {
   font-size: var(--text-sm);
-  color: rgba(255,255,255,0.6);
+  color: var(--shell-fg-dim);
   letter-spacing: 0.05em;
   font-weight: 500;
   white-space: nowrap;
@@ -2077,7 +2246,7 @@ html[data-nav="drawer"] .um-ident { display: none; }
   border: 1px solid rgba(255,255,255,0.1);
   border-radius: var(--radius);
   cursor: pointer;
-  color: rgba(255,255,255,0.7);
+  color: var(--shell-fg-dim);
   position: relative;
   transition: background 0.15s;
 }
@@ -2090,7 +2259,7 @@ html[data-nav="drawer"] .um-ident { display: none; }
   width: var(--sidebar-width);
   min-width: var(--sidebar-width);
   background: var(--navy);
-  color: #fff;
+  color: var(--shell-fg);
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
@@ -2109,7 +2278,7 @@ html[data-nav="rail"] .sv-sidebar { width: var(--sidebar-width-collapsed); min-w
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: rgba(255,255,255,0.38);
+  color: var(--shell-fg-muted);
   white-space: nowrap;
   overflow: hidden;
 }
@@ -2135,17 +2304,30 @@ html[data-nav="rail"] .sv-sidebar { width: var(--sidebar-width-collapsed); min-w
    the Device Details grid needed, in the other axis.)
    With the tightening below, scrolling should stay rare — this is the floor,
    not the plan. */
+/* ⛔ THE LANDMARK DOES NOT SCROLL; ITS FIRST CHILD DOES (v2.244.14, roadmap
+   89d). `.sv-nav` carried `overflow-y: auto` AND held the pinned Settings row,
+   so `margin-top: auto` on that row only reached the bottom of the sidebar
+   while the groups FIT. Three of the seven open on a 900px screen overflows,
+   and Settings went below the fold — the review's own complaint, reproducible
+   with nothing but three clicks. Splitting the scroller out means `flex: 1`
+   eats the slack and the pinned row is a sibling the scroll never touches. */
 .sv-nav {
-  display: flex; flex-direction: column; gap: 2px; flex: 1;
+  display: flex; flex-direction: column; flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.sv-nav-scroll {
+  display: flex; flex-direction: column; gap: 2px;
+  flex: 1;
   padding: var(--s2) 0 var(--s2);
   min-height: 0;
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: rgba(255,255,255,0.18) transparent;
 }
-.sv-nav::-webkit-scrollbar { width: 6px; }
-.sv-nav::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 3px; }
-.sv-nav::-webkit-scrollbar-track { background: transparent; }
+.sv-nav-scroll::-webkit-scrollbar { width: 6px; }
+.sv-nav-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: var(--radius-bar); }
+.sv-nav-scroll::-webkit-scrollbar-track { background: transparent; }
 /* Rows carry their own hit area; a gap on top of it only cost vertical room. */
 .sv-nav-group { display: flex; flex-direction: column; gap: 0; }
 /* ⛔ This gap is what separates the four questions, so it is TRIMMED, never
@@ -2167,7 +2349,25 @@ html[data-nav="rail"] .sv-sidebar { width: var(--sidebar-width-collapsed); min-w
    the bug lives in the relationship between them. (globals.css's own house
    rule names this: watch the selector specificities, it is easy to write
    classes that cancel each other out.) */
-.sv-nav-group + .sv-nav-group-pinned { margin-top: auto; padding-top: var(--s3); }
+/* ⛔ NO `margin-top: auto`, AND NO `+` COMBINATOR EITHER — the second half was
+   a self-inflicted repeat of the bug recorded directly above, caught by LOOKING
+   at the rendered sidebar rather than by reading the rule. The specificity fix
+   above made `margin-top: auto` apply; it still only worked while the content
+   fitted, because an auto margin has no slack to take once the box overflows.
+   Moving the pinned row out of the scroller fixed that — and silently broke
+   `.sv-nav-group + .sv-nav-group-pinned`, because this element is no longer the
+   SIBLING of a `.sv-nav-group`: it is the sibling of `.sv-nav-scroll`. The
+   padding stopped applying and Settings rendered flush against the last
+   scrolled destination, reading as the final row of whichever group happened to
+   be open. Twice now, in one rule, from a selector that describes a DOM shape
+   that moved.
+   ⛔ The hairline is new and is load-bearing in a way the padding was not: the
+   row above it now SCROLLS UNDER this one, so without an edge the pinned row
+   looks like the bottom of the list instead of a thing standing outside it. */
+.sv-nav-group-pinned {
+  padding: var(--s3) 0 var(--s2);
+  border-top: 1px solid rgba(255,255,255,0.07);
+}
 /* Collapsed: no headings, so a hairline keeps the clusters legible. */
 html[data-nav="wide"] .sv-sidebar.collapsed .sv-nav-group + .sv-nav-group,
 html[data-nav="rail"] .sv-sidebar .sv-nav-group + .sv-nav-group {
@@ -2191,7 +2391,7 @@ html[data-nav="rail"] .sv-sidebar .sv-nav-group + .sv-nav-group-pinned { margin-
   margin: 0 10px;
   padding: var(--s2) 20px;
   border-radius: var(--radius);
-  color: rgba(255,255,255,0.5);
+  color: var(--shell-fg-muted);
   /* ⛔ --text-base, NOT --text-md (changed v2.203.0 with the ramp). md is the
      DOCUMENT size and the widened ramp took it to 18px; a sidebar at 18px is
      larger than the reference design this was modelled on, which sets its nav
@@ -2215,8 +2415,11 @@ html[data-nav="rail"] .sv-sidebar .sv-nav-group + .sv-nav-group-pinned { margin-
    showing you everything. 4px takes the rows to 32px and the whole rail to
    ~623px, which clears a 740px-tall window with room to spare. The chip inside
    is still 24px, so the hit area stays above WCAG 2.5.8's 24x24 floor; only
-   the air around it went. `.sv-nav`'s own overflow-y stays as the safety net
-   for a future eighteenth entry. */
+   the air around it went. `.sv-nav-scroll`'s overflow-y stays as the safety
+   net for a future eighteenth entry — and since v2.244.14 that scroller is an
+   INNER element, so an overflowing rail no longer carries Settings off the
+   bottom with it (this sentence said `.sv-nav`, which is now the non-scrolling
+   landmark around it). */
 html[data-nav="wide"] .sv-sidebar.collapsed .sv-nav a,
 html[data-nav="rail"] .sv-sidebar .sv-nav a { padding: var(--s1) var(--s2); justify-content: center; margin: 0 8px; }
 html[data-nav="wide"] .sv-sidebar.collapsed .sv-nav-text,
@@ -2225,11 +2428,11 @@ html[data-nav="rail"] .sv-sidebar .sv-nav-text { display: none; }
   /* 24 with a 16px glyph inside still leaves 4px of breathing room. */
   width: 24px; height: 24px; border-radius: var(--radius-sm); flex-shrink: 0;
   display: flex; align-items: center; justify-content: center;
-  background: rgba(255,255,255,0.07); color: rgba(255,255,255,0.45);
+  background: rgba(255,255,255,0.07); color: var(--shell-fg-muted);
   transition: all .15s;
 }
 .sv-nav-chip svg { width: 16px; height: 16px; }
-.sv-nav a:hover { background: rgba(255,255,255,0.06); color: #fff; }
+.sv-nav a:hover { background: rgba(255,255,255,0.06); color: var(--shell-fg); }
 /* ⛔ THE ACTIVE ITEM FADES LEFT-TO-RIGHT AND CARRIES A GLOW (v2.201.0).
    It replaced a FLAT --accent-teal-bg wash. Three things make it work:
 
@@ -2255,7 +2458,7 @@ html[data-nav="rail"] .sv-sidebar .sv-nav-text { display: none; }
     var(--shell-accent-soft),
     var(--shell-accent-fade)
   );
-  color: #fff;
+  color: var(--shell-fg);
   /* ⛔ TOKENS, NOT LITERALS. These two were hardcoded rgba(34, 193, 214, ...)
      -- the same hue --shell-accent names, written out by hand in the rule
      whose own ⛔ above says "EVERY COLOUR HERE IS --shell-accent*". Moving
@@ -2285,7 +2488,7 @@ html[data-nav="rail"] .sv-sidebar .sv-nav-text { display: none; }
   content: '';
   position: absolute;
   left: 0; top: 50%; transform: translateY(-50%);
-  width: 3px; height: 20px; border-radius: 0 3px 3px 0;
+  width: 3px; height: 20px; border-radius: 0 var(--radius-bar) var(--radius-bar) 0;
   background: var(--shell-accent);
 }
 .sv-collapse-btn {
@@ -2296,7 +2499,7 @@ html[data-nav="rail"] .sv-sidebar .sv-nav-text { display: none; }
   color: var(--shell-fg-muted); font-size: var(--text-sm); font-weight: 500;
   transition: background 0.15s, color 0.15s;
 }
-.sv-collapse-btn:hover { background: rgba(255,255,255,0.06); color: #fff; }
+.sv-collapse-btn:hover { background: rgba(255,255,255,0.06); color: var(--shell-fg); }
 html[data-nav="wide"] .sv-sidebar.collapsed .sv-collapse-btn,
 html[data-nav="rail"] .sv-sidebar .sv-collapse-btn { justify-content: center; padding: 10px; margin: 4px 8px; width: auto; }
 
@@ -2661,7 +2864,7 @@ html[data-nav="rail"] .sv-sidebar .sv-version { padding: 6px 8px 14px; text-alig
   /* Brighter than a leaf link (0.5) because this is the heading layer — the
      same reasoning as the card-title fix in v2.215.0, where the heading was
      rendering fainter than the body beneath it. */
-  color: rgba(255,255,255,0.62);
+  color: var(--shell-fg-dim);
   font-family: inherit;
   font-size: var(--text-base);
   font-weight: 600;
@@ -2669,7 +2872,7 @@ html[data-nav="rail"] .sv-sidebar .sv-version { padding: 6px 8px 14px; text-alig
   cursor: pointer;
   transition: background 0.12s, color 0.12s;
 }
-.sv-nav-section:hover { background: rgba(255,255,255,0.06); color: #fff; }
+.sv-nav-section:hover { background: rgba(255,255,255,0.06); color: var(--shell-fg); }
 .sv-nav-section .sv-nav-text {
   flex: 1;
   min-width: 0;
@@ -2689,13 +2892,13 @@ html[data-nav="rail"] .sv-sidebar .sv-version { padding: 6px 8px 14px; text-alig
    below is kept in both states so the section still reads as current without
    relying on the bar. (A screen reader is told by `aria-current` on the link,
    never by either of these.) */
-.sv-nav-section[data-active] { color: #fff; }
+.sv-nav-section[data-active] { color: var(--shell-fg); }
 .sv-nav-section[data-active] .sv-nav-chip { color: var(--shell-accent); }
 .sv-nav-group[data-expanded="false"] .sv-nav-section[data-active]::before {
   content: '';
   position: absolute;
   left: 0; top: 50%; transform: translateY(-50%);
-  width: 3px; height: 20px; border-radius: 0 3px 3px 0;
+  width: 3px; height: 20px; border-radius: 0 var(--radius-bar) var(--radius-bar) 0;
   /* --shell-accent, never --primary: this rail is dark in BOTH themes. */
   background: var(--shell-accent);
 }
@@ -2952,6 +3155,12 @@ body[data-readonly="true"] .btn-danger {
     max-width: none;
     margin: 0;
     padding: 0;
+    /* ⛔ OFF THE SCREEN SCALE ON PURPOSE (stated v2.244.14, roadmap 89j). The
+       --text-* ramp is a SCREEN ramp — v2.203.0 raised --text-base to 16px for
+       on-screen readability — and this is the base size of a printed document,
+       where the measured constraint is pagination, not reading distance.
+       Moving it to --text-xs (12px) re-flows every page break in the compliance
+       print view. It is the one deliberate off-ramp font-size in the file. */
     font-size: 11px;
   }
   .print-report section {
@@ -3186,7 +3395,7 @@ tbody tr td { transition: background 0.12s ease; }
      thickening it. Do not raise this without vendoring a mono 600/700 .woff2,
      which is a dependency decision, not a style one. */
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--text-2xs);
   font-weight: 500;
   line-height: 1;
   cursor: pointer;
@@ -3228,13 +3437,16 @@ tbody tr td { transition: background 0.12s ease; }
   font-family: var(--font-mono);
   /* 500: no mono 700 face is vendored (public/fonts/ has mono 400 and 500
      only), so 700 was a browser-synthesised bold. Same fix .ev-close took. */
-  font-size: 10px; font-weight: 500; letter-spacing: .15em; text-transform: uppercase;
+  font-size: var(--text-2xs); font-weight: 500; letter-spacing: .15em; text-transform: uppercase;
   color: var(--evidence);
 }
 .ev-close {
   background: none; border: none; cursor: pointer; padding: 4px 6px;
   /* 500: no mono 700 face is vendored — see .ev-mark above. */
-  font-family: var(--font-mono); font-size: 11px; font-weight: 500;
+  /* ⛔ --text-xs, not --text-2xs: 11px was off the scale and the two named
+     neighbours are 10 and 12. A close control rounds UP — shrinking the glyph
+     on the only way out of the drawer to gain a token is the wrong trade. */
+  font-family: var(--font-mono); font-size: var(--text-xs); font-weight: 500;
   color: var(--text-muted);
 }
 .ev-close:hover { color: var(--text-primary); }
@@ -3251,7 +3463,7 @@ tbody tr td { transition: background 0.12s ease; }
   display: block; margin-bottom: var(--s3);
   font-family: var(--font-mono);
   /* 500: no mono 700 face is vendored — see .ev-kick. */
-  font-size: 10px; font-weight: 500; letter-spacing: .14em; text-transform: uppercase;
+  font-size: var(--text-2xs); font-weight: 500; letter-spacing: .14em; text-transform: uppercase;
   color: var(--text-muted);
 }
 
@@ -3379,7 +3591,7 @@ tbody tr td { transition: background 0.12s ease; }
 }
 .answer-hatch {
   width: 14px; height: 9px; flex: none; margin-top: 4px;
-  border: 1px solid var(--border); border-radius: 3px;
+  border: 1px solid var(--border); border-radius: var(--radius-bar);
   background-image: var(--hatch); background-color: var(--surface-subtle);
 }
 .answer-actions { display: flex; align-items: center; gap: var(--s2); flex: none; }
@@ -4197,8 +4409,11 @@ a.th-sort:focus-visible {
   padding: 0 3px;
   border-radius: var(--radius-pill);
   background: var(--primary);
-  color: #fff;
-  font-size: 10px;
+  /* ⛔ --btn-primary-fg, NOT #fff. White on the dark theme's --primary
+     (#22C1D6) is 2.17:1 — the exact failure the SOLID-FILL BUTTON INK block
+     above was created for, repeated here on a 10px/700 count. */
+  color: var(--btn-primary-fg);
+  font-size: var(--text-2xs);
   font-weight: 700;
   line-height: 15px;
   text-align: center;
@@ -4287,7 +4502,9 @@ a.th-sort:focus-visible {
    fresh this is" is not a severity of the customer's, and amber here would
    rank our own failed read on the same scale as their stale fleet. */
 .dh-pill[data-state="unknown"] {
-  border-color: rgba(255, 255, 255, 0.22);
+  /* ⛔ --shell-edge: this is a LINK, so 1.4.11 asks 3:1 of its boundary, and
+     0.22 measured 2.00:1 on --navy. */
+  border-color: var(--shell-edge);
   background: rgba(255, 255, 255, 0.07);
   color: var(--shell-fg);
 }

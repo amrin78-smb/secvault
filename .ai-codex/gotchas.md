@@ -150,6 +150,25 @@ rule for a SPECIAL CASE of an element a more complex selector already matches, t
 needs to be at least as specific. Grep for other single-class rules that a `+`/`>` sibling
 selector also matches before trusting one.
 
+⛔ **AND IT HAPPENED TO THE SAME RULE AGAIN, FROM THE OTHER DIRECTION (v2.244.14).** The fix above
+is a SIBLING selector, so it encodes a DOM shape — and roadmap 89d moved that shape. Settings was
+pinned with `margin-top: auto` inside `.sv-nav`, which was also the scrolling element, and **an
+auto margin has no slack to take once its box overflows**: four of the seven groups open at
+1440x900 put Settings 248px below the fold (reproduced in the live DOM, old shape against new). The
+fix makes the scroller an inner `.sv-nav-scroll` with the pinned row as its SIBLING — at which
+point `.sv-nav-group + .sv-nav-group-pinned` stopped matching anything, because the pinned row is
+no longer a `.sv-nav-group`'s sibling. The padding silently stopped applying and Settings rendered
+flush against the last scrolled destination.
+
+⛔ **THE LESSON IS NARROWER AND MORE USEFUL THAN "WATCH SPECIFICITY": A COMBINATOR IS AN ASSERTION
+ABOUT THE DOM, AND IT FAILS SILENTLY WHEN THE DOM MOVES.** A single-class rule cannot stop
+matching; `A + B` can, and nothing in CSS reports it. When a JSX change re-parents an element, grep
+the stylesheet for `+`, `>` and `~` naming either side of the move. ⛔ Found by LOOKING at the
+rendered sidebar immediately after the change — not by reading the diff, which was correct in both
+files separately. `tests/navigationOverlap.test.js` now pins the structure from both ends: the CSS
+invariants AND a tag-depth walk of the JSX proving the pinned row is outside the scroller, because
+no CSS rule can say which element CONTAINS which.
+
 ## ⛔ AN INLINE `display` BEATS EVERY SELECTOR — THIRD TIME IN THIS CODEBASE (found 2026-11-03)
 
 `html[data-nav="drawer"] .sv-sync-pill { display: none }` was live, correct, and did nothing: the

@@ -335,22 +335,53 @@ test('.btn-primary and .btn-danger:hover consume the ink tokens, not a literal',
 // a --btn-*-fg token would look like consistency and would break it in light
 // theme only, which is the half a dark-theme-focused fix is least likely to
 // check.
-test('.btn-navy keeps a fixed white ink, because its fill does not flip', () => {
+// ⛔ AND IT ASSERTS THE OUTCOME, NOT THE SPELLING (widened v2.244.14). The first
+// version required the literal `#fff`, so it FAILED ON CORRECT CODE the moment
+// the ink moved to `var(--shell-fg)` — which is the token this test's own
+// comment and its own failure message both name as the rule. The property that
+// matters is that the ink DOES NOT FLIP and clears the floor on both --navy
+// values; a literal is one way to satisfy that and a non-flipping token is
+// another. So the ink is resolved in each theme and required to come out
+// IDENTICAL, which still fails on any --btn-*-fg or --tint-*-fg token (those
+// are re-picked per theme, which is the whole reason they exist) while
+// accepting the shell family that exists for exactly this ground.
+test('.btn-navy ink does not flip, because its fill does not flip', () => {
   const { light, dark } = tokens();
   const m = /^\s*\.btn-navy\s*\{([^}]*)\}/m.exec(CSS);
   assert.ok(m, 'expected a ".btn-navy { ... }" rule');
-  assert.match(
-    m[1],
-    /color:\s*#fff\b/i,
-    '.btn-navy has been given a flipping ink token. --navy is dark in BOTH themes, so ' +
-      'in light theme that resolves to a dark glyph on a dark fill — an invisible label. ' +
-      'This is the --shell-fg rule: a fixed ground takes a fixed foreground.'
+  const decl = /color:\s*([^;]+);/.exec(m[1]);
+  assert.ok(decl, 'expected .btn-navy to declare a color');
+  const ink = decl[1].trim();
+
+  // A literal resolves to itself; a token resolves through the theme it is in.
+  const inkIn = (t, theme) => {
+    const v = /^var\(\s*(--[a-z0-9-]+)\s*\)$/i.exec(ink);
+    if (!v) {
+      assert.match(ink, HEX, `.btn-navy ink "${ink}" is neither a hex nor a single var()`);
+      return rgb(ink).map((n) => n.toString(16).padStart(2, '0')).join('').toUpperCase();
+    }
+    const page = resolve(t, '--bg-primary', '#FFFFFF');
+    const hex = resolve(t, v[1], resolve(t, '--navy', page));
+    assert.ok(hex, `.btn-navy ink ${v[1]} does not resolve in ${theme} theme`);
+    return rgb(hex).map((n) => n.toString(16).padStart(2, '0')).join('').toUpperCase();
+  };
+  assert.equal(
+    inkIn(light, 'light'),
+    inkIn(dark, 'dark'),
+    `.btn-navy ink "${ink}" RESOLVES TO A DIFFERENT COLOUR PER THEME. --navy is dark in ` +
+      'BOTH themes, so a flipping ink is a dark glyph on a dark fill in light theme — an ' +
+      'invisible label. This is the --shell-fg rule: a fixed ground takes a fixed foreground.'
   );
+
   for (const [theme, t] of [['light', light], ['dark', dark]]) {
     const page = resolve(t, '--bg-primary', '#FFFFFF');
+    const resolved = '#' + inkIn(t, theme);
     for (const token of ['--navy', '--navy-light']) {
-      const ratio = contrast('#FFFFFF', resolve(t, token, page));
-      assert.ok(ratio >= AA_TEXT, `white on ${token} is ${ratio.toFixed(2)}:1 in ${theme}`);
+      const ratio = contrast(resolved, resolve(t, token, page));
+      assert.ok(
+        ratio >= AA_TEXT,
+        `.btn-navy ink on ${token} is ${ratio.toFixed(2)}:1 in ${theme} theme (needs ${AA_TEXT})`
+      );
     }
   }
 });
