@@ -1052,6 +1052,20 @@ const REGISTRY = [
   { mod: 'lib/engines/fleetHeadline.js', fn: 'getCveExposure', args: () => [], spec: { object: [] } },
   { mod: 'lib/engines/fleetHeadline.js', fn: 'getFleetHeadline', args: () => [], spec: { object: ['deviceCount', 'securityScore'] } },
   { mod: 'lib/engines/fleetHeadline.js', fn: 'getPreviousHeadline', args: () => [], spec: { nullable: true, object: [] } },
+  // ⛔ THE 30-DAY SPARKLINE HISTORY (roadmap 89g). It SWALLOWS a failed read
+  // into `[]` so a broken query costs the sparklines and not the Overview —
+  // which is exactly the shape this tool exists to catch, and exactly what
+  // nothing else can see. ⛔ `tests/dbcheckRegistry.test.js` did NOT catch the
+  // omission: it asserts every data-layer FILE is covered, and
+  // fleetHeadline.js already was, so a new function inside a covered file slips
+  // through. Worth knowing before trusting that guard for the next one.
+  //
+  // ⛔ NOT `nullable`, DELIBERATELY. The function returns an ARRAY always — []
+  // on failure — so declaring it nullable would make checkShape skip the shape
+  // entirely. An `array` spec with no rowKeys is right: the rows are snapshot
+  // columns, and on a server with no snapshots yet the empty array is reported
+  // as an unverified row shape rather than as a pass.
+  { mod: 'lib/engines/fleetHeadline.js', fn: 'getHeadlineHistory', args: () => [30], spec: { array: true } },
 
   { mod: 'lib/engines/dashboardSnapshot.js', fn: 'computeFleetCveSeverity', args: () => [], spec: { object: [] } },
   { mod: 'lib/engines/dashboardSnapshot.js', fn: 'computeFleetComplianceScores', args: () => [], spec: { object: ['overall', 'byStandard'] } },
