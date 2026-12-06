@@ -1562,3 +1562,75 @@ and is the wrong shape: `indicatorRows.js` already exists as the pure helpers bo
 refactored in this release** — moving it touches `IndicatorTable.js`, which this release otherwise
 does not open, and a release that both adds a page and reshapes the table it links from is two
 changes wearing one version number.
+
+---
+
+## components/work/WorkQueueList.js (v2.244.15, roadmap 89e)
+
+**CLIENT** component. The `/work` band sections, with row selection, the bulk action bar
+and the per-item ownership form. Holds `BANDS`, `Field`, `WorkItem`, `OwnershipMarks`,
+`OwnershipForm` and `BulkBar` — all **moved out of** `WorkQueueBoard.js`, not copied.
+
+⛔ **WHY IT CROSSED THE BOUNDARY AND THE BOARD DID NOT.** Multi-select is inherently
+stateful. Everything that does NOT need state stayed on the server in `WorkQueueBoard.js`:
+the answer sentence, the ownership strip, both incompleteness banners and the methodology
+disclosure. That split matters — the banners ARE this page's honesty layer and must render
+even if hydration never happens, and the page is its own headline, with nothing else to
+read while JS loads.
+
+⛔ **ONLY PLAIN DATA CROSSES.** CLAUDE.md records the v2.120.0 outage: a `builder`
+FUNCTION passed from a server component to a client one, which React refuses to serialise
+— 2,399 tests passed, the build was clean, and `/reports` shipped blank. Items are plain
+objects from the engine, and the band config is declared IN this file rather than handed
+in, so there is nothing to serialise wrongly.
+
+⛔ **THE CHECKBOX IS OUTSIDE THE `<details>`, NOT INSIDE ITS `<summary>`.** A click on any
+control inside a summary ALSO toggles the disclosure, so selecting a row would open it —
+and preventing that means fighting the browser's own behaviour with `stopPropagation` on
+an element whose keyboard activation path differs. Putting it alongside removes the
+conflict rather than guarding it. ⛔ Its accessible name names the ITEM
+(`Select for bulk action: <title>`), not just "Select" — the `UsersPanel` lesson: the same
+two words on every row tell a screen-reader user nothing about which thing they are acting
+on, and a bulk action has no undo.
+
+⛔ **THE OWNERSHIP MARKS RIDE ON THE CLOSED ROW**, because ownership is IDENTITY, not
+detail. `WorkQueueBoard`'s own test for that disclosure is "could a reader who never
+expands this draw a WRONG conclusion?" — and a parked item that looks active is exactly
+that, as is somebody else's item looking unclaimed. ⛔ **Overdue is marked; upcoming is
+not** — a date three weeks out is not something to notice while scanning, and marking
+every dated item would make the mark meaningless where it matters. ⛔ The park mark is
+**hueless** (a parked item is neither good news nor bad news) and the overdue mark is
+`--tint-warn-fg`, never the raw ramp: this is TEXT, where the raw ramp's ~3.3–3.6:1 fails
+WCAG 1.4.3.
+
+⛔ **A PARKED ROW IS DIMMED, NEVER HIDDEN** (`opacity: 0.72`). That dim is the entire
+visual cost of a park: the row, its band count and its outbound alert all remain.
+
+⛔ **SELECTION AND THE FORM BOTH DISAPPEAR WHEN `ownershipUnavailable`.** That flag means
+the `work_item_state` read FAILED, which is a different answer from "nobody has assigned
+anything"; a form prefilled as empty would invite somebody to "set" an owner over one they
+cannot see, and saving would overwrite it.
+
+⛔ **THE SELECTION IS INTERSECTED WITH WHAT IS ON SCREEN.** A key selected before a filter
+changed is no longer visible, and acting on it would apply a bulk change to rows the
+operator cannot see — on an action with no undo, the worst available behaviour.
+
+⛔ **ACKNOWLEDGE IS DISABLED WITH THE REASON, NEVER HIDDEN**, and the reason is rendered as
+TEXT as well as in the `title` — touch never reaches a hover, and v2.244.0's rule is that a
+qualification goes one click away rather than into one. The policy comes from
+`lib/workItemAck.js` (zero imports), so the control and the route cannot disagree.
+
+⛔ **THE BULK BAR IS `position: sticky`, NOT `fixed`.** `.sv-shell` is `overflow: hidden`
+and v2.223.1 records what a fixed element that outgrows it costs — the header clipped its
+own sign-out button below ~950px with no scrollbar.
+
+⛔ **A PARK NEEDS A REASON AND THE BUTTON STAYS DISABLED WITHOUT ONE** — refused
+server-side and by a CHECK on the table too. The control is the courtesy, not the boundary.
+
+⛔ **AN EMPTY BAND RENDERS NOTHING, WHICH IS THE PRE-EXISTING BEHAVIOUR AND NOT WHAT THE
+OLD COMMENT CLAIMED.** `WorkQueueBoard` said "with NO filter applied all three always
+render" while the `Band` component it called opened with `if (items.length === 0) return
+null`. Behaviour is carried over UNCHANGED rather than silently corrected to match the
+comment — drawing an empty `verify` band with its blurb is arguably better, but it is a
+visible change to every install for a claim 89e was not asked to settle. Filed in
+`.ai-codex/roadmap.md`.

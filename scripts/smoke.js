@@ -119,7 +119,25 @@ const STATIC_ROUTES = [
   // gate that cries wolf on every first deploy is one an operator learns to
   // ignore. Measured on a genuine fresh install: 200, 48,746 bytes, welcome screen.
   { path: '/', markers: ['Security Score'], alsoMarkers: ['Ruleset overview'], altMarkers: ['No firewalls have been added yet, so there is nothing to report on.'] },
-  { path: '/work', markers: ['Everything outstanding across the product, in the order worth doing it.'] },
+  // ⛔ THE SECOND MARKER IS THE OWNERSHIP DISCLOSURE PARAGRAPH (v2.244.15, roadmap
+  // 89e), and it is worth being precise about what it does and does not prove.
+  // It is rendered UNCONDITIONALLY by WorkQueueBoard — a server component — so
+  // it is not data-dependent, which is the mistake the /coverage note below
+  // records. What it proves is that the board rendered its 89e changes.
+  // ⛔ WHAT NEITHER MARKER PROVES is that the BAND LIST mounted:
+  // components/work/WorkQueueList.js became a CLIENT component in 89e, and
+  // every band inside it is gated on `inBand.length > 0`, so there is no
+  // unconditional string in it to assert — a band title would fail a sweep of a
+  // fleet whose queue is legitimately empty. Stated rather than implied.
+  // ⛔ The SERIALISATION class — the v2.120.0 shape, a non-serialisable prop
+  // crossing server→client — IS covered, and by the FIRST marker: that throws
+  // during render, takes the whole route to its error boundary, and the
+  // PageHeader subtitle disappears with it.
+  {
+    path: '/work',
+    markers: ['Everything outstanding across the product, in the order worth doing it.'],
+    alsoMarkers: ['An owner, a due date and a park are decisions, not measurements.'],
+  },
   // ⛔ `alsoMarkers`, NOT a second `markers` entry — this is the exact case the
   // AND exists for, and I got it wrong first: `markers` is an OR, so adding the
   // anomaly heading there left the page passing with the panel deleted

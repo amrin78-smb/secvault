@@ -779,3 +779,68 @@ Configuring the issuer cannot be a lesser privilege than configuring the groups.
 ⛔ It lives in `.env.local` rather than the database because that is FORCED, not chosen: NextAuth
 builds its provider array at module load from `process.env`, so a tenant stored in a table is not
 available at the moment the provider would have to be registered.
+
+## PUT /api/work/ownership · POST /api/work/acknowledge  (v2.244.15, roadmap 89e)
+
+The `/work` page's ownership layer. Both gated on **`operate`**, both classified
+**`blocked`** in `lib/deviceScopeCoverage.js`.
+
+**`PUT /api/work/ownership`** — set or clear the owner, due date and park on one or many
+items. Body: `{ keys: string[] }` (or `{ key }`), plus any of `owner`, `dueOn`,
+`snoozeUntil`, `snoozeReason`. Returns `{ changed, items, cleared }`.
+
+⛔ **WHY `operate`.** The same call `app/api/compliance/[deviceId]/exceptions/route.js`
+makes and for the same reason: `operate` already means "acknowledge findings/alerts/diffs,
+run analyses and collections, raise and verify rule change requests", and assigning a
+queue item is that act one table over. It changes no device, no rule, no assessment and
+**no score**. ⛔ That last clause is what makes `operate` safe here — the authority that
+would justify escalating is "can make a number move", and nothing this route writes can.
+**If that ever changes, this gate must be revisited in the same commit**, the identical
+warning `compliance_exceptions` carries.
+
+⛔ **`owner` COMES FROM THE BODY; `assigned_by` COMES FROM THE SESSION.** An assignment to
+somebody else has to be a body parameter — a session-derived owner would only ever let a
+person assign work to themselves. The audit answer to "who did this" is the opposite, and
+is never taken from the request.
+
+⛔ **THE PATCH IS BUILT BY `in` PRESENCE, NOT BY VALUE.** Absent means LEAVE ALONE, null
+means CLEAR, a value means SET. A `body.owner || null` would make "set a due date" wipe
+whatever owner somebody else had set — a bulk action quietly destroying work.
+⛔ `snoozeUntil` and `snoozeReason` always move TOGETHER under one flag, or an otherwise
+reasonable patch could violate the table's CHECK.
+
+⛔ **THE ENGINE'S REFUSALS COME BACK AS 400 WITH THEIR OWN SENTENCE**, never a bare 500: a
+park with no reason, a park beyond 90 days, `2026-02-31`, and a key no source emits (named
+in the message). ⛔ The session is resolved defensively (a hiccup degrades the LABEL to
+`unknown`) but the capability check still **fails closed**, because `can(null, OPERATE)`
+is false — the same arrangement `app/api/devices/[id]/diffs/[diffId]` documents.
+
+⛔ **NO `deviceId` ON THE AUDIT ROW.** A bulk assignment spans firewalls and frequently
+spans items that name none at all, so naming one would invent an attribution the action
+does not have — the call `fetchOpenIngestDrop` already makes.
+
+**`POST /api/work/acknowledge`** — bulk-acknowledge. Body: `{ items: [{key, type,
+deviceId}], note? }`. Returns `{ acknowledged, notFound, requested }`.
+
+⛔ **IT ACCEPTS `config_diff` AND NOTHING ELSE.** CLAUDE.md's `/work` rule: "There is no
+'mark as done' (the unreviewed config diff is the one exception, where acknowledgement IS
+the action)." The external review asked for bulk acknowledge across the queue; granting
+that literally would let an operator tick away a live `patch_now` CVE with nothing having
+changed on the firewall. `ackSupport()` in `lib/workItemAck.js` is the single definition,
+shared with the UI, which renders the control DISABLED with the reason rather than hiding
+it.
+
+⛔ **ANY UNSUPPORTED TYPE IN THE SELECTION REFUSES THE WHOLE REQUEST (400)** rather than
+acknowledging the config diffs and dropping the rest — a partial success reported as a
+success is how an operator comes to believe a CVE was signed off.
+
+⛔ **IT ACKNOWLEDGES THROUGH `lib/engines/configDiffAck.js`**, the same function
+`app/api/devices/[id]/diffs/[diffId]` now uses. That UPDATE was inline in the per-diff
+route; a second copy here would be two implementations of "is this change signed off" free
+to drift. The per-diff route's response shape is unchanged (`RETURNING cd.*`), because
+`AcknowledgeButton` and `AlertAckControl` both read that body.
+
+⛔ **`notFound` IS REPORTED, NEVER FOLDED INTO THE SUCCESS COUNT.** An id that matched
+nothing was already acknowledged, belongs to another firewall, or has been deleted —
+telling an operator fifteen changes were signed off when twelve were is the
+failed-read-as-a-fact bug with a signature attached.

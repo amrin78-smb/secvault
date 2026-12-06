@@ -7,6 +7,7 @@ import FilterBar, { FilterSelect, FilterSearch, useFilterNav } from '../ui/Filte
 // against its own header rule that an option which can only ever return
 // nothing is indistinguishable from a broken filter.
 import { WORK_TYPE_LABEL } from './workItemTypes';
+import { UNASSIGNED } from '../../lib/engines/workQueue';
 
 // The work queue's triage controls.
 //
@@ -22,13 +23,23 @@ import { WORK_TYPE_LABEL } from './workItemTypes';
 // a source is added, and an option that can only ever return nothing is
 // indistinguishable from a filter that is broken.
 //
-// ⛔ THERE IS NO OWNER, STATUS, DUE DATE OR COMMENT CONTROL HERE, AND THAT IS
-// A REFUSAL RATHER THAN AN OMISSION. None of those is persisted anywhere in
-// this product — there is no assignment table, no workflow state and no
-// per-item history. Rendering them backed by local component state would give
-// an operator a control that forgets what they typed the moment they navigate,
-// on the screen they are using to decide what to do next. When the backend
-// exists, this is the file that gains them.
+// ⛔ THERE IS AN OWNER AND A PARKED CONTROL SINCE roadmap 89e, AND THERE IS
+// STILL NO STATUS OR COMMENT CONTROL. The old refusal recorded here was
+// correct and its last sentence said "when the backend exists, this is the
+// file that gains them" — `work_item_state` is that backend, so owner and
+// parked are now real filters over real columns. **Status and comment are
+// still refused on the unchanged original reasoning**: neither is persisted
+// anywhere, and a control backed by component state forgets what was typed on
+// the screen used to decide what to do next. tests/workQueueFilter.test.js
+// still fails the build on either, and on a dueDate FILTER — a due date is
+// rendered and sortable but filtering on one needs a range control nobody has
+// asked for, so offering a single-date equality match would be a filter that
+// almost never matches.
+//
+// ⛔ EVERY OPTION STILL COMES FROM `workFilterOptions`, so an install where
+// nobody has assigned anything gets no Owner control at all rather than an
+// empty one — an option that can only ever return nothing is indistinguishable
+// from a filter that is broken.
 
 const BAND_LABEL = {
   act_now: 'Act now',
@@ -41,6 +52,15 @@ const EVIDENCE_LABEL = {
   reported: 'Reported',
   unmeasured: 'Not measurable',
 };
+
+const SNOOZE_LABEL = {
+  hide: 'Hide parked',
+  only: 'Only parked',
+};
+
+// ⛔ IMPORTED, NOT RETYPED. `filterWorkItems` matches this exact sentinel, and
+// a second literal here would be a control that silently stops matching the
+// moment either side is edited.
 
 
 const titleCase = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -66,6 +86,19 @@ export default function WorkQueueFilters({ options, shown, total }) {
   const typeOpts = opt(options.types, WORK_TYPE_LABEL);
   const evOpts = opt(options.evidences, EVIDENCE_LABEL);
   const devOpts = opt(options.devices);
+  // ⛔ "Unassigned" is an OPTION, not the absence of one: '' already means "no
+  // filter applied" for every control here, so without the sentinel "show me
+  // what nobody owns" would be indistinguishable from "show me everything".
+  const ownerOpts = (options.owners && options.owners.length)
+    ? [
+      { value: '', label: 'All' },
+      { value: UNASSIGNED, label: 'Unassigned' },
+      ...options.owners.map((o) => ({ value: o, label: o })),
+    ]
+    : null;
+  const snoozeOpts = (options.snoozeStates && options.snoozeStates.length)
+    ? opt(options.snoozeStates, SNOOZE_LABEL)
+    : null;
 
   const defs = [
     { key: 'q', label: 'Search' },
@@ -78,6 +111,10 @@ export default function WorkQueueFilters({ options, shown, total }) {
     // inside a collapsed section — see FilterBar.
     { key: 'evidence', label: 'Evidence', options: evOpts, advanced: true },
     { key: 'device', label: 'Firewall', options: devOpts, advanced: true },
+    // ⛔ Only declared when the option list exists, so FilterBar never renders
+    // an Owner control on an install where nobody has assigned anything.
+    ...(ownerOpts ? [{ key: 'owner', label: 'Owner', options: ownerOpts, advanced: true }] : []),
+    ...(snoozeOpts ? [{ key: 'snoozed', label: 'Parked', options: snoozeOpts, advanced: true }] : []),
   ];
 
   return (
@@ -89,6 +126,12 @@ export default function WorkQueueFilters({ options, shown, total }) {
         <>
           <FilterSelect label="Evidence" param="evidence" value={cur('evidence')} options={evOpts} onChange={set} idPrefix="wq" />
           <FilterSelect label="Firewall" param="device" value={cur('device')} options={devOpts} onChange={set} idPrefix="wq" />
+          {ownerOpts ? (
+            <FilterSelect label="Owner" param="owner" value={cur('owner')} options={ownerOpts} onChange={set} idPrefix="wq" />
+          ) : null}
+          {snoozeOpts ? (
+            <FilterSelect label="Parked" param="snoozed" value={cur('snoozed')} options={snoozeOpts} onChange={set} idPrefix="wq" />
+          ) : null}
         </>
       )}
     >

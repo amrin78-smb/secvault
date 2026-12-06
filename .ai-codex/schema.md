@@ -1981,3 +1981,99 @@ its syslog arrives from. It is the one field that makes attribution work.
 ⛔ **NO CREDENTIAL ROW IS EVER WRITTEN.** `credentialShape: 'none'` makes
 `buildCredentialPlaintext` return null; without it the function falls through to its userpass branch
 and stores `{"username":"","password":""}`, which reads as "credentials were supplied and are blank".
+
+---
+
+## work_item_state (v2.244.15, roadmap 89e)
+
+The work queue's **ownership layer**: who owns an outstanding item, when they said it
+is due, and whether they have deliberately parked it.
+
+```
+id             UUID PK
+item_key       TEXT NOT NULL UNIQUE   -- the queue item's own stable key
+owner          TEXT                   -- NOT an FK. See below.
+due_on         DATE
+snooze_until   DATE
+snooze_reason  TEXT
+assigned_by    TEXT                   -- from the SESSION, never the request body
+updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+CONSTRAINT work_item_state_snooze_needs_reason
+  CHECK (snooze_until IS NULL
+         OR (snooze_reason IS NOT NULL AND length(btrim(snooze_reason)) > 0))
+```
+Index: `idx_wis_owner`. Granted SELECT to both readonly roles.
+
+⛔ **THE QUEUE ITSELF STILL HAS NO TABLE AND MUST NOT GAIN ONE.** Every item on `/work`
+is computed at READ TIME from facts other engines already collected, because a stored
+to-do list goes stale against the data it indexes and people then WORK the stale list.
+This table stores **only what SecVault cannot derive** — no title, no severity, no band,
+no count. A stored copy of any of those would be a second opinion free to drift from the
+engine that computes it.
+
+⛔ **`item_key` IS ALREADY LOAD-BEARING ELSEWHERE, WHICH IS THE CENTRAL HAZARD.**
+`notification_dispatch_log.natural_key` for the `work_act_now` alert type is literally
+`'work:'` + this same string. So a source that changes how it builds a key orphans BOTH
+the ownership row here AND the outbound alert's dedup identity — the dispatcher's
+reconcile step would read the vanished key as RESOLVED, clear a live security alert, and
+raise the next one as fresh. ⛔ **That is why roadmap 89e's root-cause GROUPING half was
+deliberately NOT shipped in the same commit**: merging ten licence rows into one item
+changes keys, and it needs a migration here and in `notification_dispatch_log` together.
+
+⛔ **NO FOREIGN KEY TO `devices`, BY CONSTRUCTION.** An item may span the whole fleet — a
+`cve:` item names no device at all, per the queue's one-device-or-none rule — so there is
+no single device to reference. An orphaned row (one whose item no longer appears because
+the work was done) is harmless and is never joined to anything: `loadWorkItemState()`
+reads only the keys the current queue holds.
+
+⛔ **`owner` IS TEXT AND DELIBERATELY NOT AN FK TO `users(id)`.** An FK cannot name an
+LDAP or Entra account, because neither has a `users` row — which is exactly the defect
+CLAUDE.md records for `user_device_scopes`, where the FK meant a directory account "could
+not have been restricted even deliberately". A directory-authenticated install is the
+common case for this product, and an FK here would make assignment unusable on one. The
+cost is accepted and named: nothing validates that an owner exists, and deleting a user
+does not clear their assignments.
+
+⛔ **`due_on` AND `snooze_until` ARE `DATE`, READ BACK ONLY THROUGH
+`complianceTrend.js`'s EXPORTED `isoDay()`.** `pg` parses a `date` column into a JS Date
+at LOCAL midnight, so `toISOString()` hands back the PREVIOUS day east of UTC — the trap
+that mislabelled all 100 compliance snapshots before v2.228.2. CLAUDE.md's rule is that a
+third reader of a DATE column reuses one of the two existing ones rather than writing a
+third, and this is that reuse.
+
+⛔ **NEITHER COLUMN MAY MOVE A BAND, A SCORE OR AN ALERT.** An overdue due date does NOT
+promote an item into `act_now`: that band is a claim about EVIDENCE, and a date somebody
+typed is evidence about a plan. Same contract `compliance_exceptions` carries ("an
+exception may never move a score"), for the same reason — a number people can manage
+stops being a fact they act on.
+
+⛔ **A SNOOZE NEVER REMOVES AN ITEM** from the queue, the band counts or the outbound
+alerting. It sorts the row down and dims it, and that is all. Hiding it would put the
+page's own all-clear one park away from being false, and a key missing from
+`gatherWorkQueue()`'s output would resolve a real alert. The ownership layer is applied by
+the PAGE (`app/(dashboard)/work/page.js`), never inside `workQueueData.js`, so the
+dispatcher structurally cannot see it — asserted from both ends by
+`tests/workOwnership.test.js`.
+
+⛔ **A FAILED READ IS `null`, NEVER AN EMPTY MAP.** `loadWorkItemState` returns null on a
+query failure and `applyOwnership` turns that into an explicit `ownership: null` the page
+states on screen, which also withholds the assignment controls — a bulk assign made over
+state nobody can see would silently overwrite somebody else's, with no undo. An empty Map
+is the ordinary "nobody has assigned anything" answer and is a different thing.
+
+⛔ **A SNOOZE WITHOUT A REASON IS REFUSED TWICE** — by the CHECK above and by
+`normalisePatch`. Six months on, an item parked for no recorded reason is one nobody dares
+un-park, so the queue rots quietly. ⛔ The CHECK puts the NULL test FIRST and explicitly:
+`length(btrim(NULL)) > 0` is NULL, and **a CHECK is SATISFIED by NULL** — the same trap
+`custom_reports`' `array_length('{}',1) >= 1` already records. ⛔ The 90-day ceiling is
+enforced in `normalisePatch` and **cannot** be a CHECK: Postgres requires an IMMUTABLE
+expression and `CURRENT_DATE` is not one.
+
+⛔ **A FULLY CLEARED ROW IS DELETED**, as a second statement in the same transaction — a
+CTE cannot see its sibling INSERT's effect, so `WITH up AS (INSERT…), gone AS (DELETE…)`
+would delete against the pre-insert snapshot and quietly keep the husks.
+
+⛔ **NO `status` AND NO `comment` COLUMN, AND THAT IS STILL A REFUSAL.** The UI refusal
+for those two controls is unchanged and `tests/workQueueFilter.test.js` asserts BOTH the
+absent control and the absent column, so adding either column fails the build and forces
+the UI decision to be revisited deliberately rather than going stale.

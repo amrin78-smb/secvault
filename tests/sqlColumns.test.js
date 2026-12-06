@@ -464,6 +464,14 @@ const UPSERT_UNREACHABLE = Object.freeze({
     'its INSERT selects `FROM unnest($1::text[], ...)`, a set-returning function '
     + 'that is correctly not a table; the statement is skipped as unverifiable for '
     + 'that reason rather than for the conflict clause',
+  'lib/engines/workOwnershipData.js':
+    'same shape as osHub above — its INSERT selects `FROM unnest($1::text[]) AS k` '
+    + 'so there is no table to resolve the target against. The unnest form is '
+    + 'right here (bulk assignment is the feature, and the alternative is a '
+    + 'dynamically built placeholder list), so the residual is named rather than '
+    + 'engineered away. tests/workOwnership.test.js validates every column that '
+    + 'statement names directly against lib/schema.sql, the way '
+    + 'tests/indicatorStore.test.js does for its own unreachable upsert',
 });
 
 test('⛔ every ON CONFLICT ... DO UPDATE SET in the repo is checked, or named', () => {

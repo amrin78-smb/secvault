@@ -51,7 +51,7 @@ about to touch something listed here, go read the full CLAUDE.md section before 
   server-driven pattern every other tabbed page in this app uses — deliberate, copied from
   netvault's own Settings page. Don't "fix" this to match the other pages.
 
-## ⛔ A BACKTICK IN AN SQL COMMENT BREAKS THE TEMPLATE LITERAL AROUND IT (hit THREE times: twice 2026-11-23, again 2026-11-24)
+## ⛔ A BACKTICK IN AN SQL COMMENT BREAKS THE TEMPLATE LITERAL AROUND IT (hit FOUR times: twice 2026-11-23, again 2026-11-24, again 2026-12-06)
 
 Every multi-line query in `lib/` lives inside a `` ` ``-delimited template literal, and this repo's
 house style is to explain a column in a `--` comment *inside* that string. Writing a column or file
@@ -74,6 +74,25 @@ sharper reminder, it is placement**: a long explanation does not belong inside t
 That one was moved to the JSDoc block above the function, where backticks are safe, leaving a short
 bare-text note in the SQL pointing at it. Prefer that shape for anything longer than a line — a
 reminder that has now been read past three times is not working.
+
+⛔ **AND A FOURTH TIME ON 2026-12-06, IN A FILE WRITTEN FROM SCRATCH** —
+`lib/engines/configDiffAck.js` (roadmap 89e), whose SQL comment quoted `` `cd.*` `` and
+`` `RETURNING *` `` while explaining why the column list must stay wide. Same symptom as the first
+two (`Expected ',', got 'cd'`), same gate (`tests/jsxSyntax.test.js`), same fix (moved to a JS
+comment above the call).
+
+⛔ **THE INTERESTING PART IS THAT THE PLACEMENT ADVICE ABOVE WAS ALREADY WRITTEN AND IS CORRECT, AND
+THIS STILL HAPPENED.** The 2026-11-24 entry concluded that "the durable fix is not a sharper
+reminder, it is placement", and that conclusion stands — the fix took ten seconds once the parse
+error named the line. ⛔ What the fourth instance adds is WHEN it happens: every one of the four was
+written while explaining a DECISION about the SQL (a removed predicate, a column list deliberately
+left wide), never while writing the query itself. Quoting code is what a decision-explaining comment
+does, and the house style for quoting code is backticks. **So the trigger is not carelessness, it is
+the genre of the comment** — which means the rule to internalise is narrower and more useful than
+"no backticks in SQL": *if the comment explains WHY rather than WHAT, it does not belong inside the
+literal at all.* ⛔ A fifth instance should not produce a fifth reminder. `tests/jsxSyntax.test.js`
+catches this in seconds and always will, so the honest status of this gotcha is **cheap to hit and
+cheap to fix** — it is recorded for the pattern, not because it is dangerous.
 
 ## ⛔ A PREFILL THAT HAD NEVER RUN, AND THE GUARD DEFENDING IT (found 2026-11-23, fixed v2.237.0)
 

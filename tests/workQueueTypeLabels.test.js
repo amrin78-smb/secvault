@@ -76,12 +76,34 @@ describe('⛔ every work-queue item type has exactly one label', () => {
     assert.deepEqual(orphans, [], `these labels match no source: ${orphans.join(', ')}`);
   });
 
-  it('⛔ neither component declares its own map again', () => {
-    for (const file of ['WorkQueueBoard.js', 'WorkQueueFilters.js']) {
+  it('⛔ no component declares its own map again', () => {
+    // ⛔ THE FILE SET IS DERIVED FROM USAGE, NOT A HARDCODED LIST, AND THAT IS
+    // THE SECOND TIME THIS GUARD HAS NEEDED FIXING FOR THE SAME REASON. It
+    // named 'WorkQueueBoard.js' and 'WorkQueueFilters.js' as literals, and
+    // roadmap 89e moved the item rendering OUT of the board into the new
+    // client-side WorkQueueList.js — so the guard failed on the board (which
+    // legitimately no longer needs the map) while having nothing at all to say
+    // about the file that now renders every label. A hardcoded filename list
+    // is exactly what let a THIRD device-delete path ship unguarded, which
+    // CLAUDE.md records at length.
+    const dir = path.join(__dirname, '..', 'components', 'work');
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith('.js'));
+    const users = [];
+    for (const file of files) {
       const src = read('components', 'work', file);
-      assert.doesNotMatch(src, /const\s+TYPE_LABEL\s*=/,
+      const code = stripComments(src);
+      // A file that renders a type label at all — by either export name.
+      if (!/\bworkTypeLabel\s*\(|\bWORK_TYPE_LABEL\b/.test(code)) continue;
+      // workItemTypes.js is the map itself.
+      if (file === 'workItemTypes.js') continue;
+      users.push(file);
+      assert.doesNotMatch(code, /const\s+(TYPE_LABEL|WORK_TYPE_LABEL)\s*=/,
         `${file} must use the shared map, not a local copy`);
-      assert.match(src, /from '\.\/workItemTypes'/, `${file} must import the shared map`);
+      assert.match(code, /from '\.\/workItemTypes'/, `${file} must import the shared map`);
     }
+    // ⛔ THE SCAN MAY NOT GO VACUOUS. With no consumer found this test would
+    // pass over a repo in which every component had grown its own map again.
+    assert.ok(users.length >= 2,
+      `expected at least two components to render a type label, found ${users.length}: ${users.join(', ')}`);
   });
 });

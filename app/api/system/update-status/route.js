@@ -7,6 +7,14 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.244.15': [
+    'Work queue: outstanding items can now be assigned an owner and a due date, and parked with a reason — stored, so they survive a reload.',
+    'Select rows to assign, set a due date or park in bulk; filter the queue by owner, by unassigned, or to hide and show parked work.',
+    'A parked item is never hidden: it is dimmed and sorted down, still counted in every band total and still sent to your notification channels.',
+    'An owner, a due date and a park never change an item\'s band, its severity or its evidence grade — they record a decision, not a measurement.',
+    'Bulk acknowledge covers unreviewed config changes only, which is the one place acknowledging is itself the action; everything else SecVault still confirms by re-measuring it.',
+    'A park needs a reason and may not run more than 90 days ahead, so nothing can be shelved indefinitely by a control that does not say delete.',
+  ],
   '2.244.14': [
     'Settings could scroll off the bottom of the sidebar. Opening four of the seven menu groups pushed it 248 pixels below the visible area, and on a medium-width screen it was already off the bottom with nothing open at all, because every destination is listed flat there. The menu now scrolls underneath a Settings row that stays put.',
     'Controls and Exceptions appeared in two menus at once. The sidebar highlighted them, and so did a second row of tabs on the page itself, so two different controls each claimed to be the one that got you there. The tabs on Compliance are now only the two views of that one page \u2014 Cards and Compare firewalls \u2014 and the sidebar is the only place you move between Scores, Controls and Exceptions. Every link and bookmark still works.',

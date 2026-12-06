@@ -2810,6 +2810,84 @@ version, a re-collected ruleset, a re-evaluated check. There is no "mark as done
 config diff is the one exception, where acknowledgement IS the action). Same rule as the rule-cleanup
 loop: listing the work is what the competition does; confirming it happened is what they cannot.
 
+### ⛔ OWNERSHIP IS A DECISION, NOT A MEASUREMENT (v2.244.15, roadmap 89e)
+
+`work_item_state` + `lib/engines/workOwnership.js` (pure) + `workOwnershipData.js` +
+`lib/workItemAck.js` (ZERO imports, so a client bundle loads the same policy) +
+`PUT /api/work/ownership` + `POST /api/work/acknowledge`, both **`operate`**.
+
+⛔ **THIS RETIRED A RECORDED REFUSAL, WHICH IS THE MOMENT TO BE STRICTEST.** This file and
+`tests/workQueueFilter.test.js` both used to fail the build on an owner/due-date/comment control,
+because none was persisted and a control backed by component state forgets what was typed on the
+screen used to decide what to do next. The refusal was right; what changed is the FACTS, not the
+standard. So **`status` and `comment` are still refused on the unchanged reasoning**, and the test
+now asserts the absent CONTROL *and* the absent COLUMN — adding either column fails the build and
+forces the UI decision to be revisited rather than going stale.
+
+⛔ **THREE PROPERTIES, AND EVERY ONE OF THEM WAS A THING THAT COULD NOT HAPPEN BEFORE:**
+
+1. **It never moves a BAND.** An overdue due date does NOT promote into `act_now`, and a park does
+   not demote out of it. `act_now` is a claim about EVIDENCE; a date somebody typed is evidence
+   about a plan. Promoting on it would put the whole backlog in `act_now` the moment a few dates
+   slipped — the "a queue where everything is urgent has no prioritisation left" failure this file
+   already records from the rejected `log_hit` definition. `applyOwnership` adds exactly one key
+   and a test compares every other field before and after, byte for byte.
+2. **A park never REMOVES an item.** It sorts the row down and dims it. That is all. The page's own
+   all-clear is gated on the queue being EMPTY, so a park that shortened the list would walk the
+   product's strongest claim into being false.
+3. ⛔ **THE DISPATCHER STRUCTURALLY CANNOT SEE IT.** `notification_dispatch_log.natural_key` for
+   `work_act_now` is literally `'work:'` + the item's own key, so a key absent from
+   `gatherWorkQueue()`'s output makes the reconcile step read it as RESOLVED — clearing a live
+   security alert and re-raising it on wake. **Somebody parking a task would silently resolve a
+   security alert.** The layer is therefore applied by `app/(dashboard)/work/page.js`, never inside
+   `workQueueData.js`, and `tests/workOwnership.test.js` asserts that from BOTH ends (the gather
+   must not import it; the page must).
+
+⛔ **`sortByOwnership` TAKES THE BAND AS ITS PRIMARY SORT KEY, AND THE FIRST DRAFT DID NOT.**
+Without it the comparator sorted globally by ownership tier, so a **parked `act_now` item sank
+below an overdue `verify` one** — an operator could push measured, live exposure below work
+SecVault had explicitly said it could not measure. `rankItems` having already ordered by band is
+not enough, because this sort is free to reorder across that order. Its own test caught it on the
+first run.
+
+⛔ **BULK ACKNOWLEDGE IS `config_diff` AND NOTHING ELSE.** The external review asked for it across
+the queue; granting that literally would let an operator tick away a live `patch_now` CVE with
+nothing having changed on the firewall. ⛔ `rule_cleanup` is refused **although
+`finding_acknowledgements` exists**: the item is an AGGREGATE ("clean up 31 rules"), so one tick
+would acknowledge 31 findings from a control that names one, and its own `done` promises a
+RE-COLLECTED RULESET. ⛔ An unsupported type in the selection refuses the WHOLE request (400) — a
+partial success reported as a success is how an operator comes to believe a CVE was signed off.
+⛔ The control is rendered DISABLED with the reason and the reason is also TEXT on screen, never
+only a `title`. ⛔ **ONE acknowledger** (`lib/engines/configDiffAck.js`), shared with
+`app/api/devices/[id]/diffs/[diffId]`, whose inline UPDATE it replaced.
+
+⛔ **`owner` IS TEXT, NOT AN FK.** An FK cannot name an LDAP or Entra account — the
+`user_device_scopes` defect this file already records, where it meant a directory account "could
+not have been restricted even deliberately". A directory-authenticated install is the common case
+here. The cost is named: nothing validates an owner exists, and deleting a user does not clear
+their assignments.
+
+⛔ **A FAILED STATE READ IS `null`, NEVER AN EMPTY MAP, AND IT WITHHOLDS THE CONTROLS.** An empty
+Map means nobody has assigned anything; null means we do not know, and rendering it as the former
+would be a failed read presented as a fact. A bulk assign made over state nobody can see would
+silently overwrite somebody else's, with no undo — so selection and the form both disappear and the
+board says so. The QUEUE is unaffected either way.
+
+⛔ **A PARK WITHOUT A REASON IS REFUSED TWICE** (a CHECK and `normalisePatch`) — six months on, an
+item parked for no recorded reason is one nobody dares un-park, so the queue rots quietly. The
+CHECK puts the NULL test FIRST because **a CHECK is SATISFIED by NULL**, the `array_length('{}',1)`
+trap one table over. The 90-day ceiling is API-side only: Postgres requires an IMMUTABLE expression
+and `CURRENT_DATE` is not one.
+
+⛔ **`due_on`/`snooze_until` ARE READ ONLY THROUGH `complianceTrend.js`'s EXPORTED `isoDay()`** —
+this file's own rule that a third reader of a DATE column reuses one of the two existing ones.
+
+⛔ **ROOT-CAUSE GROUPING — 89e's other half — WAS DELIBERATELY NOT SHIPPED WITH THIS.** Merging ten
+licence rows into one item CHANGES an item's key, and that key is simultaneously the ownership key
+and the dispatch dedup key: shipping both at once means a deploy where every existing `act_now`
+alert resolves and re-raises, and any ownership row written before it points at a key that no
+longer exists. It needs a migration here and in `notification_dispatch_log` together.
+
 Segmentation is computed by the PAGE and passed in, not gathered inside `workQueueData.js` — it loads
 the whole fleet's rules with traffic evidence and is by far the most expensive source; hiding that
 cost behind the gather list would misrepresent what the page does.

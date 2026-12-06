@@ -213,20 +213,69 @@ describe('workFilterOptions is derived from the items, never hardcoded', () => {
 });
 
 describe('⛔ no fabricated workflow controls', () => {
-  test('the filter bar offers no owner, status, due date or comment', () => {
-    // None of these is persisted anywhere in this product. Rendering them
-    // backed by local component state would give an operator a control that
-    // forgets what they typed the moment they navigate, on the screen they use
-    // to decide what to do next.
+  // ⛔ THIS SUITE USED TO FORBID AN OWNER AND A DUE-DATE CONTROL OUTRIGHT, AND
+  // RETIRING THAT HALF WAS THE WHOLE COST OF ROADMAP 89e. The refusal was
+  // right while nothing persisted them: a control backed by component state
+  // forgets what was typed on the screen used to decide what to do next. What
+  // changed is not the standard but the facts — `work_item_state` is a real
+  // table with a real API and a real read path, so owner, due date and park
+  // are now backed and are legitimate controls.
+  //
+  // ⛔ THE STANDARD ITSELF IS UNCHANGED AND IS STILL ENFORCED BELOW. A control
+  // may exist only if something stores what it sets. `status` and `comment`
+  // are still refused because nothing persists either, and that refusal is now
+  // the interesting half of this suite rather than a footnote.
+
+  test('⛔ status and comment are STILL refused — nothing persists either', () => {
     const src = read('components/work/WorkQueueFilters.js');
-    for (const word of ['owner', 'assignee', 'dueDate', 'due_date', 'comment']) {
-      assert.ok(!new RegExp(word, 'i').test(src), `${word} has no backing store and must not be a control`);
+    for (const word of ['status', 'comment']) {
+      assert.ok(!new RegExp(`param="${word}"`, 'i').test(src),
+        `${word} has no backing store and must not be a control`);
     }
+    // ⛔ ASSERTED AGAINST THE SCHEMA, NOT AGAINST A MEMORY OF IT. If somebody
+    // ever adds a `status` or `comment` column to work_item_state, this
+    // assertion is what tells them the UI refusal above has to be revisited
+    // deliberately rather than quietly becoming stale — the failure mode the
+    // five "PROPOSAL ONLY" entries in CLAUDE.md record.
+    const schema = read('lib/schema.sql');
+    const table = schema.slice(schema.indexOf('CREATE TABLE IF NOT EXISTS work_item_state'));
+    const body = table.slice(0, table.indexOf('\n);'));
+    assert.ok(!/^\s*status\s/m.test(body),
+      'work_item_state grew a status column — revisit the UI refusal above in the same commit');
+    assert.ok(!/^\s*comment\s/m.test(body),
+      'work_item_state grew a comment column — revisit the UI refusal above in the same commit');
+  });
+
+  test('⛔ a dueDate FILTER is still refused, although a due date is stored', () => {
+    // Stored and rendered and sortable — but not filterable. A single-date
+    // equality match over a deadline almost never matches anything, so the
+    // control would read as broken; a range control is the real answer and
+    // nobody has asked for one. Named here so the gap is a decision rather
+    // than an oversight.
+    const src = read('components/work/WorkQueueFilters.js');
+    assert.ok(!/param="(dueDate|due_date|due)"/i.test(src),
+      'a due-date filter needs a RANGE control, not an equality match');
   });
 
   test('every control it does offer maps to a real item field', () => {
     const src = read('components/work/WorkQueueFilters.js');
     const params = [...src.matchAll(/param="(\w+)"/g)].map((m) => m[1]);
-    assert.deepEqual(params.sort(), ['band', 'device', 'evidence', 'q', 'severity', 'type']);
+    assert.deepEqual([...new Set(params)].sort(),
+      ['band', 'device', 'evidence', 'owner', 'q', 'severity', 'snoozed', 'type']);
+  });
+
+  test('⛔ every offered control is backed by a column or an engine field', () => {
+    // The standard this suite exists for, stated as an assertion rather than
+    // as prose: each param either filters a field the ENGINE computes, or a
+    // column `work_item_state` actually holds.
+    const schema = read('lib/schema.sql');
+    const table = schema.slice(schema.indexOf('CREATE TABLE IF NOT EXISTS work_item_state'));
+    const body = table.slice(0, table.indexOf('\n);'));
+    assert.match(body, /^\s*owner\s+TEXT/m, 'the Owner control needs an owner column');
+    assert.match(body, /^\s*snooze_until\s+DATE/m, 'the Parked control needs a snooze column');
+    // And the engine must actually read them, or the controls are decoration.
+    const engine = read('lib/engines/workQueue.js');
+    assert.match(engine, /want\('owner'\)/, 'filterWorkItems must read the owner param');
+    assert.match(engine, /want\('snoozed'\)/, 'filterWorkItems must read the snoozed param');
   });
 });

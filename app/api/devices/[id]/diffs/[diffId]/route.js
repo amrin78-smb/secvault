@@ -5,6 +5,11 @@ import { logActivity } from '../../../../../../lib/activityLog';
 import { isValidUuid } from '../../../../../../lib/apiUtils';
 import { can, OPERATE, forbiddenResponse } from '../../../../../../lib/rbac';
 import { classifyDiff } from '../../../../../../lib/engines/configDiff';
+// ⛔ ONE ACKNOWLEDGER, SHARED WITH /work's BULK ACTION (roadmap 89e). The
+// UPDATE used to live inline here; a second copy in the bulk route is exactly
+// the duplication this repo keeps paying for, and the two copies would be
+// deciding whether a real unreviewed firewall change stays on the queue.
+import { acknowledgeConfigDiffs } from '../../../../../../lib/engines/configDiffAck';
 
 export const dynamic = 'force-dynamic';
 
@@ -82,17 +87,19 @@ export async function PUT(request, { params }) {
     const body = await request.json().catch(() => ({}));
     const note = typeof body?.note === 'string' && body.note.trim() ? body.note.trim() : null;
 
-    const { rows } = await pool.query(
-      `UPDATE config_diffs
-       SET acknowledged_at = now(), acknowledged_by = $1, acknowledged_note = $2
-       WHERE id = $3 AND device_id = $4
-       RETURNING *`,
-      [acknowledgedBy, note, diffId, id]
+    // Behaviour is unchanged: one pair in, the same `RETURNING *` row out, and
+    // the same 404 when the (diff, device) pair matches nothing.
+    const { acknowledged } = await acknowledgeConfigDiffs(
+      pool,
+      [{ deviceId: id, diffId }],
+      acknowledgedBy,
+      note,
     );
 
-    if (rows.length === 0) {
+    if (acknowledged.length === 0) {
       return Response.json({ error: 'Diff not found' }, { status: 404 });
     }
+    const rows = acknowledged;
 
     await logActivity(pool, {
       actor: acknowledgedBy,

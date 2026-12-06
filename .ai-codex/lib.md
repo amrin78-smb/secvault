@@ -5291,3 +5291,101 @@ library-surface changes are here; the reasoning lives in the code.
   null address on any other indicator's hit row. `::ffff:1.2.3.4` always worked
   because an explicit group sits between, which is the one spelling the
   docstring named — and is why it survived.
+
+---
+
+## workOwnership.js / workOwnershipData.js / workItemAck.js (v2.244.15, roadmap 89e)
+
+The `/work` page's ownership layer, split the way every judgement in this product is:
+`lib/engines/workOwnership.js` is **pure** (no pool, no clock of its own — `now` is always
+an argument), `lib/engines/workOwnershipData.js` is the plumbing, and
+**`lib/workItemAck.js` has ZERO IMPORTS** so a client bundle can load the same ack policy
+the server enforces (the arrangement `lib/licenceBanner.js` already has, for the same
+reason — a second copy of a refusal beside the UI drifts from the route that enforces it).
+
+**Pure:** `applyOwnership(items, state, now)` · `sortByOwnership(items)` ·
+`ownershipSummary(items)` · `snoozeState(row, now)` · `dueState(row, now)` ·
+`todayKey(now)` · `ackSupport(type)` · `OWNERSHIP_CLAIM` · `ACK_REFUSAL` ·
+`MAX_SNOOZE_DAYS` (90).
+
+**Data:** `loadWorkItemState(pool, keys)` · `loadOwners(pool)` ·
+`setWorkItemState(pool, keys, patch, actor, now)` · `normalisePatch` · `normaliseKeys` ·
+`isValidItemKey` · `KEY_PREFIXES` · `WorkOwnershipError`.
+
+⛔ **THREE PROPERTIES, AND RETIRING A REFUSAL IS WHAT MADE THEM PROPERTIES.** CLAUDE.md
+and `tests/workQueueFilter.test.js` both used to fail the build on an owner or due-date
+control, because nothing persisted one. That refusal is now gone, so every reason it
+existed is something code has to keep true rather than something that cannot happen:
+
+1. **Ownership never moves a BAND.** An overdue due date does not promote into `act_now`;
+   a park does not demote out of it. `applyOwnership` adds exactly one key (`ownership`)
+   and a test compares every other field before and after, byte for byte.
+2. **A park never REMOVES an item.** `sortByOwnership` returns the same set, asserted.
+3. **The dispatcher cannot SEE any of it.** The layer is applied by the PAGE and never
+   inside `workQueueData.js`, asserted from both ends.
+
+⛔ **`sortByOwnership` TAKES THE BAND AS ITS PRIMARY KEY, AND THE FIRST DRAFT DID NOT.**
+Without it the comparator sorted globally by ownership tier, so a **parked `act_now` item
+sank below an overdue `verify` one** — a person parking a task could push measured, live
+exposure below work SecVault had explicitly said it could not measure. `rankItems` having
+already ordered by band is not enough, because this sort is free to reorder across that
+order. `WORK_BANDS` is imported from `workQueue.js` rather than re-declared, so the two
+cannot disagree about the order. Caught by its own test on the first run.
+
+⛔ **EVERY UNREADABLE VALUE DEGRADES TOWARD VISIBLE.** A park whose date cannot be read —
+or that carries no reason, which is unwritable through this product and so means a
+hand-edited row — is `unreadable`, NOT `active`: the item stays exactly as prominent as it
+was and the fault is reported. The opposite default would let one corrupt row silently
+park a critical item for ever. A due date gets an explicit `unreadable` state for the same
+reason, and `ownershipSummary` reports those **separately and never folded into any other
+count** — a date SecVault cannot read is a fault in our own store, not a fact about the
+work.
+
+⛔ **A PARK IS INCLUSIVE OF ITS LAST DAY**, matching the vendor-expiry comparison in
+`deviceHealth.js`. An exclusive test un-parks an item a day early.
+
+⛔ **`loadWorkItemState` RETURNS `null` ON A FAILED READ, NEVER AN EMPTY MAP**, and never
+throws — it is an overlay on somebody else's page, so a failed ownership read costs the
+ownership strip and not the queue. `applyOwnership` turns null into an explicit
+`ownership: null`, which the board states on screen AND which withholds the assignment
+controls: a bulk assign made over state nobody can see would silently overwrite somebody
+else's, with no undo. ⛔ `null` and `new Map()` are **opposite claims** and a test pins
+them apart.
+
+⛔ **`KEY_PREFIXES` IS DERIVED BY A TEST, NOT MAINTAINED BY HAND.**
+`tests/workOwnership.test.js` parses every `key:` template literal out of
+`workQueueData.js` and asserts equality in BOTH directions — a prefix missing means an
+operator cannot assign a real item, an extra one means rows accumulate for keys nothing
+emits. Eighteen hand-copied strings would be right today and wrong at the next source.
+⛔ The prefix is everything before the FIRST colon, never a `startsWith` test, or
+`coverage-anything:x` would be accepted.
+
+⛔ **BOTH DATE COLUMNS ARE READ THROUGH `complianceTrend.js`'s EXPORTED `isoDay()`** and
+nothing here formats a day with `toISOString()`. CLAUDE.md: "a third reader of a DATE
+column must reuse one of them rather than write a third." A test asserts the import AND
+the absence of the trap.
+
+⛔ **`setWorkItemState`'s UPSERT IS UNREACHABLE BY `tests/sqlColumns.test.js`** — its
+INSERT selects `FROM unnest($1::text[]) AS k`, so there is no table to resolve the target
+against. It is NAMED in that file's `UPSERT_UNREACHABLE` with the reason, and
+`tests/workOwnership.test.js` validates every column the statement names directly against
+`lib/schema.sql` — the arrangement `tests/indicatorStore.test.js` already has for its own
+unreachable upsert.
+
+### configDiffAck.js (v2.244.15)
+
+`acknowledgeConfigDiffs(pool, pairs, actor, note)` — **one acknowledger, two callers.**
+The UPDATE was inline in `app/api/devices/[id]/diffs/[diffId]/route.js` and roadmap 89e
+needed a second caller for `/work`'s bulk action. A second copy would be two
+implementations deciding whether a real, unreviewed firewall change stays on the queue.
+
+⛔ **THE `(diff, device)` PREDICATE IS NOT REDUNDANT**: a diff id from one firewall cannot
+be acknowledged against another, so a caller holding a stale or guessed id gets a miss
+rather than a write. ⛔ A miss is returned in `notFound`, never counted as a success.
+⛔ `RETURNING cd.*`, not a narrowed column list — the pre-existing route returned
+`RETURNING *` and its two clients receive that body, so trimming the columns while
+extracting would have been a silent API change made for a refactor's convenience.
+⛔ The explanation for that sits in a **JS** comment: its first draft was a SQL `--`
+comment inside the template literal, and the backticks in it CLOSED THE LITERAL — a hard
+syntax error `node --check` cannot see (it is a no-op on a file reached from ESM), caught
+by `tests/jsxSyntax.test.js`.

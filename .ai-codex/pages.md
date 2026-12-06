@@ -221,8 +221,24 @@ applies product-wide.
 
 ## app/(dashboard)/work/page.js  -> `/work`  (v2.115.0)
 
-The Work queue. Fully SERVER-rendered, no client fetch — the page IS the headline, so there is
-nothing to read while a fetch resolves. Computes segmentation itself and passes it into
+The Work queue. ⛔ **THIS SAID "Fully SERVER-rendered, no client fetch" AND v2.244.15 MADE THAT
+HALF FALSE — corrected in the same commit.** The page and the honesty layer are still server-only:
+the answer sentence, the ownership strip, the failed-source banner, the truncation banner and the
+methodology disclosure all render without JS, which is the property that matters (those banners ARE
+the page's honesty layer, and this page is its own headline with nothing else to read while JS
+loads). What crossed the boundary is the BAND LIST — `components/work/WorkQueueList.js`, a client
+component — because roadmap 89e's row multi-select is inherently stateful. ⛔ Only plain data
+crosses it: items are plain engine objects and the band config is declared inside the client file
+rather than handed in, because CLAUDE.md records the v2.120.0 outage where a `builder` FUNCTION
+passed server→client shipped `/reports` blank past 2,399 passing tests and a clean build.
+
+⛔ **IT NOW ALSO READS `work_item_state` (89e)**, via `loadWorkItemState` + `applyOwnership` +
+`sortByOwnership`, and does so HERE rather than inside `gatherWorkQueue` — that separation is what
+keeps an owner or a park out of the `work_act_now` dispatcher, whose dedup key is `'work:'` + the
+item's own key. ⛔ A failed state read is `null`, never an empty Map, and the board says so while
+withholding the assignment controls. ⛔ The summary is still computed on the UNFILTERED list.
+
+Computes segmentation itself and passes it into
 `gatherWorkQueue` (most expensive source, kept visible rather than hidden behind the gather list);
 a segmentation failure is injected as a failed SOURCE so the queue reports itself incomplete.
 ⛔ A structural failure renders an explicit "this is not a statement that nothing is outstanding"

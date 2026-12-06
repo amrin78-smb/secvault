@@ -877,6 +877,89 @@ CREATE TABLE IF NOT EXISTS finding_acknowledgements (
 
 CREATE INDEX IF NOT EXISTS idx_fa_device_id ON finding_acknowledgements(device_id);
 
+-- ── The work queue's ownership layer (roadmap 89e) ────────────────────────
+--
+-- ⛔ THE QUEUE ITSELF HAS NO TABLE AND MUST NOT GAIN ONE. Every item on /work
+-- is computed at READ TIME from facts other engines already collected,
+-- because a stored to-do list goes stale against the data it indexes and
+-- people then WORK the stale list. This table stores only what SecVault
+-- cannot derive: who owns an item, when they said it is due, and whether
+-- they have deliberately parked it. No title, no severity, no band, no
+-- count -- every one of those is re-derived on every render, and a stored
+-- copy would be a second opinion free to drift from the engine.
+--
+-- ⛔ `item_key` IS THE QUEUE ITEM'S OWN STABLE KEY ('cve:CVE-2024-1234',
+-- 'licence:<device uuid>', 'coverage-stale:<device uuid>'), and it is ALREADY
+-- load-bearing elsewhere: notification_dispatch_log.natural_key for the
+-- `work_act_now` alert type is literally 'work:' + this same string. So a
+-- source that changes how it builds a key silently orphans BOTH the
+-- ownership row here AND the outbound alert's dedup identity, which would
+-- resolve a live alert as fixed and immediately re-raise it. That is why
+-- roadmap 89e's root-cause GROUPING half -- which merges ten licence rows
+-- into one item and therefore changes keys -- was deliberately NOT shipped
+-- in the same commit as this table. When it is, it needs a key migration
+-- here and in notification_dispatch_log together.
+--
+-- ⛔ NO FOREIGN KEY TO devices, BY CONSTRUCTION. An item may span the whole
+-- fleet ('cve:...' names no device at all, per the queue's one-device-or-none
+-- rule), so there is no single device to reference. An orphaned row -- one
+-- whose item no longer appears because the work was actually done -- is
+-- harmless and is never joined to anything: loadWorkItemState() reads only
+-- the keys the current queue holds.
+--
+-- ⛔ `owner` IS TEXT AND DELIBERATELY NOT AN FK TO users(id). An FK cannot
+-- name an LDAP or Entra account, because neither has a `users` row -- which
+-- is exactly the defect lib/deviceScope.js records for user_device_scopes,
+-- where the FK meant a directory account "could not have been restricted
+-- even deliberately". A directory-authenticated install is the common case
+-- for this product, and an FK here would make assignment unusable on one.
+-- The cost is accepted and named: nothing validates that an owner exists,
+-- and deleting a user does not clear their assignments.
+--
+-- ⛔ NEITHER COLUMN MAY MOVE A BAND, A SCORE OR AN ALERT. An overdue due date
+-- does NOT promote an item into `act_now`: that band is a claim about
+-- EVIDENCE, and a date somebody typed is not evidence about a firewall. Same
+-- contract compliance_exceptions carries ("an exception may never move a
+-- score"), for the same reason -- a number people can manage stops being a
+-- fact they act on. tests/workOwnership.test.js pins it.
+--
+-- ⛔ A SNOOZE NEVER REMOVES AN ITEM FROM THE QUEUE, THE BAND COUNTS OR THE
+-- OUTBOUND ALERTING. It sorts the row down and tints it, and that is all.
+-- Hiding it would make a filter into an all-clear on the one screen whose
+-- job is to say what is outstanding, and -- worse -- a key missing from
+-- gatherWorkQueue()'s output makes the dispatcher's reconcile step read it
+-- as RESOLVED, clearing a real security alert and re-raising it on wake.
+-- The ownership layer is applied by the PAGE, never inside gatherWorkQueue,
+-- so the dispatcher structurally cannot see it.
+CREATE TABLE IF NOT EXISTS work_item_state (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  item_key TEXT NOT NULL UNIQUE,
+  owner TEXT,
+  -- ⛔ DATE, not TIMESTAMPTZ: a due date is a calendar day, and "due at
+  -- midnight in whose zone" is a question nobody asked. Read it back ONLY
+  -- through complianceTrend.js's exported isoDay() -- CLAUDE.md records that
+  -- pg parses a DATE into a JS Date at LOCAL midnight, so toISOString() on
+  -- this deployment (UTC+7) hands back the PREVIOUS day, and that it already
+  -- mislabelled all 100 compliance snapshots once. A third hand-rolled
+  -- reader is forbidden.
+  due_on DATE,
+  snooze_until DATE,
+  snooze_reason TEXT,
+  assigned_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  -- ⛔ A SNOOZE WITHOUT A REASON IS HOW A QUEUE ROTS -- six months later
+  -- nobody can say why the item is parked, so nobody dares un-park it. The
+  -- NULL test comes FIRST and explicitly: `length(btrim(NULL)) > 0` is NULL,
+  -- and a CHECK is SATISFIED by NULL, which is the same trap
+  -- custom_reports' `array_length('{}',1) >= 1` already records.
+  CONSTRAINT work_item_state_snooze_needs_reason
+    CHECK (snooze_until IS NULL
+           OR (snooze_reason IS NOT NULL AND length(btrim(snooze_reason)) > 0))
+);
+
+-- Owner is the one column a fleet-wide question is asked of ("what is mine?").
+CREATE INDEX IF NOT EXISTS idx_wis_owner ON work_item_state(owner);
+
 -- Phase 7: Compliance engine. Curated check library (audit_checks) + per-device
 -- results (audit_findings), reusing lib/engines/applicability.js's predicate
 -- evaluator (predicate_config is the SAME shape as advisory_conditions.predicate_config

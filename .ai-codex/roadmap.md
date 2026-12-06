@@ -1283,9 +1283,18 @@ v2.244.9. ⛔ 89g's ruleset composition bar is REFUSED on measurement — see th
 half CLOSED in v2.244.10, its cache half still open; 89i CLOSED ENTIRELY in v2.244.11 +
 v2.244.12 (two of its four items were not what the review said — see the row); 89g's
 DISTINCT problem-rule count CLOSED in v2.244.12.** Everything else is open as written.
-⛔ **89k CLOSED and 89f CLOSED in v2.244.13; 89j AND 89d CLOSED in v2.244.14.** What is
-LEFT of the twenty is **89e alone**, which needs a schema column before any code (see
-correction 3 and the row itself).
+⛔ **89k CLOSED and 89f CLOSED in v2.244.13; 89j AND 89d CLOSED in v2.244.14; 89e's
+OWNERSHIP HALF CLOSED in v2.244.15.** ⛔ **ALL TWENTY ITEMS OF THE REVIEW HAVE NOW BEEN
+WORKED**, which is not the same as all twenty being built — several were measured and
+refused, and the running tally below is the accounting. ⛔ **Do not restate that tally as
+a single real/not-real split**: it counts at SUB-ITEM grain (89g's composition bar, 89i's
+tab strips and 89f's donut were each one refused half of an item whose other half was a
+real defect), so any three-way total over twenty is a number nobody measured. Read the
+tally, do not summarise it. ⛔ **What remains open is work
+89e's own commit deliberately deferred, not a review item**: root-cause GROUPING, which
+changes item keys and so needs a migration in `work_item_state` AND
+`notification_dispatch_log` together; and the empty-`verify`-band question recorded in
+the 89e row. Neither should be started without confirmation.
 
 ⛔ **RUNNING TALLY OF THE REVIEW'S ACCURACY, because it is the useful thing to know about
 the next external review:** of the twenty items, **three were wrong before work started**
@@ -1318,10 +1327,19 @@ switch, a login field with no perceivable boundary (1.30:1), white-on-brand at 2
 dark theme on every authenticated page, and two existing tests that pinned spelling and
 failed on correct code.
 
-⛔ **89f is NOT fully closed** — the linear-scale problem on Threats by severity (Critical
-2 invisible beside Informational 1,254,905) and the bar/donut duplication on the
-compliance cards are both still open, and both are chart-design judgements rather than
-quick fixes.
+⛔ **THIS PARAGRAPH SAID "89f is NOT fully closed" AND IT HAD BEEN FALSE SINCE v2.244.13,
+WHICH IS THE SIXTH TIME A STATUS SENTENCE IN THIS REPOSITORY HAS GONE STALE** — the five
+others are at the top of CLAUDE.md's own index, where the rule that they be corrected in
+the SAME commit is written down. It named two open items and **both were settled in
+v2.244.13, three lines above it in this very row**: the linear-scale problem on Threats by
+severity is **FIXED** (Critical/High are now scaled against each other, the three volume
+levels print exact counts with no bar, and a log axis was refused with its reason), and the
+bar/donut duplication on the compliance cards is **REFUSED on measurement** (the donut is
+the only place the percentage appears at all, it carries the compliance band hue, and it is
+the entire `scorePct === null` rendering). ⛔ **Both were chart-design judgements rather
+than quick fixes, which is exactly why the sentence survived**: it described real
+difficulty, so it kept reading as current long after the difficulty had been resolved. A
+status line that is plausible is harder to notice than one that is absurd.
 
 ⛔ **ITS OBSERVATIONS ARE A READER'S ACCOUNT OF THE RUNNING CONSOLE, NOT MEASUREMENTS
 TAKEN FROM THIS REPO**, and this file's rule is that every number in it is measured.
@@ -1357,13 +1375,24 @@ printed as body prose in the main reading path, and work nobody can own.
    own API, since v2.88.0. Browser-only is true of theme, density and corners, and of
    nothing else the review names. Column choice is in the URL by a v2.221.0 decision
    *specifically so a saved view captures it*; moving it to storage would reverse that.
-3. ⛔ **Item 4's missing owner/due-date is a RECORDED REFUSAL, not an oversight** —
-   CLAUDE.md's `/work` section and `tests/workQueueFilter.test.js:216` FAIL THE BUILD
-   on an owner/assignee/dueDate/comment control, because none is persisted anywhere
-   and a control backed by component state forgets what was typed on the screen used
-   to decide what to do next. **The complaint is still valid.** What it costs is a
-   schema decision plus retiring that test — not a UI addition. Do not add the control
-   without the column.
+3. ⛔ **Item 4's missing owner/due-date was a RECORDED REFUSAL, not an oversight —
+   AND IT WAS RETIRED DELIBERATELY IN v2.244.15, WHICH IS WHAT THIS CORRECTION ASKED
+   FOR.** CLAUDE.md's `/work` section and `tests/workQueueFilter.test.js` used to FAIL
+   THE BUILD on an owner/assignee/dueDate/comment control, because none was persisted
+   anywhere and a control backed by component state forgets what was typed on the
+   screen used to decide what to do next. The complaint was valid; what it cost was a
+   schema decision plus retiring that test, which is exactly what happened —
+   `work_item_state` is the column and the test now pins the NEW contract.
+   ⛔ **`status` AND `comment` ARE STILL REFUSED on the unchanged reasoning**, and the
+   test now asserts the absent CONTROL *and* the absent COLUMN, so adding either column
+   fails the build rather than letting the UI refusal go stale. ⛔ **A `dueDate` FILTER
+   is also still refused** although a due date is stored: a single-date equality match
+   over a deadline almost never matches, so the control would read as broken, and a
+   range control is the real answer nobody has asked for.
+   ⛔ This correction used to cite `tests/workQueueFilter.test.js:216`. **A line number
+   in prose goes stale the first time anybody edits the file above it** — that
+   assertion has since moved, and the reference is kept here only as a record of what
+   was true when the row was opened. Name the test, never the line.
 
 **CHECKED and CORRECT:** there is no `app/not-found.js`, so the raw-framework-404
 finding stands (89k).
@@ -1665,12 +1694,52 @@ green, which is the `useFocusTrap` trap CLAUDE.md already records.
 ⛔ **WHAT 89d DID NOT DO:** no route moved, no group was collapsed, and the 36 selects
 and the two responsive systems named in 89j above are still open.
 
-### 89e — work-queue ownership and bulk action. Blocked on the schema decision in correction 3
+### 89e — ⛔ **OWNERSHIP CLOSED v2.244.15. Root-cause GROUPING is deliberately still open**
 
 Owner, due date, snooze-with-reason, row multi-select with bulk acknowledge/assign,
 and root-cause grouping — ten consecutive rows reading "N licences have expired on X"
 are one procurement task fragmented ten ways, and should be one item reading "23
 licences expired across 10 firewalls".
+
+⛔ **WHAT SHIPPED (v2.244.15):** `work_item_state` (one row per item key; owner, due
+date, park-with-reason), `lib/engines/workOwnership.js` (pure) +
+`workOwnershipData.js` + `lib/workItemAck.js`, `PUT /api/work/ownership` and
+`POST /api/work/acknowledge` (both `operate`, both `blocked` in the scope register),
+row multi-select with a sticky bulk bar, an Owner and a Parked filter, and an
+ownership strip on the board. `tests/workOwnership.test.js` — 54 assertions, 27
+mutations verified red.
+
+⛔ **THE FOUR DECISIONS AMRIN TOOK, because none was derivable from the code:**
+ownership now with grouping filed separately; a park NEVER hides an item; bulk
+acknowledge only where an ack column already exists, disabled elsewhere with the
+reason; and owner as TEXT with no FK.
+
+⛔ **ROOT-CAUSE GROUPING IS THE OPEN HALF, AND SPLITTING IT WAS THE WHOLE POINT OF THE
+FIRST DECISION.** Merging ten licence rows into one item **changes an item's key**, and
+that key is simultaneously the ownership key here AND
+`notification_dispatch_log.natural_key` for `work_act_now` (literally `'work:'` + it).
+Shipping both at once means a deploy where every existing `act_now` alert resolves and
+immediately re-raises, and any ownership row written before it points at a key that no
+longer exists. **It needs a key migration in both tables, in one commit** — not a
+rendering change. UNSTARTED.
+
+⛔ **TWO DEFECTS THE WORK ITSELF FOUND, both in my own first drafts.**
+(1) `sortByOwnership` omitted the BAND from its comparator, so it sorted globally by
+ownership tier and a **parked `act_now` item sank below an overdue `verify` one** — an
+operator could push measured, live exposure below work SecVault had said it could not
+measure. Its own test caught it on the first run. (2) `lib/engines/configDiffAck.js`
+carried its explanation as a SQL `--` comment INSIDE a template literal, and the
+backticks in it **closed the literal** — a hard syntax error `node --check` cannot see
+(it is a no-op on a file reached from ESM). `tests/jsxSyntax.test.js` caught it.
+
+⛔ **AND ONE PRE-EXISTING COMMENT/CODE DISAGREEMENT WAS FOUND AND LEFT ALONE, ON
+PURPOSE.** `WorkQueueBoard.js` claimed "with NO filter applied all three always render",
+while the `Band` component it called opened with `if (items.length === 0) return null` —
+so an empty band has never rendered, filtered or not. Behaviour was carried over
+UNCHANGED rather than silently corrected to match the comment. Drawing an empty `verify`
+band with its blurb is arguably better (it shows SecVault looked and found no gap), but
+it is a visible change to every install for a claim 89e was not asked to settle. **Its
+own decision, unstarted.**
 
 ⛔ **The snooze/accept-risk half is already half-built on the far side of the app and
 the review is right that the two are not connected:** `compliance_exceptions` carries
@@ -2190,7 +2259,7 @@ which is a contract change, when the defect is one presentational cell. Reordere
 | ~~5~~ | ~~**89h**~~, ~~89k~~ | ✅ **ALL DONE** — 89h and the 404 in v2.244.6/.8, the all-dash rows, the topology opening and the search guidance in v2.244.13. Two of 89k's items were non-defects (the search) or refused with a reason (recent searches, recent paths) | small |
 | ~~6~~ | ~~**89i**~~ | ✅ **ALL FOUR HALVES DONE** — icons + contrast v2.244.9, card headings v2.244.11, `th scope` + tab semantics + `aria-live` v2.244.12. Two of the four were not what the review said: the three named tab strips are NAVIGATION and `role="tab"` on them is refused, and `aria-sort` outside `/devices` has nothing to fix | medium |
 | 7 | **89g** (rest) · ⛔ **89j CLOSED v2.244.14** | ⛔ **89g's ruleset bar stays REFUSED and the DISTINCT count it exposed is DONE (v2.244.12)** — the panel now says how many rules carry a problem at all. What remains there is the rule-hygiene stacked bars, the score contribution bar, sparklines and the fleet map's colour attribute. ⛔ **89j is closed**: four token families added, three of its claims measured and found wrong, the breakpoint half REFUSED with a registry. The residual it filed is the 36 `<select>` bypassing the shared class | medium |
-| 8 | ⛔ **89d CLOSED v2.244.14** · **89e** | 89d shipped as "split the two jobs" — the in-page strip became a two-item `?view=` toggle and the sidebar group stayed the navigation, so v2.227.0 was NOT reversed; the Overview's two colliding labels were renamed without moving a key; and Settings is pinned outside the nav scroller, which was measured 248px below the fold with four groups open. ⛔ **89e is the last of the twenty** and still needs the schema column in correction 3 — do not add the control without it | large |
+| 8 | ⛔ **89d CLOSED v2.244.14** · ⛔ **89e OWNERSHIP CLOSED v2.244.15** | 89d shipped as "split the two jobs". 89e shipped the ownership half: `work_item_state`, two `operate`-gated routes, multi-select with a bulk bar, an Owner/Parked filter and an ownership strip, under three asserted properties — it never moves a band, a park never removes an item, and the `work_act_now` dispatcher structurally cannot see any of it. ⛔ **Root-cause GROUPING is the open half and is NOT a rendering change**: it moves item keys, which are also the dispatch dedup keys, so it needs a migration in `work_item_state` and `notification_dispatch_log` in one commit. | large |
 
 ## Row 88 — `tests/dataDirAcl.test.js` can be satisfied by prose (opened 2026-12-03)
 

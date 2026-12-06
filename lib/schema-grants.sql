@@ -150,6 +150,7 @@ GRANT SELECT ON TABLE config_diffs TO claude_readonly, nocvault_readonly;
 GRANT SELECT ON TABLE config_backups TO claude_readonly, nocvault_readonly;
 GRANT SELECT ON TABLE rule_analysis_results TO claude_readonly, nocvault_readonly;
 GRANT SELECT ON TABLE finding_acknowledgements TO claude_readonly, nocvault_readonly;
+GRANT SELECT ON TABLE work_item_state TO claude_readonly, nocvault_readonly;
 GRANT SELECT ON TABLE cve_assessment_acknowledgements TO claude_readonly, nocvault_readonly;
 GRANT SELECT ON TABLE audit_checks TO claude_readonly, nocvault_readonly;
 GRANT SELECT ON TABLE audit_findings TO claude_readonly, nocvault_readonly;

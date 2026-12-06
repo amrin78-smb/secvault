@@ -322,6 +322,8 @@ const API_ROUTES = [
   { path: '/api/users/{id}/device-scope', methods: ['GET', 'PUT'], capability: 'manage_users' },
   { path: '/api/vpn/detections/export', methods: ['GET'], capability: 'view_identity' },
   { path: '/api/vpn/fleet', methods: ['GET'], capability: null },
+  { path: '/api/work/acknowledge', methods: ['POST'], capability: 'operate' },
+  { path: '/api/work/ownership', methods: ['PUT'], capability: 'operate' },
 ];
 
 // ⛔ A HANDFUL OF PROBES AGAINST THE MATCHER ITSELF, not against a route. The

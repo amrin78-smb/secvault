@@ -1239,6 +1239,37 @@ const REGISTRY = [
   { mod: 'lib/osBranchData.js', fn: 'loadOpenAdvisoryCounts', args: () => [], spec: { object: ['byDevice'] } },
   { mod: 'lib/osBranchData.js', fn: 'loadUnfixableAdvisories', args: () => [], spec: { object: ['items', 'summary'] } },
 
+  // ── the work queue's ownership layer (roadmap 89e) ──────────────────────
+  //
+  // ⛔ NEITHER OF THESE IS REACHED BY THE gatherWorkQueue ENTRY, because the
+  // ownership layer is applied by the PAGE and deliberately never by the
+  // gather — that separation is what keeps a snooze out of the `work_act_now`
+  // dispatcher, so the sweep has to come at these directly.
+  //
+  // ⛔ AND BOTH SWALLOW A FAILED READ INTO `null` SO THE PAGE CAN SAY
+  // "ownership could not be read" RATHER THAN CLAIM NOBODY OWNS ANYTHING —
+  // which is exactly the shape harvestSwallowedErrors CANNOT see, since there
+  // is no {ok:false,error} to harvest. What catches a broken query here is the
+  // DELIBERATE ABSENCE OF `nullable` on both specs: checkShape reports a null
+  // as "returned null, which no caller handles", so the entry FAILS. ⛔ Do not
+  // add `nullable: true` to either of these to quieten a red run — it would
+  // turn both into guards that cannot fire, on a table one deploy behind a
+  // server will not have.
+  //
+  // ⛔ `loadWorkItemState` NEEDS A NON-EMPTY KEY LIST OR IT SHORT-CIRCUITS
+  // BEFORE ITS QUERY and dbcheck reports `blocked` — the `windowAppBytes`
+  // lesson recorded in classifyResult. The key below is well-formed and
+  // almost certainly matches nothing, which is correct: an empty Map is
+  // reported as an unverified row shape, not as a pass.
+  { mod: 'lib/engines/workOwnershipData.js', fn: 'loadWorkItemState', args: () => [['cve:CVE-2026-0001']], spec: { map: true, valueKeys: ['item_key', 'owner', 'due_on', 'snooze_until', 'snooze_reason', 'assigned_by', 'updated_at'] } },
+  // ⛔ NO `rowKeys` HERE: loadOwners maps to an array of plain STRINGS, not of
+  // row objects. Declaring `rowKeys: ['owner']` passes today only because
+  // production's table is empty, and would report a FAILURE caused by the
+  // DECLARATION the first time anybody assigned an owner — the exact
+  // cries-wolf shape this file records for `countFleetFailingChecks`, which was
+  // declared `array` when it returns a number.
+  { mod: 'lib/engines/workOwnershipData.js', fn: 'loadOwners', args: () => [], spec: { array: true } },
+
   // ── scheduled report delivery ───────────────────────────────────────────
   //
   // ⛔ ONLY THE READ HALF IS REGISTERED, and that is a limit of this gate

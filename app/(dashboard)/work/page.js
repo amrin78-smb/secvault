@@ -5,6 +5,18 @@ import WorkQueueBoard from '../../../components/work/WorkQueueBoard';
 import { pool } from '../../../lib/db';
 import { gatherWorkQueue } from '../../../lib/engines/workQueueData';
 import { rankItems, summarise, filterWorkItems, workFilterOptions } from '../../../lib/engines/workQueue';
+// ⛔ THE OWNERSHIP LAYER IS APPLIED **HERE**, AFTER THE GATHER, AND THAT IS A
+// STRUCTURAL SAFETY PROPERTY RATHER THAN A LAYOUT CHOICE (roadmap 89e).
+// `gatherWorkQueue()` is also what the 15-minute `work_act_now` dispatch poll
+// calls, and notification_dispatch_log's natural key for that alert type is
+// literally 'work:' + an item's key. If an owner, a due date or a snooze could
+// reach the gather, an item dropped or re-keyed there would make the
+// dispatcher's reconcile step read a live alert as RESOLVED, clear it, and
+// re-raise it later — so somebody parking a task would silently resolve a
+// security alert. Keeping this out of workQueueData.js means the dispatcher
+// cannot see it even by accident.
+import { applyOwnership, sortByOwnership, ownershipSummary } from '../../../lib/engines/workOwnership';
+import { loadWorkItemState, loadOwners } from '../../../lib/engines/workOwnershipData';
 import { evaluateSegmentation } from '../../../lib/engines/segmentationData';
 import { evaluateAllApplications } from '../../../lib/engines/applicationViewData';
 import { buildWorkQueueAnswer } from '../../../lib/answers';
@@ -109,7 +121,24 @@ export default async function WorkQueuePage({ searchParams }) {
 
   const sources = gathered.sources;
 
-  const items = rankItems(gathered.items);
+  const ranked = rankItems(gathered.items);
+
+  // ⛔ `null` AND AN EMPTY MAP ARE DIFFERENT ANSWERS AND ARE NOT COLLAPSED.
+  // loadWorkItemState returns null when the READ FAILED; applyOwnership turns
+  // that into an explicit `ownership: null` on every item, which the board
+  // states on screen and which withholds the assignment controls. An empty Map
+  // means nobody has assigned anything, which is an ordinary and very common
+  // state. Rendering the first as the second would be a failed read presented
+  // as a fact — on the screen an operator uses to decide what to do next.
+  const state = await loadWorkItemState(pool, ranked.map((i) => i.key));
+  const owned = applyOwnership(ranked, state, new Date());
+
+  // ⛔ SORTS WITHIN A BAND ONLY, AND NEVER FILTERS. An active snooze sinks a
+  // row and an overdue due date lifts one, but nothing here can move an item
+  // between bands: a band is a claim about EVIDENCE, and a date somebody typed
+  // is evidence about a plan rather than about a firewall.
+  const items = sortByOwnership(owned);
+  const ownership = ownershipSummary(items);
 
   // ⛔ THE SUMMARY IS COMPUTED ON THE **UNFILTERED** LIST, AND THAT SEPARATION
   // IS THE WHOLE SAFETY PROPERTY OF ADDING FILTERS TO THIS PAGE.
@@ -130,6 +159,8 @@ export default async function WorkQueuePage({ searchParams }) {
     type: searchParams?.type || '',
     evidence: searchParams?.evidence || '',
     device: searchParams?.device || '',
+    owner: searchParams?.owner || '',
+    snoozed: searchParams?.snoozed || '',
     q: searchParams?.q || '',
   };
   const shown = filterWorkItems(items, filters);
@@ -137,6 +168,15 @@ export default async function WorkQueuePage({ searchParams }) {
   // the controls for the others — a filter set that collapses as you use it is
   // one you cannot back out of.
   const options = workFilterOptions(items);
+
+  // ⛔ THE OWNER LIST IS THE UNION OF "OWNS SOMETHING ON SCREEN" AND "OWNS
+  // ANYTHING ON RECORD". Deriving it from the items alone would drop an owner
+  // whose only item is currently filtered out, so the control would empty as
+  // it is used — the collapsing-filter-set failure this page already guards
+  // against for every other field. A failed read returns null and simply
+  // contributes nothing rather than emptying the control.
+  const recorded = await loadOwners(pool);
+  options.owners = [...new Set([...(options.owners || []), ...(recorded || [])])].sort();
 
   return (
     <div>
@@ -146,7 +186,7 @@ export default async function WorkQueuePage({ searchParams }) {
         eyebrow={`${items.length} item${items.length === 1 ? '' : 's'} across ${summary.sourcesTotal} engines`}
       />
       <WorkQueueBoard
-        result={{ items: shown, summary, answer, sources }}
+        result={{ items: shown, summary, answer, sources, ownership }}
         totalItems={items.length}
         options={options}
       />

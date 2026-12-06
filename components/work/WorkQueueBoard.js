@@ -1,21 +1,16 @@
-import Link from 'next/link';
-import { IconChevronDown } from '../icons';
 import Card, { CardBody } from '../ui/Card';
-import Badge from '../ui/Badge';
 import AnswerHeader from '../ui/AnswerHeader';
 import Disclosure from '../ui/Disclosure';
 import EmptyState from '../ui/EmptyState';
-// ⛔ THE SHARED RAMP, NOT A LOCAL ONE. This file briefly declared its own
-// {critical:danger, high:warning, medium:info...} map and tests/designSystemRamp
-// caught it: `info` is BLUE, and blue is the brand hue, deliberately kept out
-// of the severity ramp so that --primary stays unambiguous (see the Design
-// System note in CLAUDE.md — dropping blue out of severity is what makes the
-// whole separation hold). Never re-declare this locally.
-import { SEVERITY_BADGE_COLOR } from '../analysis/severityRamp';
-// ⛔ ONE MAP, SHARED WITH THE FILTER BAR. Two copies had already drifted —
-// see workItemTypes.js for what each was missing and for the guard.
-import { workTypeLabel } from './workItemTypes';
 import WorkQueueFilters from './WorkQueueFilters';
+// ⛔ THE BAND LIST IS A CLIENT COMPONENT SINCE roadmap 89e, because
+// multi-select is inherently stateful. Everything that does NOT need state
+// stayed in this file and on the server: the answer sentence, both
+// incompleteness banners and the methodology disclosure. That split is
+// deliberate — the banners ARE this page's honesty layer and must render even
+// if hydration never happens, and this page is its own headline, with nothing
+// else to read while JS loads.
+import WorkQueueList from './WorkQueueList';
 
 // THE WORK QUEUE, drawn. One ranked list across every engine in the product.
 //
@@ -36,238 +31,14 @@ import WorkQueueFilters from './WorkQueueFilters';
 // gap in what SecVault can see is neither good news nor bad news, and giving it
 // a severity colour would claim one or the other.
 
-const BANDS = [
-  {
-    key: 'act_now',
-    title: 'Act now',
-    blurb: 'Measured evidence that something is exposed or broken right now.',
-    dot: 'var(--sev-crit)',
-  },
-  {
-    key: 'scheduled',
-    title: 'Scheduled',
-    blurb: 'Confirmed and real, but it does not need to happen today.',
-    dot: 'var(--sev-med)',
-  },
-  {
-    key: 'verify',
-    title: 'Needs a human',
-    blurb:
-      'SecVault cannot measure these. They are not lower priority — they are unverifiable, '
-      + 'which is a different thing, and they are listed rather than dropped for exactly that reason.',
-    // ⛔ Hueless. Never a severity colour.
-    dot: 'var(--unmeasured)',
-  },
-];
-
-
-
-const LABEL = {
-  fontSize: 'var(--text-xs)',
-  textTransform: 'uppercase',
-  letterSpacing: '0.04em',
-  color: 'var(--text-muted)',
-  fontWeight: 600,
-};
-
-// The four questions every item must answer. ⛔ "How will I know it is done" is
-// the one that separates this from a findings list — CLAUDE.md's rule-cleanup
-// section makes the same point: listing unused rules is what the competition
-// already does; stating whether the change actually went is what it cannot.
-function Field({ label, children }) {
-  if (!children) return null;
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-      <span style={LABEL}>{label}</span>
-      <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-        {children}
-      </span>
-    </div>
-  );
-}
-
-/**
- * One item. Native <details>, so this stays a SERVER component — no client JS,
- * no state, no hydration, and it survives AutoRefresh's router.refresh().
- *
- * ⛔ COLLAPSED IS NOT TRUNCATED. The obvious alternative — render only the top
- * five — was rejected: it hides the rest behind nothing, so an operator reaches
- * the bottom of a short list and believes they are finished. That is precisely
- * the lie the truncation banner on this page exists to prevent, and it would be
- * worse, because nothing would disclose it. Collapsing removes no item, no
- * count and no band total.
- *
- * ⛔ WHAT STAYS VISIBLE IS THE IDENTITY, and it is chosen by the same test used
- * for the tunnel-page disclosure: could a reader who never expands this draw a
- * WRONG conclusion? Type, count, title, affected firewalls and the
- * "not measurable" marker all stay out — they are what the item IS. The four
- * explanatory fields go behind the click, because not knowing WHY yet is not
- * the same as being misled.
- *
- * ⛔ NOTHING OPENS BY DEFAULT ANY MORE (v2.218.0). The first item of each band
- * used to, on the argument that "a page of uniformly closed rows teaches
- * nobody that there is anything underneath them". That argument is real but it
- * was being paid for three times over: with three bands it expanded THREE
- * items, pushing the rest of the queue — the part an operator is triaging —
- * below the fold on arrival, and it did so on every load and every
- * AutoRefresh. Discoverability is carried by the chevron on every row instead,
- * which is the affordance that was already there. A triage list's default
- * state is compact.
- */
-function WorkItem({ item }) {
-  const unmeasured = item.evidence === 'unmeasured';
-  return (
-    <details
-      className="wq-item"
-      style={{
-        border: '1px solid var(--border)',
-        borderLeft: `3px solid ${unmeasured ? 'var(--unmeasured)' : 'var(--border)'}`,
-        borderRadius: 'var(--radius)',
-        background: 'var(--bg-card)',
-      }}
-    >
-      <summary>
-        <Badge color={SEVERITY_BADGE_COLOR[item.severity] || 'neutral'}>
-          {workTypeLabel(item.type)}
-        </Badge>
-        {item.count > 1 ? (
-          <span style={{ ...LABEL, color: 'var(--text-secondary)', flex: 'none' }}>×{item.count}</span>
-        ) : null}
-
-        <span
-          style={{
-            fontSize: 'var(--text-base)',
-            fontWeight: 600,
-            color: 'var(--text-primary)',
-            minWidth: 0,
-            // ⛔ ONE auto-sizing element in this row. The title absorbs the free
-            // space so the scope text and chevron sit hard right on EVERY row,
-            // including items with no affects list. Two competing
-            // `margin-left: auto` (here and on the chevron) made flexbox split
-            // the slack between them, so the scope column drifted with each
-            // row's title length.
-            flex: 1,
-          }}
-        >
-          {item.title}
-        </span>
-
-        {/* ⛔ Says what KIND of claim this is, and stays on the collapsed row —
-            a reader scanning without expanding must still see that this one is
-            not a measurement. */}
-        {unmeasured ? (
-          <span
-            className="badge"
-            style={{
-              flex: 'none',
-              background: 'var(--surface-subtle)',
-              color: 'var(--unmeasured)',
-              border: '1px solid var(--border)',
-            }}
-            title="SecVault could not measure this. It is listed so that the gap is visible, not because it was observed."
-          >
-            not measurable
-          </span>
-        ) : null}
-
-        {/* The scope, on the closed row. Which firewalls are involved is how an
-            operator decides whether this is theirs before opening anything. */}
-        {item.affects && item.affects.length ? (
-          <span
-            style={{
-              fontSize: 'var(--text-xs)',
-              color: 'var(--text-muted)',
-              textAlign: 'right',
-              flex: '0 1 auto',
-              minWidth: 0,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {item.affects.join(', ')}
-          </span>
-        ) : null}
-
-        <IconChevronDown className="wq-chevron" width={16} height={16} aria-hidden="true" />
-      </summary>
-
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
-          gap: 'var(--s3) var(--s4)',
-          padding: 'var(--s3) var(--s4) var(--s4)',
-        }}
-      >
-        <Field label="Why it is here">{item.why}</Field>
-        <Field label="What to do">{item.action}</Field>
-        <Field label="How you will know it is done">{item.done}</Field>
-        {item.affects && item.affects.length ? (
-          <Field label="Affects">{item.affects.join(', ')}</Field>
-        ) : null}
-
-        {item.href ? (
-          <div>
-            <Link href={item.href} className="btn btn-secondary" style={{ fontSize: 'var(--text-sm)' }}>
-              Open
-            </Link>
-          </div>
-        ) : null}
-      </div>
-    </details>
-  );
-}
-
-function Band({ band, items }) {
-  if (items.length === 0) return null;
-  return (
-    <Card>
-      <CardBody>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)' }}>
-          <div>
-            <h2
-              style={{
-                margin: 0,
-                fontSize: 'var(--text-lg)',
-                fontWeight: 600,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 'var(--s2)',
-              }}
-            >
-              <span
-                aria-hidden="true"
-                style={{ width: 8, height: 8, borderRadius: '50%', background: band.dot, flex: 'none' }}
-              />
-              {band.title}
-              <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>({items.length})</span>
-            </h2>
-            <p
-              style={{
-                margin: 'var(--s1) 0 0',
-                fontSize: 'var(--text-sm)',
-                color: 'var(--text-secondary)',
-                maxWidth: '95ch',
-              }}
-            >
-              {band.blurb}
-            </p>
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s3)' }}>
-            {items.map((it) => (
-              <WorkItem key={it.key} item={it} />
-            ))}
-          </div>
-        </div>
-      </CardBody>
-    </Card>
-  );
-}
-
+// ⛔ BANDS, Field, WorkItem AND Band MOVED TO WorkQueueList.js (roadmap 89e),
+// NOT COPIED. Two renderers for one row is the duplication this directory has
+// already been bitten by twice — workItemTypes.js records two type-label maps
+// that had each lost entries the other had. The band config moved with them
+// because it is the list's own data, and leaving a copy here would be a second
+// source of the `verify` band's hueless dot and its blurb.
 export default function WorkQueueBoard({ result, totalItems, options }) {
-  const { items, summary, answer, sources } = result;
-  const byBand = (key) => items.filter((i) => i.band === key);
+  const { items, summary, answer, sources, ownership } = result;
   // ⛔ `items` IS THE FILTERED LIST; `summary` DESCRIBES THE WHOLE QUEUE.
   // The headline sentence, the band counts and both incompleteness banners
   // below are deliberately computed from the UNFILTERED queue in
@@ -275,7 +46,6 @@ export default function WorkQueueBoard({ result, totalItems, options }) {
   // let "Severity: critical" with no matches render this page's own headline
   // as "nothing outstanding".
   const total = typeof totalItems === 'number' ? totalItems : items.length;
-  const filtered = total !== items.length;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s4)' }}>
@@ -293,6 +63,70 @@ export default function WorkQueueBoard({ result, totalItems, options }) {
 
       {options ? (
         <WorkQueueFilters options={options} shown={items.length} total={total} />
+      ) : null}
+
+      {/* ⛔ THE OWNERSHIP STRIP IS COUNTS, NEVER A PERCENTAGE, and it is
+          computed on the UNFILTERED queue for the same reason `summarise()` is
+          — a "92% owned" figure under a narrowed list would be a second,
+          disagreeing measure of the same queue beside the band counts. Owned
+          and unowned are both printed because "14 owned" alone reads as
+          progress whatever the denominator is. */}
+      {ownership && !ownership.unavailable && (ownership.owned > 0 || ownership.snoozed > 0) ? (
+        <Card>
+          <CardBody>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--s4)', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
+              <span><strong>{ownership.owned}</strong> owned</span>
+              <span><strong>{ownership.unowned}</strong> unowned</span>
+              {ownership.overdue > 0 ? (
+                <span style={{ color: 'var(--tint-warn-fg)' }}>
+                  <strong>{ownership.overdue}</strong> past their due date
+                </span>
+              ) : null}
+              {ownership.snoozed > 0 ? (
+                <span>
+                  <strong>{ownership.snoozed}</strong> parked — still counted above and still alerted on
+                </span>
+              ) : null}
+              {/* ⛔ NEVER FOLDED INTO THE COUNTS BESIDE IT. A date SecVault
+                  cannot read is a fault in our own store, not a fact about the
+                  work, and the two send a reader to different places. */}
+              {ownership.unreadable > 0 ? (
+                <span style={{ color: 'var(--unmeasured)' }}>
+                  <strong>{ownership.unreadable}</strong> with a date that could not be read
+                </span>
+              ) : null}
+            </div>
+          </CardBody>
+        </Card>
+      ) : null}
+
+      {/* ⛔ A FAILED OWNERSHIP READ IS SAID OUT LOUD, AND THE CONTROLS GO AWAY
+          WITH IT. `ownership.unavailable` means the `work_item_state` read
+          FAILED — which is a different answer from "nobody has assigned
+          anything", and rendering it as the latter would be a failed read
+          presented as a fact on the screen an operator triages from. Selection
+          and the per-item form are both withheld rather than shown empty,
+          because a bulk assignment made over state nobody can see would
+          silently overwrite somebody else's, with no undo. The QUEUE itself is
+          unaffected: every item, band and count below is computed from the
+          engines, not from this table. */}
+      {ownership && ownership.unavailable ? (
+        <Card>
+          <CardBody>
+            <div
+              style={{
+                borderLeft: '3px solid var(--unmeasured)',
+                paddingLeft: 'var(--s3)',
+                fontSize: 'var(--text-sm)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <strong>Ownership could not be read.</strong> Owners, due dates and parked items are
+              not shown, and assignment is unavailable until this clears — this is not a statement
+              that nothing is assigned. The queue below is unaffected.
+            </div>
+          </CardBody>
+        </Card>
       ) : null}
 
       {/* ⛔ A FAILED SOURCE IS A BANNER, NOT A FOOTNOTE. The queue is shorter
@@ -396,19 +230,10 @@ export default function WorkQueueBoard({ result, totalItems, options }) {
         </Card>
       ) : null}
 
-      {/* ⛔ UNDER A FILTER, A BAND WITH NO MATCHES IS HIDDEN RATHER THAN DRAWN
-          EMPTY — but with NO filter applied all three always render, which is
-          the rule this file opens with: `verify` is never a collapsed footer,
-          because a firewall SecVault cannot collect from produces no CVEs, no
-          failing checks and no rule findings, and this band is where that is
-          said out loud. Hiding it when the operator has explicitly narrowed to
-          another band is not hiding it from the product; the chips above say
-          what was narrowed, and clearing them brings it back. */}
-      {BANDS.map((band) => {
-        const inBand = byBand(band.key);
-        if (filtered && inBand.length === 0) return null;
-        return <Band key={band.key} band={band} items={inBand} />;
-      })}
+      <WorkQueueList
+        items={items}
+        ownershipUnavailable={!!(ownership && ownership.unavailable)}
+      />
 
       <Card>
         <CardBody>
@@ -437,6 +262,15 @@ export default function WorkQueueBoard({ result, totalItems, options }) {
               SecVault will independently observe that it is done — a re-assessed version, a
               re-collected ruleset, a re-evaluated check. The one exception is the unreviewed config
               change, where acknowledgement is the action.
+            </p>
+            <p style={{ margin: 0 }}>
+              <strong>An owner, a due date and a park are decisions, not measurements.</strong>{' '}
+              They are stored and they survive a reload, but they never change an item&rsquo;s band,
+              its severity, its evidence grade, or whether it is alerted on. A park does not remove
+              anything: a parked item is still listed, still counted in the band totals above and
+              still dispatched to your notification channels &mdash; it is sorted down and dimmed,
+              and that is all. Nothing can promote an item into <code>Act now</code> except
+              measured evidence, so an overdue date cannot.
             </p>
             <p style={{ margin: 0 }}>
               Sources read this time:{' '}
