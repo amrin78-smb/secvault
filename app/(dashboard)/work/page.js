@@ -1,4 +1,6 @@
+import { Suspense } from 'react';
 import PageHeader from '../../../components/ui/PageHeader';
+import PendingRegion from '../../../components/ui/PendingRegion';
 import Card, { CardBody } from '../../../components/ui/Card';
 import EmptyState from '../../../components/ui/EmptyState';
 import WorkQueueBoard from '../../../components/work/WorkQueueBoard';
@@ -49,7 +51,55 @@ export const dynamic = 'force-dynamic';
 // declared security boundary. Passing the result keeps the work happening
 // exactly once on this render, and keeps the cost where a reader can see it.
 
-export default async function WorkQueuePage({ searchParams }) {
+// ⛔ ═══ THE SHELL FLUSHES BEFORE THE DATA (roadmap 89c, the cache half) ════
+// This page used to await `evaluateSegmentation` — measured at 9.8s cold over
+// 1,803 rules, 16 firewalls and a 65-day evidence window — plus
+// `evaluateAllApplications` and an 13-source gather BEFORE emitting a byte. On
+// a hard load that is the whole page blank for the duration; the route-level
+// `loading.js` only covers a NAVIGATION, so a first load or a refresh got
+// nothing at all.
+//
+// The page component is now synchronous and renders the header immediately;
+// everything slow moved into `<WorkQueueData>` behind a `<Suspense>`, so Next
+// flushes the shell and streams the rest.
+//
+// ⛔ THE DATA REGION IS ONE SUSPENSE BOUNDARY, NEVER ONE PER SOURCE. Streaming
+// each source separately is the obvious next step and it is forbidden:
+// `summarise()` computes the band counts over the WHOLE item list and
+// `buildWorkQueueAnswer` may not claim an empty queue while any source is
+// missing — so a first paint over 11 of 13 sources would render "Nothing is
+// outstanding across any engine" over an incomplete read. That is the
+// filter-becoming-an-all-clear bug reached through streaming.
+//
+// ⛔ THE EYEBROW MOVED INSIDE with the data, because it COUNTS items and a
+// count is an answer. It cannot be part of the shell, and inventing a
+// placeholder for it would be worse than leaving it out.
+export default function WorkQueuePage({ searchParams }) {
+  return (
+    <div>
+      {/* ⛔ The ONLY h1 on the page, rendered before any query runs — its text
+          is known in advance and is not a claim about the answer, which is the
+          same test `loading.js` applies to showing the page's name. */}
+      <PageHeader
+        title="Work queue"
+        subtitle="Everything outstanding across the product, in the order worth doing it."
+      />
+      <Suspense
+        fallback={(
+          <PendingRegion
+            label="Working out what is outstanding…"
+            note={'Thirteen engines are being read, including a fleet-wide segmentation pass over '
+              + 'every rule with its traffic evidence. That one is the slow part.'}
+          />
+        )}
+      >
+        <WorkQueueData searchParams={searchParams} />
+      </Suspense>
+    </div>
+  );
+}
+
+async function WorkQueueData({ searchParams }) {
   // ⛔ A FAILURE HERE IS LEFT TO THE GATHER TO REPORT, AND THE SECOND ERROR
   // CHANNEL THAT USED TO LIVE HERE IS NOW GONE. While gatherSegmentation() only
   // read what it was handed, recording the message was the only way the page
@@ -99,12 +149,11 @@ export default async function WorkQueuePage({ searchParams }) {
   }
 
   if (fatal) {
+    // ⛔ NO PageHeader HERE ANY MORE — the shell above already rendered the only
+    // h1, and a second one would break the one-h1-per-page rule
+    // `tests/pageHeading.test.js` enforces.
     return (
       <div>
-        <PageHeader
-          title="Work queue"
-          subtitle="Everything outstanding across the product, in the order worth doing it."
-        />
         <Card>
           <CardBody>
             <EmptyState
@@ -180,11 +229,20 @@ export default async function WorkQueuePage({ searchParams }) {
 
   return (
     <div>
-      <PageHeader
-        title="Work queue"
-        subtitle="Everything outstanding across the product, in the order worth doing it."
-        eyebrow={`${items.length} item${items.length === 1 ? '' : 's'} across ${summary.sourcesTotal} engines`}
-      />
+      {/* ⛔ The count that used to be the PageHeader eyebrow lives here now: it
+          is an ANSWER, so it cannot render in the shell ahead of the data. */}
+      <p
+        style={{
+          margin: '0 0 var(--s3)',
+          fontSize: 'var(--text-xs)',
+          textTransform: 'uppercase',
+          letterSpacing: '0.04em',
+          color: 'var(--text-muted)',
+          fontWeight: 600,
+        }}
+      >
+        {`${items.length} item${items.length === 1 ? '' : 's'} across ${summary.sourcesTotal} engines`}
+      </p>
       <WorkQueueBoard
         result={{ items: shown, summary, answer, sources, ownership }}
         totalItems={items.length}

@@ -1284,8 +1284,20 @@ half CLOSED in v2.244.10, its cache half still open; 89i CLOSED ENTIRELY in v2.2
 v2.244.12 (two of its four items were not what the review said — see the row); 89g's
 DISTINCT problem-rule count CLOSED in v2.244.12.** Everything else is open as written.
 ⛔ **89k CLOSED and 89f CLOSED in v2.244.13; 89j AND 89d CLOSED in v2.244.14; 89e's
-OWNERSHIP HALF CLOSED in v2.244.15.** ⛔ **EVERY ONE OF THE TWENTY HAS NOW BEEN EXAMINED, AND THREE STILL CARRY REAL OPEN
-WORK.** An earlier version of this line said all twenty "HAVE NOW BEEN WORKED", which
+OWNERSHIP HALF CLOSED in v2.244.15.** ⛔ **ROW 89 IS CLOSED. All twenty examined, and the last three closed in v2.244.16
+(89e's grouping half, 89c's cache half, and 89g entirely).** The paragraph below is kept as
+the record of what was open and when, because an earlier version of this line said all
+twenty "HAVE NOW BEEN WORKED" while three carried real work — written in the 89e commit,
+when 89e was the last item to be REACHED, and read back as though the row were finished.
+
+⛔ **WHAT 89e, 89c AND 89g DID *NOT* DO, filed rather than silently dropped:** the 36
+`<select>` bypassing `.input`/`.select` (two with recorded reasons), the two responsive
+systems that disagree (`.kpi-row` at 1320/1100/860/640 against the column chooser at
+1200/1000/820), whether an empty `verify` band should render rather than vanish, and the
+`?find=` round trip on the fleet map (it seeds the search box; typing does not write back
+to the URL). None is a review item.
+
+⛔ **THE EARLIER STATE, FOR THE RECORD:** An earlier version of this line said all twenty "HAVE NOW BEEN WORKED", which
 overstated it — written in the 89e commit, when 89e was the last item to be *reached*,
 and read back as though the row were finished. ⛔ **Still open, and none of it is a
 review item nobody looked at:**
@@ -1554,7 +1566,48 @@ bullet) — `StandardCard` draws a stacked pass/fail/warning/na bar AND a donut 
 percentage — and the review's "about 260 words removed" figure was never re-measured
 after the fact. The word count was not the point; the placement was.
 
-### 89c — perceived performance. ⛔ **THE SHELL HALF IS CLOSED (v2.244.10); THE CACHE HALF IS STILL OPEN** — and the `/work` timing turned out to be CHECKED all along, by this repo's own measurement
+### 89c — perceived performance. ⛔ **CLOSED ENTIRELY. Shell half v2.244.10; the remaining half v2.244.16 — and TWO of its three asks were unavailable rather than unbuilt**
+
+⛔ **WHAT SHIPPED (v2.244.16): THE SHELL FLUSHES BEFORE THE DATA.** `/work`, `/devices`,
+`/compliance` and `/analysis` had synchronous page components wrapped around an `await`,
+so nothing reached the browser until every query finished — and `loading.js` only covers a
+NAVIGATION, so a hard load or a refresh got nothing at all. Each page component is now
+SYNCHRONOUS and renders its header immediately; the slow work moved into an async child
+behind a `<Suspense>` with `components/ui/PendingRegion.js` as the fallback.
+
+⛔ **MEASURED, NOT ASSUMED, AND v2.244.10 IS WHY.** Its sibling feature shipped a
+server-component implementation that read as correct, passed its own guard, and was
+measured doing NOTHING. So this was probed on a running server with a 4s delay injected
+into the data region: the `<h1>` and the pending region flushed at **54ms**, the data at
+**4,123ms** — a 4,072ms lead. Re-measured across all four pages with no delay, every one
+flushes its shell in its own chunk first. ⛔ **The lead EQUALS the data's cost**, so on
+production `/work` it is the ~10s segmentation pass.
+
+⛔ **"PUT SKELETON ROWS IN THE DATA REGION" IS REFUSED, AND THE REFUSAL IS INHERITED RATHER
+THAN INVENTED.** `loading.js` already records it — "a fake table of grey bars implies a
+shape the answer may not have ... a skeleton pre-announces rows that will never arrive" —
+and it gets STRONGER one layer in, because the header has already rendered so the reader is
+further into believing the page. On `/work` specifically an EMPTY result is a real and
+meaningful answer, an all-clear this product stands behind; grey bars would pre-announce the
+opposite. `PendingRegion` is hueless, names what is being computed, carries `aria-busy`, and
+says **"This is not a result yet. Nothing here says whether anything is outstanding."**
+
+⛔ **"STREAM COUNTS AHEAD OF ROWS" IS NOT AVAILABLE, AND THE REASON IS ARITHMETIC RATHER
+THAN EFFORT.** The counts a reader wants are the band totals, and `summarise()` computes
+them over the WHOLE item list — the same list the rows come from. There is nothing to send
+earlier. ⛔ **And the one shape that WOULD send something earlier is forbidden**: streaming
+each source separately would let a first paint over 11 of 13 sources render "Nothing is
+outstanding across any engine" over an incomplete read — the filter-becoming-an-all-clear
+bug reached through streaming instead of through a query parameter. `/work` therefore has
+**exactly ONE** Suspense boundary and a test pins the count.
+
+⛔ **A FALLBACK HEADER CARRIES THE PAGE NAME AND NOTHING ELSE.** The first draft gave each
+one a subtitle I had written — invented copy, which would ALSO have changed when the real
+(view-dependent) subtitle arrived. The rule is `loading.js`'s own: a page's NAME is known
+before the first query runs and is not a claim about the answer. A test derives the expected
+title from the nav registry so a fallback title cannot drift from the h1 that replaces it.
+
+⛔ **The `/work` timing turned out to be CHECKED all along, by this repo's own measurement**
 
 ~15s on `/work` with the entire content area blank but for a centred spinner — header,
 title and filters all gone, so nothing on screen confirmed the click landed — and 6-8s
@@ -1704,7 +1757,7 @@ green, which is the `useFocusTrap` trap CLAUDE.md already records.
 ⛔ **WHAT 89d DID NOT DO:** no route moved, no group was collapsed, and the 36 selects
 and the two responsive systems named in 89j above are still open.
 
-### 89e — ⛔ **OWNERSHIP CLOSED v2.244.15. Root-cause GROUPING is deliberately still open**
+### 89e — ⛔ **CLOSED ENTIRELY. Ownership v2.244.15; root-cause GROUPING v2.244.16**
 
 Owner, due date, snooze-with-reason, row multi-select with bulk acknowledge/assign,
 and root-cause grouping — ten consecutive rows reading "N licences have expired on X"
@@ -1724,14 +1777,56 @@ ownership now with grouping filed separately; a park NEVER hides an item; bulk
 acknowledge only where an ack column already exists, disabled elsewhere with the
 reason; and owner as TEXT with no FK.
 
-⛔ **ROOT-CAUSE GROUPING IS THE OPEN HALF, AND SPLITTING IT WAS THE WHOLE POINT OF THE
-FIRST DECISION.** Merging ten licence rows into one item **changes an item's key**, and
-that key is simultaneously the ownership key here AND
-`notification_dispatch_log.natural_key` for `work_act_now` (literally `'work:'` + it).
-Shipping both at once means a deploy where every existing `act_now` alert resolves and
-immediately re-raises, and any ownership row written before it points at a key that no
-longer exists. **It needs a key migration in both tables, in one commit** — not a
-rendering change. UNSTARTED.
+⛔ **ROOT-CAUSE GROUPING — CLOSED v2.244.16, AND THE MIGRATION IT WAS DEFERRED FOR TURNED
+OUT TO BE A MIGRATION OF NOTHING.** Splitting it was still right: the key really is both
+the ownership key and `notification_dispatch_log.natural_key` for `work_act_now`
+(literally `'work:'` + it), so shipping blind could have resolved and re-raised every
+`act_now` alert. ⛔ **Measured on production before touching it: `notification_dispatch_log`
+holds ZERO rows for EVERY alert type, and `work_item_state` holds zero.** Nothing had ever
+been dispatched (outbound alerting is unconfigured — completeness row 0, deferred
+2026-11-14), so there were no keys to migrate. The obligation that remains is that the new
+keys are STABLE going forward, which they are and which a test pins.
+
+⛔ **THE MEASUREMENT NARROWED THE CHANGE SHARPLY, AND THAT IS THE USEFUL PART.** The live
+queue held **72 items**, and five types LOOKED fragmented. Only two were:
+
+| type | items | grouped? | why |
+|---|---:|---|---|
+| `rule_cleanup` | 16 | ⛔ **NO** | one item per firewall is a DECISION. CLAUDE.md: findings "appear here as one item per firewall, linking to the tab where that work is done". A ruleset is cleaned up ON that firewall; the work does not merge |
+| `coverage_gap` | 16 | ⛔ **NO** | DIFFERENT FIRST STEPS behind one type — "findings are 121 days old" is stale analysis, "1 evidence source missing" is collection. Already keyed apart for that reason; a merged item could only carry a vague action line |
+| `compliance` | 13 | ⛔ **NO** | already grouped, on the other axis — keyed by CHECK, already says "— 5 firewalls" |
+| `licence` | 9 | ✅ yes | renewal is ONE procurement conversation |
+| `licence_unknown` | 5 | ✅ yes | an unreadable expiry is ONE parser change |
+
+⛔ **RESULT, MEASURED: 72 → 60 items, `act_now` 16 → 8.** "20 licences have expired across
+9 firewalls" replaces nine rows; "44 licence expiry dates could not be read across 5
+firewalls" replaces five — and **44 is exactly the figure CLAUDE.md independently records**
+for this fleet's unparseable expiries, which is how we know the arithmetic lines up.
+
+⛔ **THE PARTITION IS THE SAFETY PROPERTY, AND IT MIRRORS THE OWNERSHIP HALF FROM THE OTHER
+DIRECTION.** Items group only with others sharing BOTH `urgency` and `evidence` — the two
+fields `bandFor()` reads — so grouping **cannot** move anything between bands. Both naive
+alternatives are worse in ways that matter: the WEAKEST evidence across a mixed set demotes
+eight measured-urgent items into `verify`, hiding real work behind a presentation change;
+the STRONGEST promotes a guess into `act_now`, which this product forbids outright.
+⛔ Severity may differ and is taken at its WORST, because severity only ranks WITHIN a band.
+
+⛔ **THE KEY IS STABLE ACROSS MEMBERSHIP CHANGES, WHICH IS AN IMPROVEMENT RATHER THAN A SIDE
+EFFECT.** `licence:fleet-now` survives firewalls entering and leaving the group, so an
+ownership row and an outbound alert both persist while the condition does — where the
+per-device keys they replace churned whenever any one firewall changed state.
+
+⛔ **CAP BEFORE GROUP.** `withCap` decides truncation against a COUNT of DEVICE rows, so
+grouping first would hand it a two-item list to compare with a sixteen-device count and the
+banner would read "showing 2 of 16" over a complete queue. `mapCapped` preserves the
+disclosure and tells the transform whether the cap bit, so a group built from a capped set
+says **"at least"** rather than printing a partial count as the whole.
+
+⛔ **THE THREE REFUSALS ARE EXPORTED DATA, NOT PROSE, AND THE TEST FORCED THAT.**
+`GROUPING_REFUSED` in `lib/engines/workGrouping.js` carries a measured reason per type.
+Its first draft had them only in a comment block — and the test reads source with comments
+STRIPPED, so it failed, correctly: a comment cannot be checked, and "we decided not to
+group coverage_gap" is a product decision a build should hold. 24 mutations verified red.
 
 ⛔ **TWO DEFECTS THE WORK ITSELF FOUND, both in my own first drafts.**
 (1) `sortByOwnership` omitted the BAND from its comparator, so it sorted globally by
@@ -1836,16 +1931,62 @@ and an unreadable total returns `undefined` and picks NEITHER cause.
   panel knows how old the comparison row is (a snapshot several days old must not claim
   "since yesterday") and the component cannot.
 
-### 89g — five figures that want to be pictures, and a map coloured by the wrong attribute. ⛔ **TWO PARTS SETTLED (one REFUSED on measurement, one CLOSED v2.244.12); THE CHARTS AND THE MAP ARE STILL OPEN**
+### 89g — ⛔ **CLOSED v2.244.16.** Five figures that wanted to be pictures — and TWO of the five pictures the review asked for were REFUSED on arithmetic, not on effort
 
-⛔ **THE HEADER SAID "UNCHECKED" AFTER TWO OF ITS PARTS HAD BEEN WORKED.** The ruleset
-composition bar was REFUSED on a production measurement (below) and the distinct
-problem-rule count it exposed was CLOSED in v2.244.12. **Still genuinely open and
-unstarted:** rule hygiene's four boxes plus the 17x5 numeric matrix becoming a stacked bar
-per device; the security score's three subscores as a contribution bar; 30-day sparklines
-in place of the repeated no-change strings; and the fleet map, which colours nodes by
-VENDOR — the least diagnostic attribute available — with no zoom, pan, search or
-collision handling.
+⛔ **WHAT SHIPPED.** Rule-hygiene bars per firewall above the fleet table
+(`components/analysis/RuleHygieneFleetBars.js`); the Security Score tile's three subscores
+as three meters (`components/dashboard/ScoreComponentMeters.js`); 30-day sparklines beside
+the Overview's delta badges (`lib/engines/fleetSparkline.js` + `components/ui/Sparkline.js`);
+and the fleet map recoloured by COLLECTION HEALTH with vendor as a shape and a word, plus
+zoom, pan, search and non-colliding labels (`components/topology/FleetMapCanvas.js` +
+`fleetMapScale.js` + `fleetMapLayout.js`). **145 mutations verified red across the four.**
+
+⛔ **THE RULESET COMPOSITION BAR STAYS REFUSED** (below) and the DISTINCT problem-rule count
+it exposed CLOSED in v2.244.12.
+
+⛔ **AND THE SECURITY-SCORE "CONTRIBUTION BAR" WAS REFUSED TOO, FOR THE SAME REASON ONE
+LEVEL ACROSS.** The three subscores are each 0-100 and are combined as a WEIGHTED AVERAGE,
+not a sum — so laying 49, 47 and 48 end to end as segments of one bar asserts a total of
+**144** on a 0-100 axis. ⛔ The obvious repair (plot each component's WEIGHTED CONTRIBUTION,
+which does sum to the score) was ALSO refused: those segments are the subscore times a
+CONSTANT from our own weights table, so the picture would mostly draw our weighting rather
+than the fleet. What shipped is three meters on a shared baseline — which is the form that
+actually makes the review's stated finding ("all three being near-equal is itself a
+finding") visible, and the segmented bar would have hidden it.
+
+⛔ **THE FLEET MAP IS COLOURED BY COLLECTION HEALTH, AND RISK WAS REFUSED RATHER THAN
+UNAVAILABLE.** 16 of 17 devices carry a measurable security score, but that number may not
+travel without its coverage grade (v2.228.12's Sangfor-scoring-highest-on-9-checks defect)
+and a 10px dot has nowhere to put one; `/devices` already prints it WITH a grade, so a
+second ungraded opinion on one screen is the defect, not the gap. ⛔ Collection health also
+closes a measured hole in the map's own honesty: **TSR-TL has 8 collected interfaces and 0%
+of its polls succeeding**, so it draws real edges from data nothing has refreshed — and
+under the vendor palette it was the same hue as a healthy Fortinet. ⛔ The band comes from
+`pollHealthBand()`, the rate-over-window function the rest of the product uses, never
+`devices.last_connectivity_ok` (a single latest boolean), and a test fails on that column
+appearing in the map's SQL.
+
+⛔ **THE OLD VENDOR PALETTE HAD SILENTLY GONE STALE, which nothing had noticed.**
+`VENDOR_COLOR`/`VENDOR_LABEL` were hardcoded six-vendor tables, so `sophos` (v2.233.0),
+`juniper` and `sonicwall` (v2.236.0) had no colour and no label from the day they shipped —
+a Sophos firewall drew in `--text-muted` with the raw slug `sophos` under it. The shape
+table's key set is now asserted equal to `VENDOR_SLUGS`.
+
+⛔ **THE SPARKLINES' PREMISE WAS HALF STALE AND THE REMAINING HALF IS REAL.** 89g asked for
+them "in place of the repeated no-change strings" — those went in v2.215.0, replaced by a
+`▬ 0` glyph. What survives is that a DAY-OVER-DAY delta hides a MONTH: measured on
+production, `security_score` moved **33 → 48** and `patch_now_count` **18 → 6** over 30
+days, either of which can sit under a flat glyph. ⛔ **An earlier reading of this item
+nearly refused it on a cost that does not exist** — it assumed six per-tile reads; every
+metric is a column of one row per day, so it is ONE query, measured at 154ms for 30 rows.
+⛔ Scores are PINNED 0-100 (live: compliance is 47..48 across the whole window, which
+auto-fitted draws as a full-height ascent — `complianceTrend.js`'s recorded lesson), counts
+anchor at ZERO, an unrecorded day BREAKS the line rather than being interpolated or zeroed,
+and the whole thing sits BESIDE the delta badge so it costs the Overview no height.
+
+### 89g — the original items, and the composition-bar refusal
+
+
 
 ⛔ **THE RULESET COMPOSITION BAR IS REFUSED AS SPECIFIED — MEASURED ON PRODUCTION
 2026-12-04, AND THE REVIEW HAS THIS EXACTLY BACKWARDS.** Its proposal: the seven plain

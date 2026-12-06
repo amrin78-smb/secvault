@@ -1634,3 +1634,117 @@ null`. Behaviour is carried over UNCHANGED rather than silently corrected to mat
 comment — drawing an empty `verify` band with its blurb is arguably better, but it is a
 visible change to every install for a claim 89e was not asked to settle. Filed in
 `.ai-codex/roadmap.md`.
+
+---
+
+## components/ui/PendingRegion.js (v2.244.16, roadmap 89c)
+
+The fallback for a Suspense-streamed data region: the page's header has arrived, its data
+has not. Used by `/work`, `/devices`, `/compliance` and `/analysis`.
+
+⛔ **IT IS DELIBERATELY NOT A ROW SKELETON, AND THE REFUSAL IS INHERITED.**
+`app/(dashboard)/loading.js` records it — "a fake table of grey bars implies a shape the
+answer may not have ... a skeleton pre-announces rows that will never arrive" — and the
+reasoning gets STRONGER one layer in, because the header has already rendered so the reader
+is further into believing the page. On `/work` an EMPTY result is a real answer this product
+stands behind; grey bars would pre-announce the opposite.
+
+⛔ **IT SAYS "NOT YET", NEVER "NOTHING"**: hueless (a pending read is neither good news nor
+bad news — the NotMeasured and `verify`-band rule), it names what is being computed, and it
+carries the load-bearing sentence **"This is not a result yet. Nothing here says whether
+anything is outstanding."** Without that, a reader who sees a header over a quiet box has
+every reason to conclude there is nothing to report.
+
+⛔ **`aria-busy` + `role="status"` + `aria-live`**, so the wait is ANNOUNCED. A screen-reader
+user otherwise hears the page title and then silence.
+
+⛔ **A FALLBACK HEADER CARRIES THE PAGE NAME AND NO SUBTITLE.** The first draft of the 89c
+split gave each fallback a subtitle written for it — invented copy that would also have
+changed when the real, view-dependent subtitle arrived. `tests/streamingShell.test.js`
+derives the expected title from the nav registry, so it cannot drift from the h1 that
+replaces it.
+
+## components/work/WorkQueueList.js — the grouped marker (v2.244.16)
+
+A grouped row says so on the CLOSED row (`N firewalls grouped`, hueless, with the
+per-firewall breakdown in "Why it is here"). Without it a reader cannot tell "20 licences
+have expired across 9 firewalls" from an ordinary item, and so cannot tell that nine rows
+were folded into it — CLAUDE.md's rule is that an aggregation travels WITH the item.
+
+---
+
+## The fleet map, rebuilt (v2.244.16, roadmap 89g)
+
+`components/topology/FleetMap.js` (server, owns every query, gained a `find` prop) ·
+`FleetMapCanvas.js` (**client** — props `nodes`, `edges`, `total`, `initialQuery`; the SVG
+plus zoom/pan/search) · `fleetMapScale.js` (pure: the collection-health band table, the
+vendor→shape table, `shapeGeometry()`) · `fleetMapLayout.js` (pure: circle layout, label
+placement, `zoomTo`/`clampPan`/`clampScale`, `searchVerdict`).
+
+⛔ **COLOURED BY COLLECTION HEALTH, AND RISK WAS REFUSED RATHER THAN UNAVAILABLE.** A
+per-device security score is measurable for 16 of 17 devices, but it may not travel without
+its coverage grade (v2.228.12) and a 10px dot has nowhere to put one; `/devices` already
+prints it WITH a grade, so a second ungraded opinion on one screen is the defect.
+⛔ The band comes from `pollHealthBand()` — a rate over history — never
+`devices.last_connectivity_ok`, a single latest boolean that once showed a device green
+while every poll had failed for 19 days. A test fails on that column in the map's SQL.
+⛔ **It closes a measured hole:** TSR-TL has 8 collected interfaces and 0% poll success, so
+it draws real edges from unrefreshed data — and under the old vendor palette it was the same
+hue as a healthy Fortinet.
+
+⛔ **VENDOR IS A SHAPE *AND* A WORD.** Nine silhouettes at 11px is not a distinction a
+reader can rely on (WCAG 1.4.1), so every node carries `vendorLabel(slug, {short:true})`.
+⛔ **The old `VENDOR_COLOR`/`VENDOR_LABEL` tables were hardcoded and had gone stale** —
+`sophos`, `juniper` and `sonicwall` had no colour and no label from the day they shipped.
+The shape table's key set is asserted equal to `VENDOR_SLUGS`.
+
+⛔ **THREE HUELESS "DON'T KNOW" STATES, NEVER SUMMED**: `unknown` (no polls recorded),
+`by_design` (monitoring-only), and `read_failed` (the health aggregate threw). Without the
+third, a failed read would paint the whole fleet `unknown`, whose word is *"Not observed"* —
+a confident fleet-wide claim off a query that never answered.
+⛔ **The uncollected node is HATCHED, not hollow** — hollow would have lost the band hue, so
+it carries both facts: a `<pattern>` in the band's own colour plus a dashed `--unmeasured`
+ring.
+⛔ **SEARCH DIMS, NEVER REMOVES.** `searchVerdict` returns a Set of ids and never a node
+list; zero matches says "All 17 are still drawn."
+⛔ **No wheel zoom** — React's `onWheel` is passive, so it would hijack page scroll.
+
+## components/analysis/RuleHygieneFleetBars.js (v2.244.16, roadmap 89g)
+
+One bar per firewall above the fleet table; the table is untouched. CSS, server component.
+⛔ **A STACKED BAR IS A PARTITION, so the four severities must sum to the Total** — verified
+on production (0 unaccounted across all 17) and **re-checked per row at render time**,
+because `audit_findings.severity` has no CHECK constraint. A row that does not add up draws
+NO bar and prints the shortfall in the visible caption.
+⛔ **A never-analysed firewall is HATCHED, never drawn as clean** — live on production
+(`StarUnion` holds no `rule_analysis_results` row). `measured` is `Boolean(last_analyzed_at)`,
+byte-identical to the predicate the Risk cell already uses, and never `total > 0`.
+⛔ Residual, stated: `MAX(analyzed_at)` is NULL both when never analysed and when analysed
+and found clean, so the two are indistinguishable here; the tooltip says so rather than
+guessing. `device_risk_history` is the correct signal and using it is its own change.
+
+## components/dashboard/ScoreComponentMeters.js (v2.244.16, roadmap 89g)
+
+The Security Score tile's three subscores as three meters on a shared baseline.
+⛔ **BOTH BAR FORMS WERE REFUSED ON ARITHMETIC.** The subscores are each 0-100 and are
+combined as a WEIGHTED AVERAGE, so segments of one bar assert a total of **144** — the same
+mistake that got 89g's ruleset-composition half refused. The repaired version (weighted
+contributions, which do sum to the score) was refused too: those segments are the subscore
+times a CONSTANT from our own weights table, so the picture would draw our weighting rather
+than the fleet.
+⛔ **An unmeasurable component is HUELESS and is not a zero-width segment** —
+`measuredWeight` drops it from the denominator and the em-dash survives.
+
+## components/ui/Sparkline.js (v2.244.16, roadmap 89g)
+
+30-day sparklines beside the Overview's delta badges. Every scale decision is made in the
+pure `lib/engines/fleetSparkline.js`; this file draws what it is handed and decides nothing.
+⛔ **BESIDE the badge, not stacked** — the Overview's vertical budget is a recorded problem
+(v2.224.0 cut its headline 504px → ~137px), and a 16px line next to a 16px badge adds no
+height. ⛔ **The badge is KEPT**: the two answer different questions and 89g's point is that
+the first hides the second.
+⛔ **HUELESS — direction is not polarity.** A rising `patch_now_count` is bad and a rising
+`security_score` is good; this component cannot know which, and `DeltaBadge` already owns
+that judgement. ⛔ Scores are PINNED 0-100, counts anchor at ZERO, an unrecorded day BREAKS
+the line, and a refusal draws NOTHING rather than a placeholder implying a trend that failed
+to load.

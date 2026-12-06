@@ -5389,3 +5389,44 @@ extracting would have been a silent API change made for a refactor's convenience
 comment inside the template literal, and the backticks in it CLOSED THE LITERAL — a hard
 syntax error `node --check` cannot see (it is a no-op on a file reached from ESM), caught
 by `tests/jsxSyntax.test.js`.
+
+---
+
+## workGrouping.js (v2.244.16, roadmap 89e)
+
+Root-cause grouping for the work queue. `groupByRootCause(items, spec)` ·
+`GROUP_MIN_DEVICES` (3) · `GROUPING_REFUSED` · `worstSeverity`. PURE.
+
+⛔ **THE MEASUREMENT CAME FIRST AND NARROWED THE CHANGE.** Measured on production
+2026-12-06: the live queue held 72 items and FIVE types looked fragmented — only TWO were.
+`rule_cleanup` (16) is one-per-firewall by a recorded decision; `compliance` (13) is already
+grouped by CHECK; `coverage_gap` (16) carries different FIRST STEPS behind one type and is
+already keyed apart for that reason. Only the two LICENCE sources are one job fragmented N
+ways, which is exactly the review's own example. **Result: 72 → 60 items, `act_now` 16 → 8.**
+
+⛔ **THE PARTITION IS THE SAFETY PROPERTY.** Items group only with others sharing BOTH
+`urgency` and `evidence` — the two fields `bandFor()` reads — so grouping cannot move
+anything between bands. Both naive alternatives are worse: the WEAKEST evidence across a
+mixed set demotes measured-urgent work into `verify`, and the STRONGEST promotes a guess
+into `act_now`. Severity may differ and is taken at its WORST, because severity only ranks
+within a band.
+
+⛔ **`GROUPING_REFUSED` IS EXPORTED DATA, NOT A COMMENT, AND THE TEST FORCED THAT.** Its
+first draft had the three reasons in a comment block; `tests/workGrouping.test.js` reads
+source with comments STRIPPED and failed, correctly — a comment cannot be checked. A type
+listed there may not also appear as a `keyPrefix`, and a test fails on the contradiction.
+
+⛔ **THE GROUP KEY IS STABLE ACROSS MEMBERSHIP CHANGES**, which is an improvement rather
+than a side effect: `licence:fleet-now` survives firewalls entering and leaving, so an
+ownership row (`work_item_state`) and an outbound alert (`'work:'` + key) persist while the
+condition does. The per-device keys they replace churned on every state change. The key
+carries the PARTITION so two bands' groups cannot collide and resolve each other.
+
+⛔ **CAP BEFORE GROUP** — `mapCapped` in `workQueueData.js`. `withCap` decides truncation
+against a COUNT of DEVICE rows, so grouping first would compare a two-item list with a
+sixteen-device count and the banner would read "showing 2 of 16" over a complete queue. It
+also tells the transform whether the cap bit, so a group built from a capped set says
+**"at least"** rather than printing a partial count as the whole.
+
+⛔ **`groupedFrom` IS DISCLOSED ON THE CLOSED ROW**, hueless. An aggregation travels WITH
+the item (CLAUDE.md's rule), so a grouped row cannot pass as a single one.

@@ -1,13 +1,24 @@
 import { pool } from '../../lib/db';
 import KpiRow from '../ui/KpiRow';
 import StatCard from '../ui/StatCard';
-import { getFleetHeadline, getPreviousHeadline } from '../../lib/engines/fleetHeadline';
+import { getFleetHeadline, getPreviousHeadline, getHeadlineHistory } from '../../lib/engines/fleetHeadline';
+import Sparkline from '../ui/Sparkline';
+import { buildSparkline } from '../../lib/engines/fleetSparkline';
 import { securityScoreBand } from '../../lib/engines/securityScore';
 import AnswerHeader from '../ui/AnswerHeader';
 // ⛔ GOOD travels WITH the badge: it is the vocabulary of DeltaBadge's
 // `goodDirection` prop, and a second copy here is how two pages end up
 // disagreeing about whether a rising count is good news.
 import DeltaBadge, { GOOD } from '../ui/DeltaBadge';
+// ⛔ THREE METERS ON A SHARED BASELINE, NOT THE "three-segment contribution
+// bar" roadmap 89g asked for. That form asserts a partition, and these three
+// subscores are a WEIGHTED AVERAGE: drawn as segments of one bar they claim a
+// total of 144 on a 0-100 axis, and drawn as weighted CONTRIBUTIONS (which do
+// sum to the score) their lengths come out within ~1px of the weight table
+// itself — so near-equal subscores would render visibly unequal, which is the
+// opposite of the finding the item exists to surface. The full arithmetic is in
+// the component's own header.
+import ScoreComponentMeters from './ScoreComponentMeters';
 import { buildFleetAnswer } from '../../lib/answers';
 import {
   deviceCountEvidence,
@@ -80,12 +91,47 @@ const BAND_LABEL = {
 // edge it replaced.
 const UNMEASURED = 'var(--unmeasured)';
 
+/**
+ * The tile's `delta` slot: the day-over-day badge, and the 30-day line beside
+ * it.
+ *
+ * ⛔ SIDE BY SIDE, NOT STACKED, AND THAT IS THE WHOLE REASON THIS FITS. The
+ * Overview's vertical budget is a recorded problem — v2.224.0 cut its headline
+ * from 504px to ~137px after the user reported they could not see their own
+ * dashboard without scrolling, and tests/overviewSections.test.js guards that
+ * work. A 16px line next to a 16px badge adds NOTHING to the tile's height.
+ *
+ * ⛔ THE TWO ANSWER DIFFERENT QUESTIONS AND BOTH STAY. The badge is "versus
+ * yesterday" and the line is "across the month"; 89g's point is that the first
+ * HIDES the second — measured on production, `security_score` moved 33 to 55
+ * over 30 days while a day-over-day badge on it can legitimately read a flat
+ * glyph. Removing the badge would trade one blind spot for another.
+ */
+function Trend({ badge, series, label }) {
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--s2)' }}>
+      {badge}
+      <Sparkline series={series} label={label} />
+    </span>
+  );
+}
+
 function scoreValue(score) {
   return score === null || score === undefined ? '—' : `${score}`;
 }
 
 export default async function HeadlineStats() {
-  const [h, prev] = await Promise.all([getFleetHeadline(pool), getPreviousHeadline(pool)]);
+  // ⛔ THE 30-DAY HISTORY IS ONE QUERY FOR EVERY TILE (roadmap 89g) and joins
+  // the two reads already here, so the Overview gains no round trip it waits
+  // on separately. Measured on production: 27ms for 14 metrics x 30 rows.
+  const [h, prev, history] = await Promise.all([
+    getFleetHeadline(pool), getPreviousHeadline(pool), getHeadlineHistory(pool, 30),
+  ]);
+
+  // ⛔ BUILT ONCE PER METRIC, PURELY. Every scale decision — pinning a 0-100
+  // metric, anchoring a count at zero, breaking the line over an unrecorded
+  // day — is made in lib/engines/fleetSparkline.js where a test can call it.
+  const spark = (key) => buildSparkline(history, key);
 
   const secBand = securityScoreBand(h.securityScore);
   const compBand = securityScoreBand(h.complianceScore);
@@ -271,7 +317,7 @@ export default async function HeadlineStats() {
           icon={IconAlertTriangle}
           iconColor="var(--tint-danger-fg)"
           iconBg="var(--tint-danger)"
-          delta={<DeltaBadge current={h.patchNowCount} previous={prev?.patch_now_count} goodDirection={GOOD.down} />}
+          delta={<Trend badge={<DeltaBadge current={h.patchNowCount} previous={prev?.patch_now_count} goodDirection={GOOD.down} />} series={spark('patch_now_count')} label="Patch-now CVEs over 30 days" />}
         />
         <StatCard
           compact
@@ -285,7 +331,7 @@ export default async function HeadlineStats() {
           icon={IconTrendingUp}
           iconColor="var(--tint-warn-fg)"
           iconBg="var(--tint-warn)"
-          delta={<DeltaBadge current={h.highRiskCount} previous={prev?.high_risk_count} goodDirection={GOOD.down} />}
+          delta={<Trend badge={<DeltaBadge current={h.highRiskCount} previous={prev?.high_risk_count} goodDirection={GOOD.down} />} series={spark('high_risk_count')} label="High risks over 30 days" />}
         />
           </KpiRow>
         </div>
@@ -316,13 +362,30 @@ export default async function HeadlineStats() {
               // tooltip. And when coverageNote IS present it is appended and the tile is
               // ALLOWED to wrap: a real caveat about unassessed firewalls outranks a
               // tidy row of equal heights.
-              : `${BAND_LABEL[secBand]} · ${secSub}${coverageNote ? ` · ${coverageNote}` : ''}`
+              : (
+                <>
+                  {`${BAND_LABEL[secBand]} · ${secSub}${coverageNote ? ` · ${coverageNote}` : ''}`}
+                  {/* ⛔ THE TEXT ABOVE IS UNCHANGED, BYTE FOR BYTE, AND THE BARS
+                      ARE ADDED UNDER IT RATHER THAN REPLACING IT. Every
+                      component still appears by name with its own score (and
+                      its own em-dash when it is not measurable), so the bars
+                      introduce no fact of their own — which is both why the row
+                      can be aria-hidden and why losing it would cost a
+                      comparison and no information. (The one fact the bars'
+                      HOVER adds is each component's weight, which the evidence
+                      drawer on this same tile already states; see the
+                      component's note 10.) It also costs no text reflow: 12px
+                      of new ink, on a page whose vertical budget v2.224.0
+                      records as a measured problem. */}
+                  <ScoreComponentMeters components={h.securityComponents} />
+                </>
+              )
           }
           color={BAND_COLOR[secBand] || UNMEASURED}
           icon={IconShield}
           iconColor="var(--tint-success-fg)"
           iconBg="var(--tint-success)"
-          delta={<DeltaBadge current={h.securityScore} previous={prev?.security_score} goodDirection={GOOD.up} />}
+          delta={<Trend badge={<DeltaBadge current={h.securityScore} previous={prev?.security_score} goodDirection={GOOD.up} />} series={spark('security_score')} label="Security score over 30 days" />}
         />
         <StatCard
           compact
@@ -359,7 +422,7 @@ export default async function HeadlineStats() {
           icon={IconDevices}
           iconColor="var(--tint-info-fg)"
           iconBg="var(--tint-info)"
-          delta={<DeltaBadge current={h.deviceCount} previous={prev?.device_count} goodDirection={GOOD.up} />}
+          delta={<Trend badge={<DeltaBadge current={h.deviceCount} previous={prev?.device_count} goodDirection={GOOD.up} />} series={spark('device_count')} label="Firewall count over 30 days" />}
         />
         <StatCard
           compact

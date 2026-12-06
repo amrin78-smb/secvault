@@ -349,6 +349,28 @@ function WorkItem({ item, selected, onToggle, onSaved, selectable }) {
             <span style={{ ...LABEL, color: 'var(--text-secondary)', flex: 'none' }}>×{item.count}</span>
           ) : null}
 
+          {/* ⛔ A GROUPED ROW SAYS SO (roadmap 89e). It stands for N per-firewall
+              rows, and CLAUDE.md's rule is that an aggregation travels WITH the
+              item so it is visible rather than hidden — the same reason `count`
+              is on the closed row. Without this a reader cannot tell "20
+              licences have expired across 9 firewalls" from an ordinary item,
+              and so cannot tell that nine rows were folded into it.
+              ⛔ Hueless: an aggregation is not a severity. */}
+          {item.groupedFrom > 1 ? (
+            <span
+              className="badge"
+              style={{
+                flex: 'none',
+                background: 'var(--surface-subtle)',
+                color: 'var(--text-secondary)',
+                border: '1px solid var(--border)',
+              }}
+              title={`One item standing for ${item.groupedFrom} per-firewall rows — this is one job, not ${item.groupedFrom}. The per-firewall breakdown is in "Why it is here".`}
+            >
+              {item.groupedFrom} firewalls grouped
+            </span>
+          ) : null}
+
           <span
             style={{
               fontSize: 'var(--text-base)',

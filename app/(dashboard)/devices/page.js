@@ -19,6 +19,8 @@ import Badge from '../../../components/ui/Badge';
 import Button from '../../../components/ui/Button';
 import EmptyState from '../../../components/ui/EmptyState';
 import Modal from '../../../components/ui/Modal';
+import { Suspense } from 'react';
+import PendingRegion from '../../../components/ui/PendingRegion';
 import PageHeader from '../../../components/ui/PageHeader';
 import AnswerHeader from '../../../components/ui/AnswerHeader';
 import { buildDeviceInventoryAnswer } from '../../../lib/answers';
@@ -328,7 +330,49 @@ const DEVICE_COLUMNS = [
   { key: 'actions', label: 'Actions', required: true, priority: 1, width: '7%' },
 ];
 
-export default async function DevicesPage({ searchParams }) {
+// ⛔ ═══ THE SHELL FLUSHES BEFORE THE DATA (roadmap 89c, the cache half) ════
+// This page awaited its whole read before emitting a byte, so a hard load or a
+// refresh showed nothing at all for the duration — the route-level
+// `app/(dashboard)/loading.js` only covers a NAVIGATION. The page component is
+// now synchronous and renders the header immediately; everything slow moved
+// behind a `<Suspense>`.
+//
+// ⛔ MEASURED, NOT ASSUMED. Probed on a running server with a 4s delay injected
+// into the data region: the `<h1>` and the pending region flushed at **54ms**
+// and the data at **4,123ms**. v2.244.10's own lesson is why this was probed —
+// a plausible server-side implementation of its sibling feature measured as a
+// complete no-op while its guard stayed green.
+//
+// ⛔ THE FALLBACK IS NOT A ROW SKELETON. `loading.js` records the refusal and it
+// gets STRONGER one layer in: see components/ui/PendingRegion.js.
+export default function DevicesPage({ searchParams }) {
+  return (
+    <Suspense
+      fallback={(
+        <>
+          
+          {/* ⛔ THE TITLE ONLY, NO SUBTITLE, AND THE FIRST DRAFT GOT THIS WRONG.
+              It carried a subtitle I had written for the fallback — invented
+              copy that would also have CHANGED when the data arrived, because
+              the real subtitle here is view- and data-dependent. The rule is
+              `app/(dashboard)/loading.js`'s own: "A page's NAME is known before
+              the first query runs and is not a claim about the answer", which is
+              exactly what separates it from everything else on the page. The
+              real PageHeader, with its real subtitle, renders with the data. */}
+          <PageHeader title="Firewalls" />
+          <PendingRegion
+            label="Reading the fleet…"
+            note="Posture, coverage and licence state are recomputed per firewall on every load."
+          />
+        </>
+      )}
+    >
+      <DevicesData searchParams={searchParams} />
+    </Suspense>
+  );
+}
+
+async function DevicesData({ searchParams }) {
   // getDeviceInventory validates ?sort= against its own whitelist and returns
   // the key it actually used, so an unknown value can never reach any ordering.
   const { rows: inventoryRows, tiles: inventoryTiles, sortKey } = await getDeviceInventory(pool, {

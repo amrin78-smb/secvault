@@ -588,8 +588,27 @@ describe('the licence source', () => {
     }));
     const pool = stubPool([expiring, [{ device_id: 'u1', device_name: 'FW-U', n: 4 }], [{ n: 71 }]]);
     const out = await gatherLicences(pool);
-    assert.equal(out.items.length, PER_SOURCE_CAP + 1);
+
+    // ⛔ THE DISCLOSURE IS THIS TEST'S SUBJECT AND IS UNCHANGED BY GROUPING.
+    // The cap is still decided on DEVICE rows (see mapCapped), so the total is
+    // still the exact sum of both halves.
     assert.equal(out.truncatedFrom, 72, '71 expiring-device total + 1 uncapped unknown-expiry device');
+
+    // ⛔ THE ITEM COUNT CHANGED, AND THAT IS ROADMAP 89e WORKING RATHER THAN A
+    // REGRESSION. The 50 capped expiring rows all share (urgency, evidence) so
+    // they collapse to ONE fleet item; the unknown half has a single firewall,
+    // which is below GROUP_MIN_DEVICES and so stays as its own per-device row.
+    assert.equal(out.items.length, 2, 'one grouped expiring item + one ungrouped unknown item');
+    const grouped = out.items.find((i) => i.groupedFrom);
+    assert.equal(grouped.groupedFrom, PER_SOURCE_CAP, 'it stands for all 50 capped rows');
+
+    // ⛔ AND A GROUP BUILT FROM A CAPPED SET MAY NOT PRINT ITS COUNT AS IF IT
+    // WERE THE WHOLE FLEET. Without this the title would read "100 licences
+    // expiring across 50 firewalls" over a set that was cut at 50 of 71.
+    assert.match(grouped.title, /^at least /,
+      'a truncated group must hedge its own headline number');
+    assert.match(grouped.why, /cap bit before this was grouped/,
+      'and say why, in the item itself rather than only in the page banner');
   });
 
   it('an unparseable expiry is unmeasured, so it lands in verify', async () => {

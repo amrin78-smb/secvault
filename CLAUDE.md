@@ -2882,11 +2882,67 @@ and `CURRENT_DATE` is not one.
 ⛔ **`due_on`/`snooze_until` ARE READ ONLY THROUGH `complianceTrend.js`'s EXPORTED `isoDay()`** —
 this file's own rule that a third reader of a DATE column reuses one of the two existing ones.
 
-⛔ **ROOT-CAUSE GROUPING — 89e's other half — WAS DELIBERATELY NOT SHIPPED WITH THIS.** Merging ten
-licence rows into one item CHANGES an item's key, and that key is simultaneously the ownership key
-and the dispatch dedup key: shipping both at once means a deploy where every existing `act_now`
-alert resolves and re-raises, and any ownership row written before it points at a key that no
-longer exists. It needs a migration here and in `notification_dispatch_log` together.
+⛔ **ROOT-CAUSE GROUPING SHIPPED IN v2.244.16, AND THE MIGRATION IT WAS DEFERRED FOR WAS A
+MIGRATION OF NOTHING.** Splitting it was still right — the key really is both the ownership
+key and `work_act_now`'s dispatch dedup key — but measured on production first:
+`notification_dispatch_log` holds ZERO rows for EVERY alert type and `work_item_state` zero,
+because outbound alerting is unconfigured. There were no keys to migrate.
+
+### ⛔ GROUPING MAY NOT MOVE A BAND EITHER, AND THE PARTITION IS HOW (v2.244.16, roadmap 89e)
+
+`lib/engines/workGrouping.js` (pure) + `mapCapped` in `workQueueData.js`.
+
+⛔ **ONLY THE TWO LICENCE SOURCES GROUP, AND THAT IS MEASURED RATHER THAN CHOSEN.** The live
+queue held 72 items; five types LOOKED fragmented and two were. `rule_cleanup` is
+one-per-firewall by this file's own decision ("one item per firewall, linking to the tab
+where that work is done") — a ruleset is cleaned up ON that firewall, so the work does not
+merge. `compliance` is already grouped by CHECK. `coverage_gap` carries DIFFERENT FIRST
+STEPS behind one type (stale analysis vs missing collection) and is already keyed apart for
+exactly that reason; a merged item could only carry a vague action line, which is how a
+queue stops being used. **Result: 72 → 60 items, `act_now` 16 → 8.**
+
+⛔ **ITEMS GROUP ONLY WITHIN A SHARED `(urgency, evidence)`.** Those are the two fields
+`bandFor()` reads, so grouping CANNOT move anything between bands — the same property the
+ownership half holds, reached from the other direction. Both naive alternatives are worse:
+the WEAKEST evidence across a mixed set demotes eight measured-urgent items into `verify`,
+hiding real work behind a presentation change; the STRONGEST promotes a guess into
+`act_now`. Severity may differ and is taken at its WORST, because severity only ranks
+WITHIN a band.
+
+⛔ **THE GROUP KEY IS STABLE ACROSS MEMBERSHIP CHANGES** and carries the partition, so an
+ownership row and an outbound alert both persist while the condition does, and two bands'
+groups cannot collide on one key and resolve each other.
+
+⛔ **CAP BEFORE GROUP.** `withCap` decides truncation against a COUNT of DEVICE rows;
+grouping first would compare a two-item list with a sixteen-device count and the banner
+would read "showing 2 of 16" over a complete queue. A group built from a capped set says
+**"at least"**.
+
+⛔ **THE THREE REFUSALS ARE EXPORTED DATA (`GROUPING_REFUSED`), NOT COMMENTS, AND THE TEST
+FORCED THAT** — it strips comments before scanning, so it could not see reasons living in
+prose, and it was right not to. A comment cannot be checked.
+
+### ⛔ THE SHELL FLUSHES BEFORE THE DATA (v2.244.16, roadmap 89c)
+
+`components/ui/PendingRegion.js` + a synchronous page component wrapping an async child in
+`<Suspense>`, on `/work`, `/devices`, `/compliance` and `/analysis`.
+
+⛔ **AN `async` PAGE COMPONENT CANNOT FLUSH ANYTHING**, so no amount of Suspense inside one
+helps. Each page component is now synchronous and renders its header immediately.
+⛔ **MEASURED, NOT ASSUMED** — probed with a 4s delay in the data region: the `<h1>` at
+**54ms**, the data at **4,123ms**. v2.244.10 is why: its sibling feature shipped a
+server-component implementation that read as correct, passed its own guard, and measured as
+a complete no-op.
+⛔ **TWO OF 89c's THREE ASKS WERE UNAVAILABLE RATHER THAN UNBUILT.** A row skeleton is
+already a recorded refusal (`loading.js`: "a fake table of grey bars implies a shape the
+answer may not have"), and "stream counts ahead of rows" is arithmetically impossible —
+`summarise()` computes the band totals over the WHOLE list the rows come from.
+⛔ **`/work` HAS EXACTLY ONE SUSPENSE BOUNDARY, NEVER ONE PER SOURCE.** A first paint over
+11 of 13 sources would render "Nothing is outstanding across any engine" over an incomplete
+read — the filter-becoming-an-all-clear bug reached through streaming. A test pins the count.
+⛔ **A FALLBACK HEADER CARRIES THE PAGE NAME AND NOTHING ELSE**, because a name is known
+before the first query runs and is not a claim about the answer. The first draft carried
+invented subtitles that would also have changed when the real ones arrived.
 
 Segmentation is computed by the PAGE and passed in, not gathered inside `workQueueData.js` — it loads
 the whole fleet's rules with traffic evidence and is by far the most expensive source; hiding that

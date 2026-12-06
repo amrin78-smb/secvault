@@ -6,6 +6,8 @@ import Badge from '../../../components/ui/Badge';
 import EmptyState from '../../../components/ui/EmptyState';
 import StatCard from '../../../components/ui/StatCard';
 import KpiRow from '../../../components/ui/KpiRow';
+import { Suspense } from 'react';
+import PendingRegion from '../../../components/ui/PendingRegion';
 import PageHeader from '../../../components/ui/PageHeader';
 import AnswerHeader from '../../../components/ui/AnswerHeader';
 import { buildRuleHygieneAnswer } from '../../../lib/answers';
@@ -17,6 +19,7 @@ import {
   SEVERITY_FILL,
   SEVERITY_TEXT_COLOR,
 } from '../../../components/analysis/severityRamp';
+import RuleHygieneFleetBars from '../../../components/analysis/RuleHygieneFleetBars';
 
 export const dynamic = 'force-dynamic';
 
@@ -72,7 +75,40 @@ async function getHitCountCoverage(dbPool) {
   return rows[0] || { total: 0, not_measured: 0, measured_zero: 0, with_hits: 0 };
 }
 
-export default async function FleetAnalysisPage() {
+// ⛔ ═══ THE SHELL FLUSHES BEFORE THE DATA (roadmap 89c, the cache half) ════
+// This page awaited two fleet-wide reads before emitting a byte, so a hard load
+// or a refresh showed nothing at all — `app/(dashboard)/loading.js` only covers
+// a NAVIGATION. The page component is now synchronous; the reads moved into an
+// async child behind a `<Suspense>`.
+//
+// ⛔ MEASURED, NOT ASSUMED — probed on a running server with a 4s delay in the
+// data region: the `<h1>` flushed at 54ms and the data at 4,123ms. v2.244.10's
+// own lesson is why a probe came first.
+//
+// ⛔ THE FALLBACK CARRIES THE PAGE NAME AND NOTHING ELSE. The eyebrow here
+// COUNTS findings and the subtitle is longer than a name, so neither is known
+// before the read; `loading.js`'s rule is that a page's NAME is the one thing
+// that is, and is not a claim about the answer.
+export default function FleetAnalysisPage() {
+  return (
+    <Suspense
+      fallback={(
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+          <PageHeader title="Rule hygiene" />
+          <PendingRegion
+            label="Reading every firewall's rule findings…"
+            note={'Findings are counted per severity across the fleet, with the hit-count coverage '
+              + 'behind them.'}
+          />
+        </div>
+      )}
+    >
+      <FleetAnalysisData />
+    </Suspense>
+  );
+}
+
+async function FleetAnalysisData() {
   const [rawRows, hitCoverage] = await Promise.all([
     getFleetRows(pool),
     getHitCountCoverage(pool),
@@ -153,6 +189,28 @@ export default async function FleetAnalysisPage() {
         <StatCard label="Medium" value={totals.medium} color={totals.medium > 0 ? SEVERITY_FILL.medium : 'var(--text-muted)'} />
         <StatCard label="Info" value={totals.info} color={totals.info > 0 ? SEVERITY_FILL.info : 'var(--text-muted)'} />
       </KpiRow>
+
+      {/* ⛔ THE PICTURE FIRST, THE NUMBERS UNDERNEATH, AND THE TABLE IS NOT
+          TOUCHED (roadmap 89g). Four tiles plus a 17x5 numeric matrix is a wall
+          of 85 numbers with no comparison in it: the question an operator
+          arrives with — which firewall is worst, and is it worst because of
+          CRITICALS or merely because it is big — is answerable from it only by
+          reading every cell. The bars answer that; the table is still what
+          holds the exact per-severity counts, and the chart's caption says so
+          rather than leaving the reader to hover a segment.
+
+          ⛔ THE SAME `rows` ARRAY, IN THE SAME ORDER. The chart does not
+          re-sort, so a firewall cannot appear in one place in the picture and
+          another in the table. The SQL's own `critical DESC, high DESC, total
+          DESC, name ASC` IS the "sorted by critical count" the roadmap asked
+          for — the ordering already existed and only the picture was missing.
+
+          ⛔ AND THE STACKED BAR'S PARTITION CLAIM IS VERIFIED PER ROW, NOT
+          ASSUMED. See the component header: 89g's OTHER composition bar was
+          refused precisely because its categories overlap, and the component
+          refuses to draw any row whose four severity counts do not add up to
+          the `total` this table prints. */}
+      {rows.length === 0 ? null : <RuleHygieneFleetBars rows={rows} />}
 
       {rows.length === 0 ? (
         <EmptyState message="No active devices — add one to see rule hygiene." />

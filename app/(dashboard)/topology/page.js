@@ -245,7 +245,14 @@ export default async function TopologyPage({ searchParams }) {
         actions={viewToggle(view)}
       />
       {view === 'map' ? (
-        <FleetMap />
+        /* ⛔ `?find=` SEEDS THE MAP'S SEARCH BOX, so a narrowed map is a URL
+           somebody can paste into a ticket — the same instinct the column
+           chooser follows in putting a table's own column selection in the
+           query string rather than localStorage. It is a plain STRING across
+           the server→client boundary (see FleetMapCanvas.js's header on
+           v2.120.0) and it NARROWS NOTHING: the map dims non-matching
+           firewalls and never removes one. */
+        <FleetMap find={typeof searchParams?.find === 'string' ? searchParams.find : ''} />
       ) : (
         <PathQueryTab initialSrcIp={searchParams?.srcIp || ''} starters={starters} />
       )}

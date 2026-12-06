@@ -1,5 +1,7 @@
 import Link from 'next/link';
 import { pool } from '../../../lib/db';
+import { Suspense } from 'react';
+import PendingRegion from '../../../components/ui/PendingRegion';
 import PageHeader from '../../../components/ui/PageHeader';
 import AnswerHeader from '../../../components/ui/AnswerHeader';
 import { EvidenceMark } from '../../../components/ui/Evidence';
@@ -592,7 +594,50 @@ async function getComplianceHistory(dbPool) {
   }
 }
 
-export default async function CompliancePage({ searchParams }) {
+// ⛔ ═══ THE SHELL FLUSHES BEFORE THE DATA (roadmap 89c, the cache half) ════
+// This page awaited its whole read before emitting a byte, so a hard load or a
+// refresh showed nothing at all for the duration — the route-level
+// `app/(dashboard)/loading.js` only covers a NAVIGATION. The page component is
+// now synchronous and renders the header immediately; everything slow moved
+// behind a `<Suspense>`.
+//
+// ⛔ MEASURED, NOT ASSUMED. Probed on a running server with a 4s delay injected
+// into the data region: the `<h1>` and the pending region flushed at **54ms**
+// and the data at **4,123ms**. v2.244.10's own lesson is why this was probed —
+// a plausible server-side implementation of its sibling feature measured as a
+// complete no-op while its guard stayed green.
+//
+// ⛔ THE FALLBACK IS NOT A ROW SKELETON. `loading.js` records the refusal and it
+// gets STRONGER one layer in: see components/ui/PendingRegion.js.
+export default function CompliancePage({ searchParams }) {
+  const view = searchParams?.view === 'table' ? 'table' : 'cards';
+  return (
+    <Suspense
+      fallback={(
+        <>
+          
+          {/* ⛔ THE TITLE ONLY, NO SUBTITLE, AND THE FIRST DRAFT GOT THIS WRONG.
+              It carried a subtitle I had written for the fallback — invented
+              copy that would also have CHANGED when the data arrived, because
+              the real subtitle here is view- and data-dependent. The rule is
+              `app/(dashboard)/loading.js`'s own: "A page's NAME is known before
+              the first query runs and is not a claim about the answer", which is
+              exactly what separates it from everything else on the page. The
+              real PageHeader, with its real subtitle, renders with the data. */}
+          <PageHeader title="Scores" />
+          <PendingRegion
+            label={view === 'table' ? 'Comparing every firewall…' : 'Reading this firewall\u2019s assessment…'}
+            note="Each framework score is recomputed from the collected configuration, with its coverage."
+          />
+        </>
+      )}
+    >
+      <ComplianceData searchParams={searchParams} />
+    </Suspense>
+  );
+}
+
+async function ComplianceData({ searchParams }) {
   const view = searchParams?.view === 'table' ? 'table' : 'cards';
 
   if (view === 'table') {

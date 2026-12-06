@@ -7,6 +7,15 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.244.16': [
+    'Work queue: licences that have expired or cannot be read are now ONE item across the fleet instead of one row per firewall \u2014 a renewal is one conversation with the vendor, not nine tasks. A grouped row says how many firewalls it stands for, and grouping never changes an item\'s band or whether it is alerted on.',
+    'Work queue, Firewalls, Scores and Rule hygiene show their title immediately instead of a blank page while the data is read \u2014 on a large fleet the work queue was ten seconds of nothing. While a page is still reading it says so, and says that nothing on screen yet means anything is or is not outstanding.',
+    'Rule hygiene gains a bar per firewall above the table, so a firewall with few but critical findings is no longer lost in a wall of numbers. A firewall that was never analysed is hatched, never drawn as clean.',
+    'The fleet map now colours firewalls by how well SecVault can collect from them rather than by vendor, with vendor as a shape and a word, plus zoom, pan and search.',
+    'The Security Score tile shows its three subscores as meters, so a weak area is visible instead of being read out of a sentence.',
+    'Headline figures carry a 30-day line beside the day-over-day change \u2014 a month of movement was invisible behind "no change since yesterday".',
+  ],
+
   '2.244.15': [
     'Work queue: outstanding items can now be assigned an owner and a due date, and parked with a reason — stored, so they survive a reload.',
     'Select rows to assign, set a due date or park in bulk; filter the queue by owner, by unassigned, or to hide and show parked work.',
