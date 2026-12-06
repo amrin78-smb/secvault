@@ -1284,17 +1284,27 @@ half CLOSED in v2.244.10, its cache half still open; 89i CLOSED ENTIRELY in v2.2
 v2.244.12 (two of its four items were not what the review said — see the row); 89g's
 DISTINCT problem-rule count CLOSED in v2.244.12.** Everything else is open as written.
 ⛔ **89k CLOSED and 89f CLOSED in v2.244.13; 89j AND 89d CLOSED in v2.244.14; 89e's
-OWNERSHIP HALF CLOSED in v2.244.15.** ⛔ **ALL TWENTY ITEMS OF THE REVIEW HAVE NOW BEEN
-WORKED**, which is not the same as all twenty being built — several were measured and
-refused, and the running tally below is the accounting. ⛔ **Do not restate that tally as
+OWNERSHIP HALF CLOSED in v2.244.15.** ⛔ **EVERY ONE OF THE TWENTY HAS NOW BEEN EXAMINED, AND THREE STILL CARRY REAL OPEN
+WORK.** An earlier version of this line said all twenty "HAVE NOW BEEN WORKED", which
+overstated it — written in the 89e commit, when 89e was the last item to be *reached*,
+and read back as though the row were finished. ⛔ **Still open, and none of it is a
+review item nobody looked at:**
+  • **89c — the CACHE half.** Render the shell immediately, skeleton rows in the data
+    region, stream counts ahead of rows. `/work` awaits `evaluateSegmentation` before a
+    byte reaches the browser, measured at 9.8s cold; the shell half shipped in v2.244.10.
+  • **89e — root-cause GROUPING.** Deliberately split out of v2.244.15: it moves item
+    keys, which are also `work_act_now`'s dispatch dedup keys, so it needs a migration in
+    `work_item_state` AND `notification_dispatch_log` in one commit.
+  • **89g — the charts and the fleet map.** Two parts settled, the rest unstarted.
+⛔ **Plus three smaller things filed BY this work rather than by the review**: the 36
+`<select>` bypassing `.input`/`.select` (two with recorded reasons), the two responsive
+systems that disagree (`.kpi-row` at 1320/1100/860/640 against the column chooser at
+1200/1000/820), and whether an empty `verify` band should render rather than vanish.
+⛔ **The running tally below is the accounting for what was refused.** ⛔ **Do not restate that tally as
 a single real/not-real split**: it counts at SUB-ITEM grain (89g's composition bar, 89i's
 tab strips and 89f's donut were each one refused half of an item whose other half was a
 real defect), so any three-way total over twenty is a number nobody measured. Read the
-tally, do not summarise it. ⛔ **What remains open is work
-89e's own commit deliberately deferred, not a review item**: root-cause GROUPING, which
-changes item keys and so needs a migration in `work_item_state` AND
-`notification_dispatch_log` together; and the empty-`verify`-band question recorded in
-the 89e row. Neither should be started without confirmation.
+tally, do not summarise it. ⛔ **None of the above should be started without confirmation.**
 
 ⛔ **RUNNING TALLY OF THE REVIEW'S ACCURACY, because it is the useful thing to know about
 the next external review:** of the twenty items, **three were wrong before work started**
@@ -1826,7 +1836,16 @@ and an unreadable total returns `undefined` and picks NEITHER cause.
   panel knows how old the comparison row is (a snapshot several days old must not claim
   "since yesterday") and the component cannot.
 
-### 89g — five figures that want to be pictures, and a map coloured by the wrong attribute. UNCHECKED
+### 89g — five figures that want to be pictures, and a map coloured by the wrong attribute. ⛔ **TWO PARTS SETTLED (one REFUSED on measurement, one CLOSED v2.244.12); THE CHARTS AND THE MAP ARE STILL OPEN**
+
+⛔ **THE HEADER SAID "UNCHECKED" AFTER TWO OF ITS PARTS HAD BEEN WORKED.** The ruleset
+composition bar was REFUSED on a production measurement (below) and the distinct
+problem-rule count it exposed was CLOSED in v2.244.12. **Still genuinely open and
+unstarted:** rule hygiene's four boxes plus the 17x5 numeric matrix becoming a stacked bar
+per device; the security score's three subscores as a contribution bar; 30-day sparklines
+in place of the repeated no-change strings; and the fleet map, which colours nodes by
+VENDOR — the least diagnostic attribute available — with no zoom, pan, search or
+collision handling.
 
 ⛔ **THE RULESET COMPOSITION BAR IS REFUSED AS SPECIFIED — MEASURED ON PRODUCTION
 2026-12-04, AND THE REVIEW HAS THIS EXACTLY BACKWARDS.** Its proposal: the seven plain
@@ -1910,7 +1929,7 @@ over a broken render — so the honest statement is that they were verified by r
 diff and the build, not by a guard. The one real invariant here, that density may not
 truncate a value, is a CSS property no unit test in this suite can measure.
 
-### 89i — accessibility. ⛔ **ICON AND CONTRAST HALVES CLOSED v2.244.9; THE STRUCTURAL HALF IS STILL OPEN** — and the review's "structural, not contrast" framing was right about priority and wrong about which half was cheap
+### 89i — accessibility. ⛔ **CLOSED ENTIRELY: icons and contrast v2.244.9, the structural half v2.244.11 + v2.244.12** — and the review's "structural, not contrast" framing was right about priority and wrong about which half was cheap
 
 Card titles that look and read like headings are styled `div`s, so a device page
 several screens long has one `h1` and no outline to jump through — v2.223.1 fixed the
