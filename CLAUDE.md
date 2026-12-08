@@ -4949,6 +4949,40 @@ against one tree, and **concurrent builds corrupt `.next`**. The documented alte
 safer of the two outcomes, which is why dropping the delete makes the unparseable case harmless by
 itself rather than needing a guard to be correct.
 
+⛔ **AND v2.244.17's OWN STATE READ WAS WRONG, IN THE DIRECTION THAT BRICKS THE DEPLOY PATH
+(fixed v2.244.18).** It decided "is this task running" with `/\bRunning\b/` over the whole
+`schtasks /query /v` blob. **That output always carries a field NAMED `Repeat: Stop If Still
+Running`** — on every task, in every state — so an IDLE task read as running and this route
+answered a false **409 to every press of Settings → Update, permanently.** Measured on staging
+against a real `Status: Ready` listing. ⛔ **IT IS A ONE-WAY DOOR**: production is deployed only
+from the console now, and recovery would need `schtasks /delete` on the box — the shell access that
+decision removed. ⛔ **Broken on ENGLISH Windows and accidentally correct on a localised one**,
+the exact inverse of the fail-safe this file claimed. ⛔ `\bDisabled\b` matched `Idle Time:
+Disabled` the same way, so both arms were constants. The parse is now
+`lib/scheduledTaskState.js`, pure and exported, anchored to the **`Status:` FIELD** and exercised
+against REAL captured output in `tests/fixtures/schtasksQuery.js` — whose READY blob contains the
+word *Running*, which is what makes it a trap worth keeping.
+
+⛔ **THE TESTS COULD NOT SEE IT, AND THAT IS THE REUSABLE LESSON.** Four assertions were
+satisfied by text that survives deleting the thing they describe — above all the 409 one, which
+asserted that `alreadyRunning` and `status: 409` appeared SOMEWHERE. **A route that refuses every
+press satisfies that exactly as well as one that refuses correctly.** Mechanism, not outcome, on
+the guard whose failure mode was "refuses always". A route cannot be `require`d into `npm test`
+(next-auth), so the decision was assertable only as source text — which is why the parse was
+EXTRACTED rather than fixed in place.
+
+⛔ **TWO THINGS ABOUT `schtasks` AND A RUNNING TASK, BOTH MEASURED ON STAGING 2026-12-08, because
+one of them was a claim this file made without measuring it:**
+1. **`/create /f` over a RUNNING task: exit 0, the task stays `Running`, and the running instance
+   SURVIVES.** So `Update-SecVault.ps1` re-registering `SecVaultUpdate` while executing UNDER it is
+   harmless, and the 409 guard stays live for the whole deploy.
+2. **`/delete /f` over a RUNNING task: exit 0, the registration is GONE, and the running instance
+   SURVIVES.** ⛔ This file said the old delete "reset a task that was still Running". That was
+   imprecise and is corrected here: the delete **ORPHANS** the live instance and clears the
+   registration, so the `/run` that followed had nothing left to no-op against and started a
+   **second `Update-SecVault.ps1` beside the first**. The harm claimed was real; the mechanism
+   stated was not the measured one.
+
 ⛔ **A RUNNING UPDATE IS REFUSED BY NAME (409 + `alreadyRunning`), NOT SILENTLY NO-OPPED.**
 Otherwise the route answers `{started:true}`, the progress UI waits for a restart that already
 happened, and the operator reads *"verify failed"* about an update running perfectly. ⛔ The state

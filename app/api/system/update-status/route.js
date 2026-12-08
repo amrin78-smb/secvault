@@ -7,6 +7,12 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.244.18': [
+    'Fixes a defect introduced in 2.244.17: after the first update, Settings → Update refused every subsequent attempt with "An update is already running on this server" when nothing was running. The check read the word "Running" out of a Windows field name rather than the task\'s actual status, so it was wrong every time once the task existed.',
+    'The check is now read from the task\'s Status field and is tested against real output captured from a Windows server in both states.',
+    'An update step whose command cannot be found on the server is now reported as a failure instead of being logged as successful.',
+  ],
+
   '2.244.17': [
     'Updates started from Settings → Update now RUN a scheduled task that is registered once, at install time, instead of creating and removing one on every update. A SYSTEM task that appears and disappears on each deploy is indistinguishable from an intrusion to endpoint monitoring; a task that is only run can be recognised and allowed by name.',
     'Pressing Update while an update is already running is now refused with a clear message, instead of silently doing nothing and then reporting that verification failed.',

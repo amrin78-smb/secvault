@@ -5,7 +5,8 @@
 //     current_commit, latest_commit, current_hash, latest_hash, up_to_date,
 //     update_available, release_notes: string[], release_date, error? }
 //   POST /api/system/update         -> { started: true } on success, or
-//     { error } with a non-200 status on failure (401/400/500)
+//     { error } with a non-200 status on failure (401/400/409/500); 409 also
+//   carries { alreadyRunning: true } when a deploy is already in progress
 //   GET  /api/health                -> { status: 'ok' } while the app is up;
 //     the fetch itself rejects while a restart has it down.
 //
@@ -411,14 +412,14 @@ export default function UpdatePanel() {
   // Guards the window between the "Start Update" click and the POST
   // resolving/throwing -- without this, a rapid double-click (or a second
   // click before the confirm Modal has actually unmounted) can fire
-  // POST /api/system/update twice. The route deletes+recreates+runs the
-  // "SecVaultUpdate" scheduled task on every call with no idempotency check,
-  // so a second concurrent call while the first Update-SecVault.ps1 run is
-  // still executing (stop services -> git pull -> npm ci -> migrate -> build
-  // -> start services, per CLAUDE.md) can disrupt it mid-run. Only reset on
-  // the error path -- on success handleStartUpdate flips to the updating
-  // overlay, which unmounts this button entirely, so there's nothing to
-  // re-enable.
+  // ⛔ CORRECTED 2026-12-08. This used to say the route "deletes+recreates+runs
+  // the 'SecVaultUpdate' scheduled task on every call with no idempotency
+  // check, so a second concurrent call can disrupt it mid-run". None of that
+  // is true since v2.244.17: the task is registered once by the installers,
+  // the route only RUNS it, and a run already in progress is refused with
+  // HTTP 409 + { alreadyRunning: true }. The guard below is KEPT -- it still
+  // stops a double-click issuing two requests -- but it is a UX guard now,
+  // not the thing standing between the operator and a concurrent deploy.
   const [starting, setStarting] = useState(false);
   const [updateError, setUpdateError] = useState(null);
   // Commit captured when status is first loaded (and refreshed on every

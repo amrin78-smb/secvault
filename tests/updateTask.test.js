@@ -31,6 +31,9 @@ const install = fs.readFileSync(path.join(repoRoot, 'installer', 'Install-SecVau
 const update = fs.readFileSync(path.join(repoRoot, 'installer', 'Update-SecVault.ps1'), 'utf8');
 const uninstall = fs.readFileSync(path.join(repoRoot, 'installer', 'Uninstall-SecVault.ps1'), 'utf8');
 
+const { parseTaskState } = require(path.join(repoRoot, 'lib', 'scheduledTaskState.js'));
+const fixture = require(path.join(repoRoot, 'tests', 'fixtures', 'schtasksQuery.js'));
+
 // ⛔ COMMENTS ARE STRIPPED BEFORE ANY NEGATIVE ASSERTION, because the comments
 // in these very files EXPLAIN the removed delete step, and this repo has
 // watched that exact trap fire three times: the device-scope check read
@@ -74,6 +77,48 @@ function registrationLine(code) {
     .find((line) => /schtasks\s+\/create/.test(line) && /SecVaultUpdate/.test(line));
 }
 
+// ⛔ THE REGRESSION THESE EXIST FOR. v2.244.17 decided "is this task running"
+// with /\bRunning\b/ over the whole `schtasks /query /v` blob. That output
+// always carries a field NAMED `Repeat: Stop If Still Running`, so an IDLE task
+// read as running and the route answered a false 409 to EVERY press of
+// Settings -> Update -- permanently, on the only deploy path production may
+// use. The tests that were here could not see it: they asserted that the
+// strings `alreadyRunning` and `status: 409` appeared somewhere, which is true
+// of a route that refuses ALWAYS just as much as one that refuses correctly.
+// Mechanism, not outcome -- the trap this repo keeps re-learning.
+describe('⛔ task state is read from the Status FIELD, not from the blob', () => {
+  it('an IDLE task is not reported as running — the shipped defect', () => {
+    assert.equal(parseTaskState(fixture.READY), 'present');
+    assert.notEqual(parseTaskState(fixture.READY), 'running');
+  });
+
+  it('a RUNNING task is reported as running', () => {
+    assert.equal(parseTaskState(fixture.RUNNING), 'running');
+  });
+
+  it('⛔ the fixture is a real trap, and must stay one', () => {
+    // If someone replaces the captured output with a tidied sample that lacks
+    // the `Repeat: Stop If Still Running` line, the test above stops proving
+    // anything while still passing. Pin the trap itself.
+    assert.match(fixture.READY, /Repeat: Stop If Still Running/);
+    assert.match(fixture.READY, /\bRunning\b/,
+      'the READY fixture must contain the word Running, or it cannot catch a blob scan');
+    assert.match(fixture.READY, /^[ \t]*Status:[ \t]*Ready[ \t]*$/mi);
+  });
+
+  it('fails to unknown, never to a guess', () => {
+    for (const bad of ['', '   ', null, undefined, 42, {}]) {
+      assert.equal(parseTaskState(bad), 'unknown');
+    }
+    // A localised Windows localises the field NAME, so nothing matches.
+    assert.equal(parseTaskState('Nom: X\nEtat: Pret\nRepeat: Stop If Still Running: Disabled'), 'unknown');
+  });
+
+  it('an unanticipated status is unknown, not assumed idle', () => {
+    assert.equal(parseTaskState('Status:    Rebooting'), 'unknown');
+  });
+});
+
 describe('⛔ the update route RUNS a permanent task and never re-registers one', () => {
   it('asserts the scan is not vacuous', () => {
     // Both halves: the stripper must have removed something, and it must have
@@ -83,6 +128,7 @@ describe('⛔ the update route RUNS a permanent task and never re-registers one'
     assert.match(routeCode, /execSync/, 'the stripper ate the code');
     assert.ok(installCode.length < install.length);
     assert.ok(updateCode.length < update.length);
+    assert.ok(stripPsComments(uninstall).length < uninstall.length);
   });
 
   it('runs the task', () => {
@@ -99,19 +145,32 @@ describe('⛔ the update route RUNS a permanent task and never re-registers one'
     assert.doesNotMatch(routeCode, /\/delete\s+\/tn/i);
   });
 
-  it('⛔ refuses a second update while one is Running, by name', () => {
-    // A silent no-op would answer { started: true } and the progress UI would
-    // report "verify failed" about an update that is running perfectly.
+  it('⛔ the 409 is CONDITIONAL on the state read, not unconditional', () => {
+    // The old version of this test asserted only that `alreadyRunning` and
+    // `status: 409` appeared somewhere, so a route that refused EVERY press
+    // passed it — which is precisely what shipped. Pin the guard instead.
+    assert.match(routeCode, /if\s*\(\s*queryTaskState\(\)\s*===\s*'running'\s*\)/,
+      'the 409 must be gated on the task actually being running');
     assert.match(routeCode, /alreadyRunning/);
     assert.match(routeCode, /status:\s*409/);
+    // And the decision itself must come from the pure, tested parser.
+    assert.match(routeCode, /parseTaskState/);
   });
 
   it('still self-heals when the task is absent, or existing servers cannot deploy', () => {
     // Registering only in the installers reaches fresh installs only -- the
     // CREATE TABLE IF NOT EXISTS trap -- and the reference deployment upgrades
     // and never reinstalls. Removing this branch strands every deployed server.
-    assert.match(routeCode, /absent/);
-    assert.match(routeCode, /schtasks \/create \/tn/);
+    //
+    // ⛔ This used to assert /absent/ and /schtasks \/create \/tn/, both of
+    // which match OTHER code (the `return 'absent'` in the state read, and
+    // createTaskCommand itself), so deleting the whole branch left it green.
+    // Pin the branch.
+    assert.match(
+      routeCode,
+      /if\s*\(\s*queryTaskState\(\)\s*===\s*'absent'\s*\)\s*\{[\s\S]{0,400}?execSync\(\s*createTaskCommand\(/,
+      'the absent -> register self-heal branch must exist, or an existing server cannot deploy',
+    );
   });
 });
 
@@ -150,9 +209,12 @@ describe('⛔ BOTH installer paths register the on-demand update task', () => {
     });
 
     it(`${name} warns rather than failing when registration fails`, () => {
-      const at = code.indexOf('SecVaultUpdate');
-      const block = code.slice(Math.max(0, at - 400), at + 1200);
-      assert.match(block, /\[WARN\]/, 'a failure to register must never be fatal');
+      // ⛔ The warning must NAME SecVaultUpdate. A window-based match here used
+      // to be satisfied by a NEIGHBOURING block's warning — the backup step's
+      // in the installer, the TLS step's in the updater — so deleting every
+      // [WARN] from the update block left this green.
+      assert.match(code, /\[WARN\][^\n]*SecVaultUpdate/,
+        'a failure to register SecVaultUpdate must warn, by name, and never be fatal');
     });
   }
 });

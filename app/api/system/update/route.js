@@ -6,6 +6,7 @@ import path from 'path';
 import { pool } from '../../../../lib/db';
 import { logActivity } from '../../../../lib/activityLog';
 import { findGitRoot } from '../../../../lib/updateCheck';
+import { parseTaskState } from '../../../../lib/scheduledTaskState';
 
 export const dynamic = 'force-dynamic';
 
@@ -68,13 +69,20 @@ function createTaskCommand(scriptPath) {
 
 // 'running' | 'present' | 'absent' | 'unknown'
 //
-// ⛔ BEST EFFORT, AND IT FAILS TOWARD THE HARMLESS SIDE ON PURPOSE. The Status
-// field of `schtasks /query /v` is localised, so on a non-English Windows this
-// cannot positively identify Running and answers 'unknown'. That is safe ONLY
-// because the removal step above is gone: an unrecognised state proceeds to
-// /run, which against a running task silently does nothing rather than starting
-// a concurrent deploy. Do not make this guard load-bearing without replacing
-// the parse with something locale-independent.
+// ⛔ THE PARSE LIVES IN lib/scheduledTaskState.js AND IS NOT INLINE HERE,
+// because the first version of it was wrong in a way no test in this repo could
+// see: it scanned the whole `schtasks /query /v` blob for /\bRunning\b/, which
+// matches the FIELD NAME `Repeat: Stop If Still Running` present on every task
+// in every state. An idle task read as running and this route answered a false
+// 409 to every press, permanently. A route cannot be required by a test without
+// dragging in next-auth, so the decision could only be asserted as source text
+// -- which is exactly the shape this codebase has repeatedly watched pass over
+// an inverted guard. It is pure, exported and exercised against REAL captured
+// output in tests/fixtures/schtasksQuery.js.
+//
+// ⛔ 'absent' IS THIS FUNCTION'S ANSWER, NOT THE PARSER'S: only a thrown
+// execSync can tell us the task is not registered, and that is an exit code,
+// not text.
 function queryTaskState() {
   let out;
   try {
@@ -89,9 +97,7 @@ function queryTaskState() {
     // caller treats this as "try to register", never as a fact about the host.
     return 'absent';
   }
-  if (/\bRunning\b/i.test(out)) return 'running';
-  if (/\bReady\b|\bDisabled\b/i.test(out)) return 'present';
-  return 'unknown';
+  return parseTaskState(out);
 }
 
 export async function POST() {

@@ -107,6 +107,22 @@ function Invoke-Native {
     param([Parameter(Mandatory = $true)][scriptblock]$Command)
     $prevEAP = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
+    # ⛔ $LASTEXITCODE IS STALE, NOT EMPTY, WHEN A COMMAND NEVER RAN -- AND THIS
+    # COPY WAS MISSING THE SEED THAT Install-SecVault.ps1'S COPY HAS HAD ALL
+    # ALONG (added here 2026-12-08). If the executable inside $Command cannot be
+    # resolved -- schtasks or npm absent from a PATH this process never
+    # refreshed, the exact shape CLAUDE.md records for `& git` -- PowerShell
+    # raises CommandNotFoundException, 'Continue' above downgrades it to a
+    # printed error, and $LASTEXITCODE keeps the PREVIOUS command's value. That
+    # is almost always 0, so every `-eq 0` check below reports a step that never
+    # happened as a success. ⛔ Found by review on the new SecVaultUpdate
+    # registration step, where it would have logged
+    # "[OK] SecVaultUpdate registered as an on-demand task" with nothing
+    # registered and no [WARN] -- the one signal that a server has no deploy
+    # entry point, reading green. It applies to EVERY call site in this file,
+    # not just that one. Seeding 9009 (cmd.exe's own "command not found") makes
+    # the un-run case fail those checks instead of passing them.
+    $global:LASTEXITCODE = 9009
     try {
         & $Command
     } finally {
