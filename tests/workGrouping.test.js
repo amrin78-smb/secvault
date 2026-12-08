@@ -121,21 +121,40 @@ describe('⛔ nothing is lost when rows collapse', () => {
 });
 
 describe('⛔ the threshold, and what it protects', () => {
-  it(`below ${GROUP_MIN_DEVICES} firewalls the per-device rows are kept`, () => {
-    const two = [it_('a', { deviceIds: ['a'] }), it_('b', { deviceIds: ['b'] })];
+  // ⛔ INVERTED IN v2.244.20, DELIBERATELY. These used to assert that the group
+  // DISSOLVES below GROUP_MIN_DEVICES. That is what made the key a function of
+  // the DATA: 3 expired licences grouped, one renewal re-keyed the remaining
+  // two, and notificationDispatch cleared `work:licence:fleet-now` as RESOLVED
+  // while raising two fresh alerts for firewalls still expired. The threshold's
+  // READABILITY reason was right and is kept — it now decides whether the title
+  // NAMES or COUNTS, which no consumer keys on.
+  it(`the group forms at ANY size, so the key never depends on membership`, () => {
+    const two = [it_('a', { deviceIds: ['a'], affects: ['FW-A'] }),
+                 it_('b', { deviceIds: ['b'], affects: ['FW-B'] })];
     const out = groupByRootCause(two, SPEC);
-    assert.equal(out.length, 2);
-    assert.deepEqual(out.map((o) => o.key), ['licence:a', 'licence:b'],
-      'the ORIGINAL items, untouched — "1 licence across 1 firewall" is worse than the row it replaces');
+    assert.equal(out.length, 1, 'one group, not two per-device rows');
+    assert.match(out[0].key, /^licence:fleet-/);
   });
 
-  it('⛔ the threshold counts FIREWALLS, not items', () => {
+  it(`⛔ below ${GROUP_MIN_DEVICES} firewalls the title NAMES them rather than counting`, () => {
+    const two = [it_('a', { deviceIds: ['a'], affects: ['FW-A'] }),
+                 it_('b', { deviceIds: ['b'], affects: ['FW-B'] })];
+    const [g] = groupByRootCause(two, { ...SPEC, title: (a) => JSON.stringify(a.named) });
+    assert.equal(g.title, 'true', 'named must be true below the threshold');
+    const [h] = groupByRootCause(
+      many(4).map((x, i) => ({ ...x, deviceIds: [`z${i}`], affects: [`FW${i}`] })),
+      { ...SPEC, title: (a) => JSON.stringify(a.named) },
+    );
+    assert.equal(h.title, 'false', 'named must be false at or above it');
+  });
+
+  it('⛔ `named` counts FIREWALLS, not items', () => {
     // Four items naming two firewalls is still two firewalls to visit.
-    const out = groupByRootCause([
+    const [g] = groupByRootCause([
       it_('a', { deviceIds: ['a'] }), it_('a2', { deviceIds: ['a'] }),
       it_('b', { deviceIds: ['b'] }), it_('b2', { deviceIds: ['b'] }),
-    ], SPEC);
-    assert.equal(out.length, 4, 'two firewalls is below the threshold however many items say so');
+    ], { ...SPEC, title: (a) => JSON.stringify(a.named) });
+    assert.equal(g.title, 'true', 'two firewalls is below the threshold however many items say so');
   });
 
   it('an empty list and a junk list are handled without throwing', () => {
@@ -148,24 +167,45 @@ describe('⛔ the threshold, and what it protects', () => {
 describe('⛔ the key stays usable by ownership AND by the dispatcher', () => {
   const [g] = groupByRootCause(many(4).map((x, i) => ({ ...x, deviceIds: [`q${i}`], affects: [`FW${i}`] })), SPEC);
 
-  it('it carries the partition, so two bands cannot collide on one key', () => {
-    assert.equal(g.key, 'licence:fleet-now');
+  it('it carries the WHOLE partition — urgency AND evidence', () => {
+    // ⛔ This test used to assert `g.key === 'licence:fleet-now'` and call that
+    // "carries the partition". The partition is (urgency, evidence); the key
+    // was urgency alone, so the exact collision the title names was the one it
+    // could not see — and the test encoded the bug rather than catching it.
     const [s] = groupByRootCause(many(4, { urgency: 'soon' })
       .map((x, i) => ({ ...x, deviceIds: [`r${i}`], affects: [`FW${i}`] })), SPEC);
-    assert.equal(s.key, 'licence:fleet-soon');
-    assert.notEqual(g.key, s.key,
-      'one key for two bands would let the dispatcher resolve one with the other');
+    assert.notEqual(g.key, s.key, 'two urgencies must not share a key');
+
+    // Same urgency, different EVIDENCE — which bandFor() reads, so these land
+    // in two different BANDS. This is the pair that collided.
+    const measured = groupByRootCause(many(4, { urgency: 'now', evidence: 'measured' })
+      .map((x, i) => ({ ...x, deviceIds: [`m${i}`], affects: [`FW${i}`] })), SPEC);
+    const unmeasured = groupByRootCause(many(4, { urgency: 'now', evidence: 'unmeasured' })
+      .map((x, i) => ({ ...x, deviceIds: [`u${i}`], affects: [`FW${i}`] })), SPEC);
+    assert.notEqual(
+      measured[0].key, unmeasured[0].key,
+      'act_now and verify groups sharing one key would share a work_item_state row, '
+      + 'share a checkbox, and let the dispatcher alert only the first of them',
+    );
   });
 
   it('⛔ it is a key work_item_state will accept — otherwise a group cannot be OWNED', () => {
     assert.ok(isValidItemKey(g.key), `${g.key} must pass the ownership key allow-list`);
   });
 
-  it('⛔ it is STABLE as membership changes, which the per-device keys were not', () => {
-    const five = groupByRootCause(many(5).map((x, i) => ({ ...x, deviceIds: [`s${i}`], affects: [`FW${i}`] })), SPEC);
-    const four = groupByRootCause(many(4).map((x, i) => ({ ...x, deviceIds: [`s${i}`], affects: [`FW${i}`] })), SPEC);
-    assert.equal(five[0].key, four[0].key,
-      'a firewall leaving the group must not churn the key — that would resolve a live alert and re-raise it');
+  it('⛔ it is STABLE as membership changes — INCLUDING ACROSS THE THRESHOLD', () => {
+    // ⛔ The old version compared 5 against 4, both ABOVE GROUP_MIN_DEVICES,
+    // where the key was a constant. The one membership change that mattered —
+    // crossing the threshold, which is the renewal this feature's own comment
+    // uses as its example — was untested, and it was the case that broke.
+    const keyAt = (n) => groupByRootCause(
+      many(n).map((x, i) => ({ ...x, deviceIds: [`s${i}`], affects: [`FW${i}`] })), SPEC,
+    )[0].key;
+    const keys = [5, 4, 3, 2, 1].map(keyAt);
+    assert.equal(new Set(keys).size, 1,
+      `a firewall leaving must not churn the key at ANY size (got ${JSON.stringify(keys)}) — `
+      + 'a changed key makes the dispatcher clear a live act_now alert as RESOLVED and raise '
+      + 'fresh ones for firewalls whose licences are still expired');
   });
 });
 

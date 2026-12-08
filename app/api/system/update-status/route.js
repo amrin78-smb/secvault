@@ -7,6 +7,12 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.244.20': [
+    'Fixes grouped work-queue items (expired and unreadable licences) losing their identity when the number of affected firewalls changed. Renewing one licence could clear the outbound alert for the others and raise it again as if it were new, and any owner, due date or parked state set on the group was lost at the same moment.',
+    'Grouped items covering one or two firewalls now name those firewalls instead of counting them, so a group never reads "across 1 firewalls".',
+    'Two grouped items that belong in different priority bands can no longer share one identity, which previously meant only the first of them was alerted on.',
+  ],
+
   '2.244.19': [
     'Fixes near-illegible text in dark mode on selected buttons and tabs, including the Theme switcher itself \u2014 so the word "Dark" was hard to read in the control used to turn dark mode on. Five places were affected; two had already been fixed and three had been missed.',
     'The daily match-trend chart on Indicators now honours Settings \u2192 Appearance \u2192 square corners, which it previously ignored.',
