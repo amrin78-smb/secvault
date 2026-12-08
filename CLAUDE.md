@@ -376,7 +376,7 @@ Not a module of NetVault, LogVault, DDIVault, or SpanVault. No runtime dependenc
 | role | host | what it is |
 |---|---|---|
 | **dev** | `192.168.31.230` · `amrin-Latitude-5400` | **Linux.** Zorin OS 18.1 (Ubuntu 24.04 noble). Repos under `/home/amrin/development/Nocvault/`. Node 22 via nvm, PostgreSQL 16.15 local, `pwsh` 7.6, Playwright 1.63 + browsers, openssh-server, sshpass. |
-| **staging** | `192.168.31.10` · `LAPTOP-6PETB251` | Windows 11 Home, PostgreSQL 16.15, NSSM at `C:\Windows\System32\nssm.exe`, PowerShell **5.1**, Node **24**. Hosts **six** apps: CertVault (3014), NetVault, LogVault, DDIVault, SpanVault, and **SecVault itself** (`C:\Apps\SecVault`, **3020**, since 2026-11-11). DHCP, reservation pending. |
+| **staging** | `192.168.31.9` (was `.10`) · `LAPTOP-6PETB251` | Windows 11 Home, PostgreSQL 16.15, NSSM at `C:\Windows\System32\nssm.exe`, PowerShell **5.1**, Node **24**. Hosts **six** apps: CertVault (3014), NetVault, LogVault, DDIVault, SpanVault, and **SecVault itself** (`C:\Apps\SecVault`, **3020**, since 2026-11-11). ⛔ **DHCP, RESERVATION STILL PENDING, AND THE LEASE MOVED `.10` → `.9` AROUND 2026-11-16** (new lease after a reboot, measured 2026-11-18). ⛔ **THIS FILE CARRIED `.10` FOR THREE WEEKS AFTER THAT, AND SO DID `docs/DEV-CREDENTIALS.md`, `docs/STAGING-MOCK-FLEET.md` AND THE CREDENTIAL STORE — while project memory had recorded the move correctly the whole time.** The 2026-12-08 date on this correction is when the staleness was NOTICED, not when the box moved; a probe of `.10` returns no ARP at all, which looks exactly like a machine that is switched off. ⛔ **IDENTIFY THIS BOX BY ITS SSH HOST KEY, not by a hardcoded address and not by a port being open** — `ssh-keygen -lF <old>` against `ssh-keyscan -T 6 <candidate> | ssh-keygen -lf -`, all three keys matching, which is what makes it a measurement. (Verified again 2026-12-08: RSA, ECDSA and ED25519 identical to the `.10` record.) Expect every IP here to go stale again; a reservation on the router (`192.168.31.1`) is the only real fix. |
 | **production** | `192.168.7.69` | The SecVault reference fleet server. **Reachable from dev ONLY over the VPN** (`tun0`, dev becomes `10.10.10.22`). With the VPN up: 3010 and 5432 both answer, `/api/health` returns 401. With it down: both are no-answer. |
 
 ⛔ **`192.168.31.230` WAS THE OLD WINDOWS STAGING MACHINE AND IS NOW THE LINUX DEV BOX.** That
@@ -410,7 +410,7 @@ precondition was missing, not that the thing is impossible.
 ⛔ **SecVault IS NOW INSTALLED ON THE STAGING SERVER, AND THIS LINE SAID THE OPPOSITE.** It read
 "SecVault IS NOT INSTALLED... it hosts CertVault today", which was true until **2026-11-11**, when a
 genuine `Install-SecVault.ps1` run replaced the hand-built mock. `C:\Apps\SecVault`, console
-**https://192.168.31.10:3020**, HTTP redirect 3081, syslog 1514, services `SecVault-App` /
+**https://192.168.31.9:3020** (see the DHCP warning above), HTTP redirect 3081, syslog 1514, services `SecVault-App` /
 `SecVault-Engine` / `SecVault-Collector`. **Ask before installing anything there** — that part
 stands, and it is now a six-app box.
 
@@ -425,7 +425,7 @@ in `C:\Users\Amrin\.certvault-staging-local-secrets.txt`. Plan for it before re-
 installer there.
 
 ⛔ **STAGING SSH IS KEY-ONLY** (password login refused):
-`ssh -i ~/.ssh/certvault_staging_ed25519 -o IdentitiesOnly=yes amrin78@192.168.31.10`. `amrin78` is
+`ssh -i ~/.ssh/certvault_staging_ed25519 -o IdentitiesOnly=yes amrin78@192.168.31.9`. `amrin78` is
 a local administrator and the session is an elevated **cmd** shell — for PowerShell, `scp` a `.ps1`
 across and run `powershell -NoProfile -ExecutionPolicy Bypass -File <path>`; avoid multi-line
 `-Command`. ⛔ **The private key lives on the dev box ONLY. Never copy a private key between
@@ -446,7 +446,8 @@ never a heredoc.
 > **Machines (2026-10-01).** Claude now develops on a **Linux** box (Zorin 18.1,
 > `192.168.31.230` — the IP of the old Windows staging laptop, which was WIPED;
 > never treat `.230` as a Windows server). The Windows staging machine is
-> **192.168.31.10** (`LAPTOP-6PETB251`), and it currently hosts **CertVault only** —
+> **192.168.31.9** (`LAPTOP-6PETB251`, moved from `.10` by DHCP on 2026-12-08), and it hosts
+> **six apps including SecVault** since 2026-11-11 — the "CertVault only" claim below is STALE —
 > SecVault is NOT installed there. **Ask Amrin before installing it.** Staging SSH is
 > key-only and ⛔ sshd must never be restarted remotely. Full detail lives in
 > project memory (`dev-and-staging-machines`) and in `certvault/CLAUDE.md`.
@@ -7140,7 +7141,7 @@ npm run build                                             # must be zero errors
 ⛔ **DECIDED 2026-12-08 BY AMRIN, AND IT REPLACES EVERY EARLIER DEPLOY INSTRUCTION IN THIS FILE:
 FULL TESTING HAPPENS ON STAGING, AND PRODUCTION IS DEPLOYED FROM THE APP.**
 
-| | staging (`192.168.31.10`) | production (`192.168.7.69`) |
+| | staging (`192.168.31.9`) | production (`192.168.7.69`) |
 |---|---|---|
 | full test runs, gates, probes, experiments | **YES — here and nowhere else** | no |
 | how a release reaches it | SSH / installer scripts, as now | **Settings → Update, in the console** |
@@ -7167,12 +7168,36 @@ What reaches production is a release those gates already passed.
    (it accepts `&&`, `||`, `??`, `?:`, `?.` which 5.1 rejects). With production no longer touched by
    hand, a broken installer script is found by staging or not at all — so **any `installer/*.ps1`
    change now has to be run on staging before it ships.**
-2. ⛔ **`npm run dbcheck` CANNOT run against staging today**, and that is measured, not assumed:
-   there is no inbound Windows firewall rule for 5432 there (postgres does listen on 0.0.0.0). It
-   has been pointed at production's `claude_readonly` instead. Either open 5432 on staging or keep
-   running that one sweep read-only against production — it is a READ with a readonly role and no
-   PowerShell anywhere in it, so it is not what this decision is about. Do not quietly drop the
-   sweep to satisfy the rule.
+2. ⛔ **`npm run dbcheck` NOW RUNS AGAINST STAGING — opened 2026-12-08, and this paragraph said
+   the opposite earlier the same day.** It read "CANNOT run against staging today... there is no
+   inbound Windows firewall rule for 5432", which was true when written and was fixed hours later,
+   which is exactly the half-life this file keeps recording. `DBCHECK_URL="$(scripts/dbcheckUrl.sh
+   staging)" npm run dbcheck`.
+   ⛔ **IT NEEDED TWO CHANGES, AND THE FIREWALL WAS THE OBVIOUS HALF, NOT THE DECIDING ONE.**
+   `pg_hba.conf` on that box admitted **loopback only** (`127.0.0.1/32`, `::1/128`) — the stock
+   default, and this file's own env-var comment says "nothing in this repo ever widens it". So the
+   port alone would have let a connection through and had Postgres refuse it with *no pg_hba.conf
+   entry for host*, which is the same two-layer distinction recorded for production under
+   "Machines". Both are scoped as narrowly as they go: the inbound rule
+   `SecVault-Postgres-5432-DevBox` permits **one remote address** (`192.168.31.230`), and the
+   pg_hba line is scoped to **database `secvault` + role `claude_readonly` + that `/32`**. A blanket
+   `host all all` there would have exposed all six apps' databases.
+   ⛔ **APPLIED WITH `pg_ctl reload`, NEVER A RESTART**, and that is not a style choice: a restart of
+   that cluster drops CertVault, NetVault, LogVault, DDIVault, SpanVault and SecVault together. The
+   previous `pg_hba.conf` is kept at `pg_hba.conf.bak-20261208-225111`.
+   ⛔ **MEASURED RESULT, AND IT FOUND SOMETHING: 119 ok · 9 failed · 17 blocked · 0 grant
+   problems.** Not one failure is about access — all nine trace to **staging's database being
+   behind**, still at its 2026-11-11 install: `work_item_state`, `syslog_listener_state`,
+   `syslog_indicator_state`, `os_branch_cycles`, `threat_indicators` and `indicator_hits` are
+   missing, plus the column `background_jobs.progress_at` (the `CREATE TABLE IF NOT EXISTS` trap,
+   caught by the guard written for it). **A deploy to staging clears all nine**, because
+   `Update-SecVault.ps1` runs `lib/migrate.js`.
+   ⛔ **AND THE 17 `blocked` ARE THE REAL LIMIT ON "TEST ONLY ON STAGING": that database has NO
+   DEVICES**, so every per-device read — exposure, rule-change requests, per-device traffic and
+   threats, change outcome — cannot be exercised there at all. The mock fleet lives on the DEV box
+   (`secvault_mock`), not on staging. Until staging's `secvault` has devices, it cannot stand in for
+   production on anything device-shaped, and that gap is stated here rather than discovered when a
+   per-device defect ships.
 
 ⛔ **Read-only diagnostics on production are a SEPARATE question and are not settled by this
 line.** `scripts/devdb.sh` (readonly psql) involves no PowerShell at all. `scripts/devwinrm.py

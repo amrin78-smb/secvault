@@ -21,7 +21,7 @@ scripts/devwinrm.py production --probe        # authenticate only, run nothing
 scripts/devwinrm.py production --cmd 'sc.exe query SecVault-App'
 
 # SSH -- STAGING ONLY (key-based, no password anywhere)
-ssh -i ~/.ssh/certvault_staging_ed25519 -o IdentitiesOnly=yes amrin78@192.168.31.10
+ssh -i ~/.ssh/certvault_staging_ed25519 -o IdentitiesOnly=yes amrin78@192.168.31.9
 ```
 
 ⛔ **The two machines take different transports and neither accepts the
@@ -47,7 +47,7 @@ expression of the same refusal.
 | target | what | notes |
 |---|---|---|
 | `production` | `192.168.7.69` — the reference fleet | needs the **VPN up** (`tun0`); role is SELECT-only |
-| `staging` | `192.168.31.10` (`LAPTOP-6PETB251`) | hosts CertVault today; SecVault is **not** installed there |
+| `staging` | `192.168.31.9` (`LAPTOP-6PETB251`) | ⛔ hosts **SIX** apps, SecVault INCLUDED since 2026-11-11 (`C:\Apps\SecVault`, console 3020) — the "SecVault is not installed there" claim this row used to carry was stale. ⛔ **The lease moved `.10` → `.9` back on ~2026-11-16** (a new DHCP lease after a reboot, measured 2026-11-18; reservation still pending). **It did NOT move on 2026-12-08 — that is merely when these docs were found stale**, three weeks late. Identify the box by its **SSH host key**, never by a hardcoded address and never by a port being open. |
 | `dev` | local socket, `secvault_mock` | peer auth, no password |
 
 ## ⛔ What the file may and may not hold
@@ -112,7 +112,22 @@ Measured 2026-10-19:
 | host | 22 | 3389 | 5985 | 5986 |
 |---|---|---|---|---|
 | production `192.168.7.69` | — | open | **open** | — |
-| staging `192.168.31.10` | **open** | — | — | — |
+| staging `192.168.31.9` | **open** | — | — | — |
+
+⛔ **5432 IS NOW OPEN ON STAGING TO THIS DEV BOX ONLY (2026-12-08), AND IT TOOK TWO CHANGES.**
+The table above measures 22/3389/5985/5986 and says nothing about Postgres. `npm run dbcheck`
+could not reach staging because there was **no inbound rule for 5432** *and* because
+`pg_hba.conf` admitted **loopback only** — so the port on its own would have produced
+*no pg_hba.conf entry for host*, not a connection. Both halves are scoped to one address:
+
+| layer | scope |
+|---|---|
+| Windows inbound rule `SecVault-Postgres-5432-DevBox` | TCP 5432 from **`192.168.31.230`** only |
+| `pg_hba.conf` line | database **`secvault`** + role **`claude_readonly`** + **`192.168.31.230/32`**, `scram-sha-256` |
+
+⛔ Applied with **`pg_ctl reload`, never a restart** — that cluster is shared by all six apps, so a
+restart drops every one of them. Previous file kept at `pg_hba.conf.bak-20261208-225111`.
+⛔ A blanket `host all all` would have exposed all six apps' databases to the dev box; don't widen it.
 
 ## ⛔ NTLM only — `basic` is refused, not discouraged
 
@@ -200,7 +215,7 @@ deliberate, announced step, not a side effect of a diagnostic.
 # SSH (staging)
 
 ```
-host           192.168.31.10   (LAPTOP-6PETB251, Windows 11 Home)
+host           192.168.31.9    (LAPTOP-6PETB251, Windows 11 Home; was .10 until 2026-12-08)
 user           amrin78          (local administrator)
 identity       ~/.ssh/certvault_staging_ed25519
 auth           publickey ONLY -- password login is refused

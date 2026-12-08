@@ -17,7 +17,7 @@ again in four commands.
 
 | | |
 |---|---|
-| host | `LAPTOP-6PETB251` · `192.168.31.10` · Windows 11 Home |
+| host | `LAPTOP-6PETB251` · `192.168.31.9` (was `.10`) · Windows 11 Home — ⛔ **The lease moved `.10` → `.9` back on ~2026-11-16** (a new DHCP lease after a reboot, measured 2026-11-18; reservation still pending). **It did NOT move on 2026-12-08 — that is merely when these docs were found stale**, three weeks late. Identify the box by its **SSH host key**, never by a hardcoded address and never by a port being open. |
 | PowerShell | **5.1**.26100.9444 — so the installer parse gate runs AUTHORITATIVELY here, unlike on the Linux dev box |
 | node / npm | `C:\Program Files\nodejs\node.exe` · npm present |
 | git | `C:\Users\Amrin\AppData\Local\Programs\Git\cmd\git.exe` 2.55.0 |
@@ -58,7 +58,7 @@ This ran end to end. What is actually there now:
 | path | `C:\Apps\SecVaultTest` (v2.224.1, commit `a409fae`) |
 | database | `secvault_mock`, owner `secvault_mock_user` |
 | services | `SecVaultTest-App` + `SecVaultTest-Collector`, **both `SERVICE_DEMAND_START`** so nothing comes back on reboot |
-| app | `http://192.168.31.10:3020` — `/api/health` answers **401** (working app, unauthenticated call). ⛔ **Moved off 3010 on 2026-11-05**, see the port note above |
+| app | `http://192.168.31.9:3020` — `/api/health` answers **401** (working app, unauthenticated call). ⛔ **Moved off 3010 on 2026-11-05**, see the port note above |
 | syslog | udp/tcp **1514**; sender aliases `10.99.0.11` / `10.99.0.21` on the loopback pseudo-interface |
 | CertVault | **untouched** — both its services still Running on 3014, its database not opened |
 
@@ -159,11 +159,11 @@ $psql = 'C:\Program Files\PostgreSQL\16\bin\psql.exe'
 `no pg_hba.conf entry for host`.
 
 ```bash
-SERVER_IP=192.168.31.10
+SERVER_IP=192.168.31.9
 APP_PORT=3020
 DATABASE_URL=postgresql://secvault_mock_user:<generated>@127.0.0.1:5432/secvault_mock
 
-NEXTAUTH_URL=http://192.168.31.10:3020
+NEXTAUTH_URL=http://192.168.31.9:3020
 NEXTAUTH_SECRET=<generated>
 CREDENTIAL_KEY=<generated 32-byte hex>
 SESSION_IDLE_MINUTES=30
