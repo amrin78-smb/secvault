@@ -249,12 +249,19 @@ foreach ($svc in $services) {
 # 3b. Scheduled tasks
 #
 # ⛔ BOTH TASKS, AND NEITHER WAS BEING REMOVED. SecVaultBackup is registered by
-# Install-SecVault.ps1 to run DAILY at 02:30 as SYSTEM; SecVaultUpdate is
-# registered by the in-app updater (app/api/system/update/route.js). Left
-# behind on a decommissioned host they run forever against a deleted script --
-# and, worse, if the install directory is kept while the database is dropped,
-# the backup task fails silently every night against something an operator
-# still believes is being backed up.
+# Install-SecVault.ps1 AND Update-SecVault.ps1 to run DAILY at 02:30 as SYSTEM.
+# SecVaultUpdate is registered by those same two scripts as an ON-DEMAND task
+# with a spent trigger; app/api/system/update/route.js only RUNS it, and creates
+# it solely as a self-heal when it is missing. (This comment named the route as
+# the registrar, which was true until the task became permanent.)
+#
+# ⛔ THEY ARE LEFT BEHIND FOR TWO DIFFERENT REASONS, AND ONLY ONE IS A SCHEDULE.
+# SecVaultBackup runs forever against a deleted script -- and worse, if the
+# install directory is kept while the database is dropped, it fails silently
+# every night against something an operator still believes is being backed up.
+# SecVaultUpdate has no trigger and so fires nothing on its own, but it is a
+# registered SYSTEM entry point pointing at a path that no longer exists, which
+# is its own reason to remove it rather than a lesser one.
 # -----------------------------------------------------------------------
 Write-Step 'Removing scheduled tasks...'
 foreach ($task in @('SecVaultBackup', 'SecVaultUpdate')) {

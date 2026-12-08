@@ -238,7 +238,7 @@ PUT /api/settings [auth, admin only for feed_poll_interval_hours] [db] [licence-
 
 GET /api/system/update-available [auth] — lightweight cached update-available flag (module-level cache, refreshed on load + every 24h, 5-min retry until first successful resolution); git-based via `lib/updateCheck.js`, no DB.
 GET /api/system/update-status [auth] — live `git ls-remote`/`git fetch`-based update check + hardcoded per-version release notes; degrades to `up_to_date:true` on any failure, never 500s; no DB.
-POST /api/system/update [admin] [db] — schedules `installer/Update-SecVault.ps1` as a one-time SYSTEM `schtasks` task and runs it immediately; `logActivity` best-effort.
+POST /api/system/update [admin] [db] — RUNS the permanent on-demand SYSTEM `schtasks` task `SecVaultUpdate` (registered by both installers), which executes `installer/Update-SecVault.ps1`; creates the task only as a self-heal when it is absent, and no longer deletes it. 409 + `alreadyRunning` when a previous update is still Running. `logActivity` best-effort.
 
 ## /api/users
 

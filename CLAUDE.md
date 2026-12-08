@@ -4914,9 +4914,56 @@ reason alone. The privilege claim mattered because it was used to reason about f
 service already runs as SYSTEM, which is why removing `BUILTIN\Users` read from `.env.local`
 costs nothing (see `gotchas.md`):
 ```powershell
+# ONCE, by Install-SecVault.ps1 AND Update-SecVault.ps1 (both-paths rule):
 schtasks /create /tn "SecVaultUpdate" /tr "powershell.exe -NonInteractive -ExecutionPolicy Bypass -File \"<repoRoot>\installer\Update-SecVault.ps1\"" /sc once /st 00:00 /f /ru SYSTEM
+# EVERY DEPLOY, and this is all the route does:
 schtasks /run /tn "SecVaultUpdate"
 ```
+
+⛔ **THE TASK IS REGISTERED ONCE AND THE ROUTE ONLY RUNS IT (v2.244.17). IT USED TO DELETE AND
+RE-CREATE IT ON EVERY SINGLE DEPLOY, AND THAT WAS TWO DEFECTS WEARING ONE LINE.**
+
+⛔ **The visible one was a security signature.** A SYSTEM task being registered, run and then
+discarded is the highest-signal event in any lateral-movement playbook, and remote encoded
+PowerShell driving it is the rest of the pattern — so the normal shape of a SecVault deploy was
+indistinguishable from an intrusion. The reference deployment's SOC raised it on **2026-12-04
+(INC-390775)** against a host whose asset record still named ManageEngine Firewall Analyzer, and
+they were right to. Registered once, the recurring event is a task **RUN**, which a SOC can
+allowlist by name. ⛔ This is the FIRST time a change in this repo has been driven by how our own
+telemetry reads to somebody else's detection, and the rule generalises: a deploy mechanism is also
+an observable, and "it is authorized" does not make it legible.
+
+⛔ **The hidden one was worse, and it was not the `/delete` being redundant.** `schtasks /create
+/f` already overwrites, so for the REGISTRATION the delete bought nothing — but it also reset a
+task that was still **Running**, so a second press of Settings → Update started a CONCURRENT
+`Update-SecVault.ps1` over the first: two `git pull`s, two `npm ci`s and two `npm run build`s
+against one tree, and **concurrent builds corrupt `.next`**. The documented alternative —
+`gotchas.md`'s "`schtasks /run` on an already-running task is a SILENT NO-OP" — is strictly the
+safer of the two outcomes, which is why dropping the delete makes the unparseable case harmless by
+itself rather than needing a guard to be correct.
+
+⛔ **A RUNNING UPDATE IS REFUSED BY NAME (409 + `alreadyRunning`), NOT SILENTLY NO-OPPED.**
+Otherwise the route answers `{started:true}`, the progress UI waits for a restart that already
+happened, and the operator reads *"verify failed"* about an update running perfectly. ⛔ The state
+read is BEST EFFORT and fails toward the harmless side on purpose: the `Status` field of
+`schtasks /query /v` is **localised**, so on a non-English Windows it answers `unknown` and
+proceeds to `/run`. Do not make that guard load-bearing without a locale-independent parse.
+
+⛔ **THE SELF-HEAL IS WHAT MAKES THIS SAFE TO DEPLOY AT ALL.** Registering only in the installers
+would reach fresh installs only — the `CREATE TABLE IF NOT EXISTS` trap — and the reference
+deployment upgrades and never reinstalls. So the updater registers it every run (idempotent, never
+fatal), AND the route creates it when absent. An existing server therefore creates the task
+**exactly once more**: that update registers the permanent copy, and every press after it is a bare
+`/run`.
+
+⛔ **`/sc once /st 00:00` IS NOW LOAD-BEARING RATHER THAN INCIDENTAL**, because the task is
+permanent: it must sit `Ready` and fire NOTHING. ⛔ **A recurring trigger here would be an
+unattended deploy** — all three services restarted, and every syslog datagram lost while the
+collector is down, because they are NOT queued. Do not "fix" the past-time warning by giving it a
+future time. ⛔ The registration goes through `Invoke-Native` with `2>&1`: that warning is on
+STDERR, and a bare native call writing stderr under the installers' `$ErrorActionPreference =
+'Stop'` raises a NativeCommandError — which would report "could not register" about a task that had
+just been registered.
 ⛔ **`/st 00:00` IS SAFE EVEN WHEN CREATED LATE IN THE DAY, AND THAT IS MEASURED
 RATHER THAN ASSUMED (2026-12-04).** The obvious worry is that a one-time trigger
 whose time has already passed rolls forward to the NEXT midnight and fires a
@@ -7089,10 +7136,59 @@ npm run build                                             # must be zero errors
 ```
 
 ### Deploy After Commit
+
+⛔ **DECIDED 2026-12-08 BY AMRIN, AND IT REPLACES EVERY EARLIER DEPLOY INSTRUCTION IN THIS FILE:
+FULL TESTING HAPPENS ON STAGING, AND PRODUCTION IS DEPLOYED FROM THE APP.**
+
+| | staging (`192.168.31.10`) | production (`192.168.7.69`) |
+|---|---|---|
+| full test runs, gates, probes, experiments | **YES — here and nowhere else** | no |
+| how a release reaches it | SSH / installer scripts, as now | **Settings → Update, in the console** |
+| `scripts/devwinrm.py` driving a deploy | n/a | ⛔ **NO** |
+
+⛔ **WHY, AND IT IS NOT ONLY TIDINESS.** Driving `Update-SecVault.ps1` onto production over WinRM
+produced, every single time, the exact signature of lateral movement: remote PowerShell, a
+gzip+base64 payload (the WinRM command line has a length limit), and a SYSTEM scheduled task
+created, run and discarded. The reference deployment's SOC raised it as a security incident on
+**2026-12-04**, against a host whose asset record still named ManageEngine Firewall Analyzer, and
+they were right to. Deploying from the console makes the whole chain LOCAL and authenticated: an
+admin presses a button over HTTPS, and the only artefact is a run of a task that is already
+registered. ⛔ The v2.244.17 work is what makes this the better mechanism rather than merely the
+quieter one — see the In-App Updater section.
+
+⛔ **THIS IS NOT "DEPLOY BLIND".** The point of the split is that everything that WANTS a live box
+— `npm run smoke`, `npm run apisweep`, the PowerShell 5.1 structural gate, any probe of real
+behaviour — moves to staging, which exists to be experimented on and hosts SecVault on **3020**.
+What reaches production is a release those gates already passed.
+
+⛔ **TWO CONSEQUENCES, STATED RATHER THAN DISCOVERED LATER.**
+1. ⛔ **The PowerShell 5.1 gate becomes blocking, not advisory.** `tests/installerKeywordsAsCommands.test.js`
+   SKIPS on Linux with "could not measure here", and `pwsh` 7.6 on the dev box is not a substitute
+   (it accepts `&&`, `||`, `??`, `?:`, `?.` which 5.1 rejects). With production no longer touched by
+   hand, a broken installer script is found by staging or not at all — so **any `installer/*.ps1`
+   change now has to be run on staging before it ships.**
+2. ⛔ **`npm run dbcheck` CANNOT run against staging today**, and that is measured, not assumed:
+   there is no inbound Windows firewall rule for 5432 there (postgres does listen on 0.0.0.0). It
+   has been pointed at production's `claude_readonly` instead. Either open 5432 on staging or keep
+   running that one sweep read-only against production — it is a READ with a readonly role and no
+   PowerShell anywhere in it, so it is not what this decision is about. Do not quietly drop the
+   sweep to satisfy the rule.
+
+⛔ **Read-only diagnostics on production are a SEPARATE question and are not settled by this
+line.** `scripts/devdb.sh` (readonly psql) involves no PowerShell at all. `scripts/devwinrm.py
+--probe`/`--cmd` does, and is therefore the other half of what the SOC flagged, even when the
+command only reads. Ask before using it on production.
+
 ```powershell
-# On production server:
+# Production: from the console. Settings -> Update. Nothing else.
+# (It runs the already-registered SecVaultUpdate task; see In-App Updater.)
+```
+```powershell
+# Staging only -- this is where a release and any installer change get exercised:
 & "C:\Apps\SecVault\installer\Update-SecVault.ps1"
 ```
-⛔ **This cannot be driven from the Linux dev box** — production (`192.168.7.69`) is on a different
-network and does not answer (measured 2026-10-01). Deployment runs on the server itself, via that
-script or Settings → Update. Push the commit and have it pulled; see "Machines" above.
+⛔ **AND THE SENTENCE THAT USED TO BE HERE WAS WRONG ANYWAY.** It read "This cannot be driven from
+the Linux dev box — production is on a different network and does not answer (measured
+2026-10-01)", which is the failed-read-as-a-fact trap this file records at length under "Machines":
+that probe was taken with the VPN DOWN. With `tun0` up, production answers on 3010 and 5432. It
+could be driven from here; the decision above is that it is not.

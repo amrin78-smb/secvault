@@ -897,6 +897,53 @@ Invoke-Step 'Register the daily backup task' {
 }
 
 # -----------------------------------------------------------------------
+# ⛔ REGISTER THE ON-DEMAND UPDATE TASK -- THE SAME BOTH-PATHS RULE THE BACKUP
+# TASK ABOVE FOLLOWS, FOR THE SAME REASON. Registration was added to
+# Install-SecVault.ps1, and the reference deployment upgrades and never
+# reinstalls, so without this step it would never have a permanent SecVaultUpdate
+# task and app/api/system/update/route.js would keep creating one per deploy --
+# the CREATE TABLE IF NOT EXISTS trap, in a scheduled task.
+#
+# ⛔ WHY A PERMANENT TASK AT ALL: the route used to remove and re-create it on
+# every press of Settings -> Update, so a SYSTEM task creation was the normal,
+# recurring shape of a SecVault update -- which is the signature of lateral
+# movement. The SOC on the reference deployment raised exactly that on
+# 2026-12-04 (INC-390775). Registered once, the recurring event is a task RUN,
+# which a SOC can allowlist by name.
+#
+# ⛔ `/sc once /st 00:00` IS A SPENT TRIGGER, MEASURED RATHER THAN ASSUMED
+# (probed on production 2026-12-04 at 11:33): schtasks warns that /ST is earlier
+# than the current time and creates the task with NextRunTime EMPTY, so it sits
+# Ready and fires NOTHING until something runs it explicitly. ⛔ THAT MAKES IT AN
+# ON-DEMAND ENTRY POINT, NOT A SCHEDULE, AND IT MUST STAY THAT WAY: a real
+# recurring trigger here would be an unattended deploy, restarting all three
+# services and losing every syslog datagram while the collector is down (they
+# are NOT queued). Do not "fix" the warning by giving it a future time.
+#
+# ⛔ THIS STEP RUNS BEFORE THE SERVICES COME BACK UP AND MUST NEVER BE FATAL.
+# schtasks /f overwrites, so it is idempotent; a machine that cannot register it
+# still has a working SecVault, and the route self-heals by creating the task on
+# first use. 2>&1 through Invoke-Native because the spent /st warning goes to
+# STDERR and a bare native call writing stderr under $ErrorActionPreference =
+# 'Stop' raises a NativeCommandError.
+# -----------------------------------------------------------------------
+Invoke-Step 'Register the on-demand update task' {
+    $updateScript = Join-Path $repoRoot 'installer\Update-SecVault.ps1'
+    if (-not (Test-Path $updateScript)) {
+        Write-Log '  [WARN] installer\Update-SecVault.ps1 not found -- no update task registered.'
+        return
+    }
+    $tr = 'powershell.exe -NonInteractive -ExecutionPolicy Bypass -File "' + $updateScript + '"'
+    $out = Invoke-Native { & schtasks /create /tn 'SecVaultUpdate' /tr $tr /sc once /st 00:00 /f /ru SYSTEM 2>&1 }
+    if ($LASTEXITCODE -eq 0) {
+        Write-Log '  [OK] SecVaultUpdate registered as an on-demand task (no trigger).'
+    } else {
+        Write-Log "  [WARN] Could not register SecVaultUpdate (exit $LASTEXITCODE). Settings -> Update will create it on first use."
+        Add-Content -Path $LogFile -Value ($out -join "`n")
+    }
+}
+
+# -----------------------------------------------------------------------
 # 8. Start SecVault-App -- gated on step 5 (node lib\migrate.js) AND step 6
 # (npm run build) actually succeeding. See the $migrateSucceeded comment above
 # step 5 and the $buildSucceeded comment above step 6 for why starting this

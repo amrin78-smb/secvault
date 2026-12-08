@@ -1884,6 +1884,54 @@ if (Test-Path $backupScript) {
 }
 
 # -----------------------------------------------------------------------
+# ⛔ REGISTER SecVaultUpdate ONCE, HERE -- NOT ON EVERY DEPLOY.
+# The in-app updater (app/api/system/update/route.js) used to remove and
+# re-create this task every time anyone pressed Settings -> Update, so a SYSTEM
+# task creation was the normal, recurring shape of a SecVault update. That is
+# the signature of lateral movement, and the SOC on the reference deployment
+# raised it on 2026-12-04 (INC-390775). Registered once, here, the recurring
+# event is a task RUN -- which a SOC can allowlist by name.
+#
+# ⛔ `/sc once /st 00:00` IS A SPENT TRIGGER, MEASURED RATHER THAN ASSUMED
+# (probed on production 2026-12-04 at 11:33): schtasks warns that /ST is
+# earlier than the current time and creates the task with NextRunTime EMPTY. So
+# this task sits Ready and fires NOTHING until something runs it explicitly.
+# ⛔ IT IS AN ON-DEMAND ENTRY POINT, NOT A SCHEDULE, AND IT MUST STAY THAT WAY:
+# a real recurring trigger here would be an unattended deploy, which restarts
+# all three services and loses every syslog datagram while the collector is
+# down. Do not "fix" the warning by giving it a future time.
+#
+# Best effort and never fatal, exactly like SecVaultBackup above: a machine that
+# cannot register it still has a working SecVault, and the route self-heals by
+# creating the task on first use.
+# -----------------------------------------------------------------------
+$updateScript = Join-Path $InstallRoot 'installer\Update-SecVault.ps1'
+if (Test-Path $updateScript) {
+    try {
+        $updateTr = 'powershell.exe -NonInteractive -ExecutionPolicy Bypass -File "' + $updateScript + '"'
+        # ⛔ THROUGH Invoke-Native AND WITH 2>&1, UNLIKE THE BACKUP BLOCK ABOVE.
+        # A spent /st makes schtasks print "WARNING: Task may not run because
+        # /ST is earlier than current time." -- on STDERR, on every install. A
+        # bare native call writing stderr under this script's
+        # $ErrorActionPreference = 'Stop' raises a NativeCommandError, so the
+        # catch below would report "[WARN] Could not register" about a task that
+        # HAD just been registered. The backup block escapes this only because
+        # /sc daily /st 02:30 emits no warning.
+        $updateOut = Invoke-Native { & schtasks /create /tn 'SecVaultUpdate' /tr $updateTr /sc once /st 00:00 /f /ru SYSTEM 2>&1 }
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host '    [OK] On-demand update task registered: SecVaultUpdate (no trigger -- run it from Settings -> Update).'
+        } else {
+            Write-Host '    [WARN] Could not register the SecVaultUpdate task. Settings -> Update will create it on first use.' -ForegroundColor Yellow
+            $updateOut | Write-Host
+        }
+    } catch {
+        Write-Host "    [WARN] Could not register the SecVaultUpdate task: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+} else {
+    Write-Host '    [WARN] installer\Update-SecVault.ps1 not found -- no update task registered.' -ForegroundColor Yellow
+}
+
+# -----------------------------------------------------------------------
 # 19. Success banner
 # -----------------------------------------------------------------------
 Write-Host ''

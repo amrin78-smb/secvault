@@ -7,6 +7,13 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.244.17': [
+    'Updates started from Settings → Update now RUN a scheduled task that is registered once, at install time, instead of creating and removing one on every update. A SYSTEM task that appears and disappears on each deploy is indistinguishable from an intrusion to endpoint monitoring; a task that is only run can be recognised and allowed by name.',
+    'Pressing Update while an update is already running is now refused with a clear message, instead of silently doing nothing and then reporting that verification failed.',
+    'A second update can no longer start on top of a running one. Previously it could, and two simultaneous builds against the same working copy can leave the application build corrupted.',
+    'The update task is registered by both the installer and the updater, so servers that upgrade rather than reinstall get it as well — and if it is ever missing, Settings → Update registers it again on first use.',
+  ],
+
   '2.244.16': [
     'Work queue: licences that have expired or cannot be read are now ONE item across the fleet instead of one row per firewall \u2014 a renewal is one conversation with the vendor, not nine tasks. A grouped row says how many firewalls it stands for, and grouping never changes an item\'s band or whether it is alerted on.',
     'Work queue, Firewalls, Scores and Rule hygiene show their title immediately instead of a blank page while the data is read \u2014 on a large fleet the work queue was ten seconds of nothing. While a page is still reading it says so, and says that nothing on screen yet means anything is or is not outstanding.',
