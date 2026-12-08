@@ -4957,6 +4957,28 @@ fatal), AND the route creates it when absent. An existing server therefore creat
 **exactly once more**: that update registers the permanent copy, and every press after it is a bare
 `/run`.
 
+⛔ **VERIFIED END TO END ON STAGING, 2026-12-08, AND THE TWO-DEPLOY LAG BEHAVED EXACTLY AS THIS
+SECTION PREDICTS.** Staging was at v2.226.0. Deploy 1 ran the OLD updater (it is already parsed and
+running when `git pull` replaces it), so `SecVaultUpdate` was still **NOT REGISTERED** afterwards —
+the self-update lag, observed rather than assumed. Deploy 2 ran the new one and logged
+`[OK] SecVaultUpdate registered as an on-demand task (no trigger)`. ⛔ **The property the design
+rests on was then measured on a real box: `NextRunTime` is EMPTY** (1 trigger, spent), runAs SYSTEM,
+action pointing at `C:\Apps\SecVault\installer\Update-SecVault.ps1`. ⛔ **And no `[WARN]` appeared**,
+which is the `Invoke-Native` + `2>&1` guard working: the past-time warning went to stderr without
+raising a NativeCommandError under `$ErrorActionPreference = 'Stop'`. ⛔ **The PowerShell 5.1
+structural gate also ran there for the first time** — it SKIPS on Linux — against
+`powershell 5.1.26100.9818`: `installer scripts are structurally sound, not merely parseable` PASSED,
+53 pass / 0 fail / 2 skipped (the two off-Windows-only assertions, correctly skipping ON Windows).
+
+⛔ **STAGING'S `.env.local` CARRIED THE DEAD `.10` IN *TWO* KEYS, NOT ONE** (fixed 2026-12-08):
+`NEXTAUTH_URL` **and `SERVER_IP`**. A wrong `NEXTAUTH_URL` is the silent sign-in bounce this file
+already documents for the scheme — the cookie is issued for an origin the browser is not on, with no
+error anywhere — and it reached a browser rather than the harness because the smoke sweep signs in
+over **loopback** (`https://127.0.0.1:3020`) and so never touches the host in that URL. ⛔ A gate
+that passes over a broken console is worth knowing about: 33/33 pages rendered while browser sign-in
+from `.9` would have bounced. Edited as BYTES with the key count verified before and after, never a
+text read-modify-write (the 2.2 GB `.env.local` incident above), backup at `.env.local.bak-*`.
+
 ⛔ **`/sc once /st 00:00` IS NOW LOAD-BEARING RATHER THAN INCIDENTAL**, because the task is
 permanent: it must sit `Ready` and fire NOTHING. ⛔ **A recurring trigger here would be an
 unattended deploy** — all three services restarted, and every syslog datagram lost while the
@@ -7185,15 +7207,29 @@ What reaches production is a release those gates already passed.
    ⛔ **APPLIED WITH `pg_ctl reload`, NEVER A RESTART**, and that is not a style choice: a restart of
    that cluster drops CertVault, NetVault, LogVault, DDIVault, SpanVault and SecVault together. The
    previous `pg_hba.conf` is kept at `pg_hba.conf.bak-20261208-225111`.
-   ⛔ **MEASURED RESULT, AND IT FOUND SOMETHING: 119 ok · 9 failed · 17 blocked · 0 grant
-   problems.** Not one failure is about access — all nine trace to **staging's database being
-   behind**, still at its 2026-11-11 install: `work_item_state`, `syslog_listener_state`,
-   `syslog_indicator_state`, `os_branch_cycles`, `threat_indicators` and `indicator_hits` are
-   missing, plus the column `background_jobs.progress_at` (the `CREATE TABLE IF NOT EXISTS` trap,
-   caught by the guard written for it). **A deploy to staging clears all nine**, because
-   `Update-SecVault.ps1` runs `lib/migrate.js`.
+   ⛔ **MEASURED, AND THE DEPLOY THAT FOLLOWED CONFIRMED THE DIAGNOSIS: 119 ok · 9 failed before,
+   126 ok · 2 failed after.** Not one failure was about access. Seven were declared schema items
+   missing because staging sat at its 2026-11-11 install (`work_item_state`,
+   `syslog_listener_state`, `syslog_indicator_state`, `os_branch_cycles`, `threat_indicators`,
+   `indicator_hits`, plus the column `background_jobs.progress_at` — the
+   `CREATE TABLE IF NOT EXISTS` trap, caught by the guard written for it). Deploying staging to
+   v2.244.17 cleared all seven plus two reads, because `Update-SecVault.ps1` runs `lib/migrate.js`.
+   ⛔ **THE TWO THAT REMAIN ARE A REAL, PRE-EXISTING FINDING THAT PRODUCTION CAN NEVER SHOW US, AND
+   THEY ARE THE ARGUMENT FOR THIS WHOLE POLICY.** `lib/reports/ruleHygiene.js`'s
+   `buildRuleHygieneData` and `lib/reports/fleetLifecycle.js`'s `buildFleetLifecycleData` return
+   **`null` when `deviceRows.length === 0`** — an EMPTY FLEET — and their consumer is
+   `customReportData.js`'s section registry (`gather:`). dbcheck reports "returned null, which no
+   caller handles" because neither spec declares `nullable`, and `scripts/dbCheck.js` says in terms
+   that adding `nullable` to quieten a red run turns the entry into a guard that cannot fire.
+   **A fresh install IS an empty fleet**, so this is the state every new customer starts in; the
+   reference deployment's 16 devices mean the null branch is unreachable there. ⛔ The page smoke
+   sweep does NOT contradict it — `/lifecycle` and `/analysis` both render, because these are
+   REPORT-SECTION builders and no page calls them. Not yet fixed, and tracked as its own piece of
+   work rather than folded into the deploy that found it.
    ⛔ **AND THE 17 `blocked` ARE THE REAL LIMIT ON "TEST ONLY ON STAGING": that database has NO
-   DEVICES**, so every per-device read — exposure, rule-change requests, per-device traffic and
+   DEVICES** — unchanged by the deploy, and the same reason the smoke sweep reports
+   *"no device id could be discovered, so no per-device page was checked"* and marks eight pages as
+   an alternative empty state whose populated view was NOT exercised — so every per-device read — exposure, rule-change requests, per-device traffic and
    threats, change outcome — cannot be exercised there at all. The mock fleet lives on the DEV box
    (`secvault_mock`), not on staging. Until staging's `secvault` has devices, it cannot stand in for
    production on anything device-shaped, and that gap is stated here rather than discovered when a

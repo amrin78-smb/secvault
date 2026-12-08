@@ -1267,6 +1267,50 @@ mutations you thought of; it says nothing about the assertion you never wrote.**
 
 ---
 
+## Row 90 — two report-section builders return `null` on an EMPTY FLEET (opened 2026-12-08)
+
+⛔ **FOUND BY RUNNING `npm run dbcheck` AGAINST STAGING FOR THE FIRST TIME**, which became
+possible the same day (5432 opened to the dev box; see CLAUDE.md's "Deploy After Commit"). **This
+class of defect is UNREACHABLE on the reference deployment and always will be**, because production
+has 16 devices and the branch needs zero — so it is the clearest argument yet for the
+test-on-staging policy, and the reason to keep a zero-device database available rather than seeding
+every box.
+
+**Measured, staging at v2.244.17, 2026-12-08:** `126 ok · 2 failed · 17 blocked · 0 grant
+problems`. The two:
+
+| function | file | returns |
+|---|---|---|
+| `buildRuleHygieneData` | `lib/reports/ruleHygiene.js:344` | `null` when `deviceRows.length === 0` |
+| `buildFleetLifecycleData` | `lib/reports/fleetLifecycle.js` | same shape |
+
+dbcheck reports *"returned null, which no caller handles"* because neither spec declares
+`nullable`, and `scripts/dbCheck.js`'s own comment says adding `nullable` to quieten a red run
+turns the entry into a guard that cannot fire. **Do not silence it that way.**
+
+⛔ **THE CONSUMER IS `customReportData.js`'s SECTION REGISTRY** (`gather:`), i.e. the custom
+report builder and the report catalogue — **not** a page. So the page smoke sweep passing
+`/lifecycle` and `/analysis` (33/33 on that same box) is NOT evidence against this: no page calls
+either function.
+
+⛔ **A FRESH INSTALL IS AN EMPTY FLEET**, so this is the state every new customer is in on day
+one, and a custom report including either section is the first thing a new user is likely to try.
+
+⛔ **WHAT IS NOT YET KNOWN, AND MUST BE MEASURED BEFORE IT IS CALLED A CRASH:** whether the
+framework tolerates a `null` section payload. CLAUDE.md records that each section declares
+`caveats(data)` and the framework renders them UNCONDITIONALLY, and that a `caveats()` which THROWS
+yields an explicit "read this section as unqualified" rather than `[]`. So the outcome may be a
+handled degradation, a thrown section, or an unhandled throw before a byte is buffered — three
+different severities. **Generate a custom report containing each section against a zero-device
+database and read the result; do not infer it.**
+
+⛔ **THE FIX IS A DECISION, NOT A ONE-LINER.** `null` meaning "no devices" is defensible, but it
+collides with this repo's own rule that an absence must be distinguishable from a failed read: a
+null here is indistinguishable from a read that failed. The candidates are an empty-but-shaped
+payload the framework can render with its caveats intact, or an explicit
+`{state: 'no_devices'}`-style value — the second is the one that cannot be mistaken for a failure.
+Either way the `nullable` spec stays off.
+
 ## Row 89 — the external UI and usability review (opened 2026-12-04)
 
 A Claude-for-Chrome session driven against the LIVE reference deployment and written
