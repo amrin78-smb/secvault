@@ -7179,6 +7179,22 @@ admin presses a button over HTTPS, and the only artefact is a run of a task that
 registered. ⛔ The v2.244.17 work is what makes this the better mechanism rather than merely the
 quieter one — see the In-App Updater section.
 
+⛔ **STANDING AUTHORISATION, GIVEN BY AMRIN 2026-12-08 — ON STAGING, TEST ANYTHING AND UPDATE
+WHENEVER, WITHOUT ASKING, UNTIL THE BUILD IS FIXED OR COMPLETE.** A session does NOT need to ask
+before deploying SecVault to staging, running any gate there, changing SecVault's own config or
+schema there, or breaking it and putting it back. That is what staging is for, and asking each time
+was costing more than it protected. ⛔ **PRODUCTION IS THE OPPOSITE DEFAULT: it is deployed from
+Settings → Update, and only once the change is CONFIRMED on staging and there is actual confidence
+in it.** "It passed `npm test`" is not that confidence; "it was exercised on staging" is.
+
+⛔ **WHAT THE AUTHORISATION DOES NOT COVER, because it is not SecVault's to spend: THE OTHER FIVE
+APPS.** That box runs CertVault, NetVault, LogVault, DDIVault and SpanVault beside SecVault, on ONE
+shared PostgreSQL cluster. So **still ask** before restarting or reconfiguring the shared
+`postgresql-x64-16` service (a restart drops all six — a `pg_ctl reload` does not and is fine),
+before installing new software or taking a new port, and before anything that touches a sibling
+app's data or services. ⛔ And `sshd` on that box is NEVER to be restarted or reconfigured, which
+this changes not at all.
+
 ⛔ **THIS IS NOT "DEPLOY BLIND".** The point of the split is that everything that WANTS a live box
 — `npm run smoke`, `npm run apisweep`, the PowerShell 5.1 structural gate, any probe of real
 behaviour — moves to staging, which exists to be experimented on and hosts SecVault on **3020**.
