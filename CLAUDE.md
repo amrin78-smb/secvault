@@ -377,7 +377,7 @@ Not a module of NetVault, LogVault, DDIVault, or SpanVault. No runtime dependenc
 |---|---|---|
 | **dev** | `192.168.31.230` · `amrin-Latitude-5400` | **Linux.** Zorin OS 18.1 (Ubuntu 24.04 noble). Repos under `/home/amrin/development/Nocvault/`. Node 22 via nvm, PostgreSQL 16.15 local, `pwsh` 7.6, Playwright 1.63 + browsers, openssh-server, sshpass. |
 | **staging** | `192.168.31.9` (was `.10`) · `LAPTOP-6PETB251` | Windows 11 Home, PostgreSQL 16.15, NSSM at `C:\Windows\System32\nssm.exe`, PowerShell **5.1**, Node **24**. Hosts **six** apps: CertVault (3014), NetVault, LogVault, DDIVault, SpanVault, and **SecVault itself** (`C:\Apps\SecVault`, **3020**, since 2026-11-11). ⛔ **DHCP, RESERVATION STILL PENDING, AND THE LEASE MOVED `.10` → `.9` AROUND 2026-11-16** (new lease after a reboot, measured 2026-11-18). ⛔ **THIS FILE CARRIED `.10` FOR THREE WEEKS AFTER THAT, AND SO DID `docs/DEV-CREDENTIALS.md`, `docs/STAGING-MOCK-FLEET.md` AND THE CREDENTIAL STORE — while project memory had recorded the move correctly the whole time.** The 2026-12-08 date on this correction is when the staleness was NOTICED, not when the box moved; a probe of `.10` returns no ARP at all, which looks exactly like a machine that is switched off. ⛔ **IDENTIFY THIS BOX BY ITS SSH HOST KEY, not by a hardcoded address and not by a port being open** — `ssh-keygen -lF <old>` against `ssh-keyscan -T 6 <candidate> | ssh-keygen -lf -`, all three keys matching, which is what makes it a measurement. (Verified again 2026-12-08: RSA, ECDSA and ED25519 identical to the `.10` record.) Expect every IP here to go stale again; a reservation on the router (`192.168.31.1`) is the only real fix. |
-| **production** | `192.168.7.69` | The SecVault reference fleet server. **Reachable from dev ONLY over the VPN** (`tun0`, dev becomes `10.10.10.22`). With the VPN up: 3010 and 5432 both answer, `/api/health` returns 401. With it down: both are no-answer. |
+| **production** | `192.168.7.69` | The SecVault reference fleet server. Reachable from dev only over the VPN (`tun0`, dev becomes `10.10.10.22`); with it up 3010 and 5432 answer and `/api/health` returns 401, with it down both are no-answer. ⛔ **AND THE VPN IS NOW NORMALLY DOWN BY INSTRUCTION — see the standing rule below. DO NOT BRING IT UP TO SATISFY YOUR OWN CURIOSITY.** |
 
 ⛔ **`192.168.31.230` WAS THE OLD WINDOWS STAGING MACHINE AND IS NOW THE LINUX DEV BOX.** That
 Windows install was WIPED. Anything a note or script assumes is installed there — services,
@@ -386,7 +386,13 @@ databases, an app install — is gone. Do not try to deploy to it or SSH into it
 ⛔ **PRODUCTION IS REACHABLE FROM DEV, BUT ONLY WITH THE VPN UP — AND THIS FILE SAID THE
 OPPOSITE.** It read "NOT reachable — 3010 and 5432 both no-answer — different network", which was
 measured with the VPN DOWN and then written as a property of the network. ASK WHETHER THE VPN IS UP
-BEFORE CONCLUDING ANYTHING FROM A FAILED PROBE. Measured 2026-10-01 with `tun0` up (dev is
+BEFORE CONCLUDING ANYTHING FROM A FAILED PROBE.
+
+⛔ **AND SINCE 2026-12-08 THAT RULE MATTERS MORE, NOT LESS, BECAUSE THE DEFAULT EXPLANATION HAS
+INVERTED.** The VPN is now normally DOWN by instruction, so "production does not answer" is the
+EXPECTED state and says nothing whatever about production's health. A session that reads a failed
+probe as a fault will be wrong almost every time it tries — the same failed-read-as-a-fact trap
+this section already records, now with the odds reversed. Measured 2026-10-01 with `tun0` up (dev is
 `10.10.10.22`): 3010 OPEN, 5432 OPEN, `/api/health` → **401** in 117ms — a working app refusing an
 unauthenticated call. 22 and 443 do not answer either way.
 
@@ -7187,6 +7193,27 @@ was costing more than it protected. ⛔ **PRODUCTION IS THE OPPOSITE DEFAULT: it
 Settings → Update, and only once the change is CONFIRMED on staging and there is actual confidence
 in it.** "It passed `npm test`" is not that confidence; "it was exercised on staging" is.
 
+⛔ **AND THE OTHER HALF OF THE SAME INSTRUCTION, GIVEN 2026-12-08: NO VPN FROM THE DEV BOX TO
+PRODUCTION — "UNLESS REALLY REALLY REQUIRED OR I NEED HELP".** The VPN is what gave this box reach
+to production's 3010, 5432 and 5985 at all, so taking it down by default is what actually retires
+the remote-access path the SOC flagged; moving deploys into the console was only half of it.
+**Do not bring `tun0` up to answer a question you could answer on staging, and do not bring it up
+to re-measure something out of tidiness. ASK, and expect the answer to be no.**
+
+⛔ **WHAT THIS COSTS, STATED RATHER THAN DISCOVERED LATER — AND IT IS NOT SMALL, BECAUSE THIS
+FILE IS BUILT ON PRODUCTION MEASUREMENTS.** Dozens of rules here cite a dated figure taken from the
+reference fleet, and this file already records that *"a dated measurement in prose is a liability
+with a fuse on it"*. **A session can no longer refresh one on its own.** So: prefer a staging
+measurement and SAY it came from staging; where only production can answer, state the gap and the
+date of the last known figure rather than quietly re-using a stale number as though it were
+current; and never present a staging figure as a production one — a 0-device database and a
+16-firewall fleet are different subjects, which is exactly what roadmap row 90 turns on.
+
+⛔ **THREE TOOLS GO QUIET WITH IT, and none of them is broken.** `scripts/devdb.sh production`
+(readonly psql), `npm run dbcheck` pointed at production, and `scripts/devwinrm.py production` all
+require the VPN. ⛔ `dbcheck`'s routine target is now **staging** — which is only true because
+5432 was opened there the same day; before that there was no target at all.
+
 ⛔ **WHAT THE AUTHORISATION DOES NOT COVER, because it is not SecVault's to spend: THE OTHER FIVE
 APPS.** That box runs CertVault, NetVault, LogVault, DDIVault and SpanVault beside SecVault, on ONE
 shared PostgreSQL cluster. So **still ask** before restarting or reconfiguring the shared
@@ -7211,6 +7238,10 @@ What reaches production is a release those gates already passed.
    inbound Windows firewall rule for 5432", which was true when written and was fixed hours later,
    which is exactly the half-life this file keeps recording. `DBCHECK_URL="$(scripts/dbcheckUrl.sh
    staging)" npm run dbcheck`.
+   ⛔ **AND STAGING IS NOW THE ONLY ROUTINE TARGET**: pointing this sweep at production needs the
+   VPN, which since 2026-12-08 is normally DOWN by instruction, so that is the exceptional path and
+   no longer the fallback. The two changes landed the same day, which is luck rather than planning
+   — had 5432 stayed shut, this gate would have had no target at all.
    ⛔ **IT NEEDED TWO CHANGES, AND THE FIREWALL WAS THE OBVIOUS HALF, NOT THE DECIDING ONE.**
    `pg_hba.conf` on that box admitted **loopback only** (`127.0.0.1/32`, `::1/128`) — the stock
    default, and this file's own env-var comment says "nothing in this repo ever widens it". So the

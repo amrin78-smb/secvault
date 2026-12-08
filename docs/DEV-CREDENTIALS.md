@@ -46,7 +46,7 @@ expression of the same refusal.
 
 | target | what | notes |
 |---|---|---|
-| `production` | `192.168.7.69` — the reference fleet | needs the **VPN up** (`tun0`); role is SELECT-only |
+| `production` | `192.168.7.69` — the reference fleet | needs the **VPN up** (`tun0`); role is SELECT-only. ⛔ **The VPN is normally DOWN by instruction since 2026-12-08** — ask before raising it; use `staging` for routine work |
 | `staging` | `192.168.31.9` (`LAPTOP-6PETB251`) | ⛔ hosts **SIX** apps, SecVault INCLUDED since 2026-11-11 (`C:\Apps\SecVault`, console 3020) — the "SecVault is not installed there" claim this row used to carry was stale. ⛔ **The lease moved `.10` → `.9` back on ~2026-11-16** (a new DHCP lease after a reboot, measured 2026-11-18; reservation still pending). **It did NOT move on 2026-12-08 — that is merely when these docs were found stale**, three weeks late. Identify the box by its **SSH host key**, never by a hardcoded address and never by a port being open. |
 | `dev` | local socket, `secvault_mock` | peer auth, no password |
 
