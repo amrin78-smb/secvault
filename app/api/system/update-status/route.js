@@ -7,6 +7,11 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.244.19': [
+    'Fixes near-illegible text in dark mode on selected buttons and tabs, including the Theme switcher itself \u2014 so the word "Dark" was hard to read in the control used to turn dark mode on. Five places were affected; two had already been fixed and three had been missed.',
+    'The daily match-trend chart on Indicators now honours Settings \u2192 Appearance \u2192 square corners, which it previously ignored.',
+  ],
+
   '2.244.18': [
     'Fixes a defect introduced in 2.244.17: after the first update, Settings → Update refused every subsequent attempt with "An update is already running on this server" when nothing was running. The check read the word "Running" out of a Windows field name rather than the task\'s actual status, so it was wrong every time once the task existed.',
     'The check is now read from the task\'s Status field and is tested against real output captured from a Windows server in both states.',

@@ -323,7 +323,11 @@ export default function StandardTabs({ standards, findings, deviceId }) {
                 borderRadius: 'var(--radius-sm)',
                 border: `1px solid ${isActive ? 'var(--primary)' : 'var(--border)'}`,
                 background: isActive ? 'var(--primary)' : 'transparent',
-                color: isActive ? '#fff' : 'var(--text-secondary)',
+                // ⛔ --btn-primary-fg, NOT '#fff'. White on the dark theme's
+                // --primary (#22C1D6) measures 2.17:1; this token flips to #06222B
+                // there and measures 7.60:1. v2.244.14 converted two of the four
+                // inline sites and missed this one.
+                color: isActive ? 'var(--btn-primary-fg)' : 'var(--text-secondary)',
                 cursor: 'pointer',
               }}
             >

@@ -156,16 +156,59 @@ test('⛔ no component hardcodes a radius either — the 45-site drift this clos
   const tokens = Object.keys(declsIn(block(':root'), '--radius'));
   const offenders = [];
   for (const [file, code] of SOURCES) {
-    for (const m of code.matchAll(/borderRadius:\s*('([^']*)'|`([^`]*)`|(\d+))/g)) {
-      const raw = m[2] ?? m[3] ?? m[4];
-      if (raw === undefined) continue;
-      if (raw.includes('${')) continue;            // interpolated, not a literal
-      for (const part of String(raw).trim().split(/\s+/)) {
-        if (part === '0' || part === '50%') continue;
-        const tok = /^var\(\s*(--[a-z0-9-]+)\s*\)$/.exec(part);
-        if (tok && tokens.includes(tok[1])) continue;
-        offenders.push(`${file}: ${raw}`);
-        break;
+    // ⛔ READ EVERY LITERAL IN THE VALUE EXPRESSION, AND NOTHING ELSE.
+    // This used to be /borderRadius:\s*('([^']*)'|`([^`]*)`|(\d+))/, which
+    // cannot match a TERNARY — and exactly one literal survived the v2.244.14
+    // sweep because of it: `borderRadius: h >= 6 ? '4px 4px 0 0' : 0` in
+    // IndicatorMatchTrend.js, a file that same commit edited, defeating the
+    // corners switch on the match-trend bar caps.
+    //
+    // ⛔ AND THE OBVIOUS WIDENING — grab everything up to the next comma — IS
+    // WRONG IN THE OTHER DIRECTION. It swallows trailing JSX (`' }}>`) and the
+    // ternary's CONDITION (`h >= 6`), reporting five offenders that are all
+    // correct code. A guard that cries wolf gets waived and then the check
+    // stops happening. So: walk the expression to its real end, then test only
+    // its STRING and NUMBER literals; identifiers and operators are not values.
+    for (const at of [...code.matchAll(/borderRadius:/g)].map((m) => m.index)) {
+      let i = at + 'borderRadius:'.length;
+      let depth = 0;
+      let quote = null;
+      let expr = '';
+      for (; i < code.length; i += 1) {
+        const c = code[i];
+        if (quote) {
+          expr += c;
+          if (c === quote && code[i - 1] !== '\\') quote = null;
+          continue;
+        }
+        if (c === "'" || c === '"' || c === '`') { quote = c; expr += c; continue; }
+        if ('([{'.includes(c)) depth += 1;
+        if (')]}'.includes(c)) { if (depth === 0) break; depth -= 1; }
+        if ((c === ',' || c === '\n') && depth === 0) break;
+        expr += c;
+      }
+      if (expr.includes('${')) continue;            // interpolated, not a literal
+      // ⛔ IN A TERNARY ONLY THE ARMS ARE VALUES. `h >= 6 ? '...' : 0` carries a
+      // bare 6 in its CONDITION, and counting that reported correct code as a
+      // hardcoded radius — the cry-wolf half of this guard's own history.
+      // `?.` and `??` are not ternaries.
+      const q = expr.search(/\?(?![.?])/);
+      if (q !== -1) expr = expr.slice(q + 1);
+      const literals = [...expr.matchAll(/'([^']*)'|"([^"]*)"|`([^`]*)`/g)]
+        .map((m) => m[1] ?? m[2] ?? m[3]);
+      // A bare number is a literal too, but only outside any quoted run.
+      const bare = expr.replace(/'[^']*'|"[^"]*"|`[^`]*`/g, ' ')
+        .match(/(?<![\w.])\d+(?:px|%)?(?![\w.])/g) || [];
+      for (const raw of literals.concat(bare)) {
+        let bad = false;
+        for (const part of String(raw).trim().split(/\s+/).filter(Boolean)) {
+          if (part === '0' || part === '50%') continue;
+          const tok = /^var\(\s*(--[a-z0-9-]+)\s*\)$/.exec(part);
+          if (tok && tokens.includes(tok[1])) continue;
+          bad = true;
+          break;
+        }
+        if (bad) { offenders.push(`${file}: ${raw}`); break; }
       }
     }
   }

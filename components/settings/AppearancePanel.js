@@ -63,7 +63,11 @@ function Segmented({ options, value, onChange, ariaLabel }) {
               fontSize: 'var(--text-base)',
               fontWeight: active ? 600 : 400,
               background: active ? 'var(--primary)' : 'transparent',
-              color: active ? '#fff' : 'var(--text-secondary)',
+              // ⛔ --btn-primary-fg, NOT '#fff'. White on the dark theme's
+              // --primary (#22C1D6) measures 2.17:1; this token flips to #06222B
+              // there and measures 7.60:1. v2.244.14 converted two of the four
+              // inline sites and missed this one.
+              color: active ? 'var(--btn-primary-fg)' : 'var(--text-secondary)',
               transition: 'background 0.12s, color 0.12s',
             }}
           >

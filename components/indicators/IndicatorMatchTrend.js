@@ -552,7 +552,13 @@ function DayColumn({ row, max }) {
             // 4px rounded data-end, square at the baseline — and no radius at
             // all on the 3px measured-zero tick, where a radius would round
             // the mark away.
-            borderRadius: h >= 6 ? '4px 4px 0 0' : 0,
+            // ⛔ THE TOKEN, NOT A LITERAL: a hardcoded radius opts this bar out of
+            // Settings -> Appearance -> square corners, which resets all five radius
+            // tokens and cannot reach a px value. --radius-bar exists for exactly this
+            // (its own comment names sparkline bar caps). v2.244.14 converted two
+            // literals in THIS FILE and missed this one, because it is in a ternary and
+            // the guard's regex only matched a value starting with a digit.
+            borderRadius: h >= 6 ? 'var(--radius-bar) var(--radius-bar) 0 0' : 0,
           }}
         />
       )}

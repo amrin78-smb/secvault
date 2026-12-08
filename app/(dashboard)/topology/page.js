@@ -34,7 +34,11 @@ function viewToggle(active) {
     fontWeight: 600,
     borderRadius: 'var(--radius-sm)',
     textDecoration: 'none',
-    color: active === key ? '#fff' : 'var(--text-secondary)',
+    // ⛔ --btn-primary-fg, NOT '#fff'. White on the dark theme's --primary
+    // (#22C1D6) measures 2.17:1; this token flips to #06222B there, 7.60:1.
+    // Found by tests/brandInkContrast.test.js, which caught this FIFTH site
+    // after a hand-compiled list had found four.
+    color: active === key ? 'var(--btn-primary-fg)' : 'var(--text-secondary)',
     background: active === key ? 'var(--primary)' : 'transparent',
   });
   return (
