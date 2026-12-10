@@ -7,6 +7,11 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.244.21': [
+    'The change-audit report no longer tells you a change would have been detected, or that your change-review process is working, when SecVault compared no firewall at all. On a new installation \u2014 or one where every collection failed \u2014 those sentences were true only because there was nothing to contradict them, and one of them was printed in green.',
+    'In that situation the report now states plainly that it is an absence of measurement rather than a clean result.',
+  ],
+
   '2.244.20': [
     'Fixes grouped work-queue items (expired and unreadable licences) losing their identity when the number of affected firewalls changed. Renewing one licence could clear the outbound alert for the others and raise it again as if it were new, and any owner, due date or parked state set on the group was lost at the same moment.',
     'Grouped items covering one or two firewalls now name those firewalls instead of counting them, so a group never reads "across 1 firewalls".',

@@ -425,12 +425,33 @@ describe('a firewall nobody collected from is UNKNOWN, never "no changes"', () =
     assert.match(incomplete, /This is not a complete picture/);
     assert.match(incomplete, /cannot say whether/);
 
-    // The ONLY route to an unqualified sentence: every gap genuinely zero.
+    // The ONLY route to an unqualified sentence: every gap genuinely zero AND
+    // something genuinely observed. ⛔ `devicesObserved` was absent from this
+    // fixture, which is why the vacuous-all-clear guard added 2026-12-10 had to
+    // decide what an UNSUPPLIED observation count means. It means UNKNOWN, and
+    // an unknown may not produce an all-clear — so the field is stated here
+    // rather than the guard loosened to infer it from `devices`.
     const clean = headlineSentence({
-      windowDays: 30, devices: 16, devicesUnobserved: 0, devicesWithoutBaseline: 0,
-      changes: 0, unacknowledged: 0, devicesWithChanges: 0,
+      windowDays: 30, devices: 16, devicesObserved: 16, devicesUnobserved: 0,
+      devicesWithoutBaseline: 0, changes: 0, unacknowledged: 0, devicesWithChanges: 0,
     });
     assert.match(clean, /a change would have been detected/);
+
+    // ⛔ THE SAME INPUT WITH NOTHING OBSERVED MUST NOT REACH THAT SENTENCE.
+    // Every gap predicate is `> 0`, so an empty or wholly-unobserved fleet
+    // clears them all vacuously — which is how this document came to print
+    // "a change would have been detected" over 0 firewalls.
+    for (const totals of [
+      { windowDays: 30, devices: 0, devicesObserved: 0, devicesUnobserved: 0,
+        devicesWithoutBaseline: 0, changes: 0, unacknowledged: 0, devicesWithChanges: 0 },
+      { windowDays: 30, devices: 16, devicesObserved: 0, devicesUnobserved: 0,
+        devicesWithoutBaseline: 0, changes: 0, unacknowledged: 0, devicesWithChanges: 0 },
+    ]) {
+      const vacuous = headlineSentence(totals);
+      assert.doesNotMatch(vacuous, /a change would have been detected/,
+        'an empty set satisfies every universal claim; it may not earn an all-clear');
+      assert.match(vacuous, /absence of measurement, not a clean one/);
+    }
   });
 
   it('⛔ the page repeats the caveat where an empty change log is printed', async () => {

@@ -1,6 +1,6 @@
 {
   "name": "secvault",
-  "version": "2.244.20",
+  "version": "2.244.21",
   "private": true,
   "scripts": {
     "dev": "node scripts/nextPort.js dev",
