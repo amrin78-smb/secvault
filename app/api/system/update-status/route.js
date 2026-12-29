@@ -7,6 +7,12 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.244.24': [
+    'Groundwork for showing how old the evidence behind a verdict is, rather than only when the engine last ran. A firewall whose collection had been failing for months was reporting "Assessed 3h ago" over four-month-old data.',
+    'A firewall page now also knows the date its version and ruleset were actually collected, and whether a recent assessment was computed from stale evidence. The displays that use it follow in the next release.',
+    'Fixes two copies of the seven-day staleness threshold that were kept in step only by a comment, so Data health and a firewall header can no longer disagree about when a device became stale.',
+  ],
+
   '2.244.23': [
     'Security: a firewall\u2019s VPN "Active Users" view \u2014 which names the people currently connected \u2014 could be reached by URL by an account whose role does not include identity data. The tab was correctly hidden from the strip, but the page did not refuse to render it, and the live session list was fetched from the firewall before it was shown.',
     'It now refuses both the fetch and the render, and explains which role covers it. The fleet-wide VPN page was never affected.',
