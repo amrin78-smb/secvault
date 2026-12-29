@@ -8,7 +8,9 @@ export const dynamic = 'force-dynamic';
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
   '2.244.28': [
-    'Fixes an internal consistency check that could never pass on Windows, which meant the full test suite could not be used as a release gate on the server platform itself. It compared file paths written one way against paths the operating system reports another way.',
+    'Fixes an internal consistency check that could never pass on Windows, which meant the full test suite could not be used as a release gate on the server platform itself. It compared file paths written one way against the form the operating system reports them in.',
+    'The check guards against an unverified database write slipping into a release, and it carries four deliberate, documented exemptions \u2014 none of which had ever actually been honoured on a Windows server, so the check reported four false problems and masked whether there were any real ones.',
+    'Found by running the full suite on the staging server rather than only on the development machine, which is the only place the difference shows.',
   ],
 
   '2.244.27': [
