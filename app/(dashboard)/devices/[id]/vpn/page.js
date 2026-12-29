@@ -12,7 +12,7 @@ import TabBar from '../../../../../components/ui/TabBar';
 import { DEVICE_VPN_TABS, resolveDeviceVpnTab, buildVpnTabHrefs, visibleVpnTabs } from '../../../../../lib/vpnTabs';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '../../../../api/auth/[...nextauth]/route';
-import { can, VIEW_IDENTITY } from '../../../../../lib/rbac';
+import { can, roleOf, VIEW_IDENTITY } from '../../../../../lib/rbac';
 import NoAccess from '../../../../../components/ui/NoAccess';
 import ActiveVpnUsersTable from '../../../../../components/vpn/ActiveVpnUsersTable';
 import IpsecTunnelsTable from '../../../../../components/vpn/IpsecTunnelsTable';
@@ -158,7 +158,22 @@ export default async function DeviceVpnPage({ params, searchParams }) {
   // them made every visit pay for all three. Same reasoning as the dashboard
   // rendering only its active tab.
   const isOverview = tab === 'overview';
-  const isUsers = tab === 'users';
+  // ⛔ `&& canViewIdentity`, AND THE PLACEMENT IS THE WHOLE FIX. This flag drives
+  // BOTH the `getVpnSessions` read below and the Active Users render further
+  // down, so gating it here means an operator who reaches `?tab=users` by URL
+  // neither fetches nor renders the named sessions. Gating only the render
+  // would still have queried the device's live session list for somebody not
+  // entitled to see it.
+  //
+  // ⛔ `lib/vpnTabs.js` states the contract this restores: an `identity: true`
+  // tab "NAMES INDIVIDUAL PEOPLE", and the page "must ALSO refuse to render an
+  // identity tab body" — `visibleVpnTabs()` hiding it from the strip is only
+  // half, because "a hidden tab whose URL still works is decoration, not a
+  // boundary". `identityBlocked` was computed here and used NOWHERE, and
+  // `NoAccess` was imported and never rendered, while the comment above
+  // asserted both halves were live. The fleet `/vpn` page has always done this
+  // correctly — this was one of two call sites.
+  const isUsers = tab === 'users' && canViewIdentity;
   const isTunnels = tab === 'tunnels';
 
   const [configRow, sessionHistory, activeSessions, ipsecTunnels] = await Promise.all([
@@ -219,6 +234,19 @@ export default async function DeviceVpnPage({ params, searchParams }) {
       />
 
       <TabBar tabs={tabs} activeHref={activeHref} ariaLabel="VPN sections" />
+
+      {/* ⛔ Rendered INSTEAD of the tab body when an identity tab is reached by
+          URL. `isUsers` above is gated on canViewIdentity rather than on
+          identityBlocked, so removing this block fails CLOSED (a blank panel)
+          rather than open — the same arrangement the fleet /vpn page uses, and
+          the reason this page must not gate the body on identityBlocked. */}
+      {identityBlocked && (
+        <NoAccess
+          role={roleOf(session)}
+          what={(requestedTab && requestedTab.label) || 'This view'}
+          detail="This view names individual VPN users who are currently connected. The Operator role covers this firewall's VPN configuration and tunnel health, but not personal identity data."
+        />
+      )}
 
       {!summary.supported ? (
         <EmptyState

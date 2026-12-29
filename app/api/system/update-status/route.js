@@ -7,6 +7,12 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.244.23': [
+    'Security: a firewall\u2019s VPN "Active Users" view \u2014 which names the people currently connected \u2014 could be reached by URL by an account whose role does not include identity data. The tab was correctly hidden from the strip, but the page did not refuse to render it, and the live session list was fetched from the firewall before it was shown.',
+    'It now refuses both the fetch and the render, and explains which role covers it. The fleet-wide VPN page was never affected.',
+    'Added a check covering both VPN pages and every identity tab on them, so a future tab cannot be added without the same guard.',
+  ],
+
   '2.244.22': [
     'Adding a Forcepoint firewall is no longer guesswork. "Test Connectivity" now lists the engine names found on the SMC, so you can name each device exactly as its engine is named there. Previously the names could only be learned by saving a device, letting its first collection fail, and reading them out of the error \u2014 once per firewall.',
     'A reachable SMC whose engine list could not be read is no longer reported as "Connected \u2014 0 engines found" in green. That was a failed read shown as a measured zero: an SMC that manages no engines and an SMC we could not ask are different problems, and they now look different.',
