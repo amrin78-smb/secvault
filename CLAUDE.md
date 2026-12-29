@@ -1658,9 +1658,13 @@ down, on the tab an operator opens first. Both of these render on a firewall's O
 | `DeviceContextHeader` (from `lib/deviceContext.js`'s `compliance_pct`) | pass rate over every check answered on this firewall | (device, check) PAIRS, **counted once** |
 | `OverviewComplianceCard` (from `lib/engines/complianceBlend.js`) | mean of the five framework scores | **STANDARD-EXPANDED** — a check counts once per framework it is mapped to |
 
-⛔ **THE GAP GOES BOTH WAYS, WHICH IS WHY NOBODY SPOTTED A PATTERN.** Measured on `secvault_mock`
-2026-12-29: MOCK-SANGFOR-Branch-06 reads header **78** / card **87**; MOCK-CP-Perimeter-04 and
-MOCK-FP-DC-07 read header **70** / card **68**. The library is 85 checks at an expansion factor of
+⛔ **THE GAP GOES BOTH WAYS, WHICH IS WHY NOBODY SPOTTED A PATTERN.** Measured on PRODUCTION
+2026-12-29, 16 active firewalls: the gap spans **−18 to +8 points and 15 of the 16 disagree** (only
+ITC-SK agrees, at 0). Vietnam-YCC reads header **72** / card **54**; TSR_EKM **52** / **35**; and
+**TSR_EKC reads 59 / 55 — the exact pair the defect was reported with, on the device it was reported
+about.** ⛔ The mock fleet understated it by half (worst gap 9 points: MOCK-SANGFOR-Branch-06 header
+**78** / card **87**, the other two header **70** / card **68**), so do not size this defect from
+`secvault_mock`. The library is 85 checks at an expansion factor of
 **2.729** (2.642 at 74 checks) and is NON-UNIFORM — 4 checks carry 1 standard, 41 carry 2, 22 carry
 3, 10 carry 4, 8 carry 5 — so the skew cannot cancel, and it moves when CURATION changes rather
 than when the fleet does.

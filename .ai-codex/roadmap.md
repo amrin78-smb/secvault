@@ -2967,6 +2967,37 @@ unfixed here because this was the one paginated view that never adopted the shar
 `buildFilters` searched name/addresses/services but **not `sequence_number` and not
 `rule_id_vendor`**, so searching for the rule you read off the firewall returned nothing.
 
+⛔ **MEASURED ON PRODUCTION AFTER THE DEPLOY (2026-12-29 22:2x), AND TWO OF THE THREE CLAIMS ABOVE
+HAD ALREADY EXPIRED — BY RECOVERY, NOT BY THE FIX.** This is the "a dated measurement in prose is a
+liability with a fuse on it" trap, caught inside the row that fixes three of them.
+
+**ITEM 10a's REPAIR STAMPED ZERO, AND THAT IS CORRECT.** The pre-deploy state had **no NULL
+`last_rules_collected_at` with rules behind it**: every one of the 16 active firewalls was stamped
+2026-12-29, and the single NULL (`StarUnion`) holds 0 rules and is excluded by design. The TSR
+firewalls RECOVERED earlier the same day and a successful `getRules()` pull is the column's only
+writer, so recovery filled in exactly the rows the backfill was written for, hours before it
+shipped. ⛔ **The repair is now LATENT INSURANCE for installations that have not recovered, not an
+active repair on this fleet** — and it can never become one here, because a stamp once written is
+never moved. Ledger row `rules-collected-at` rev 1, completed 22:23:46.
+
+**ITEM 10b HAS CLOSED ITSELF ON THIS FLEET FOR THE SAME REASON.** All 16 active devices read run
+stamp = newest config = 2026-12-29, **gap 0 days** — the 126-against-144 divergence is gone because
+collection succeeded fleet-wide. `collectOverstated` is false everywhere today and fires the next
+time a pull half-succeeds. The guard is right; nothing is currently overstated.
+
+⛔ **AND ITEM 9 IS MATERIALLY WORSE ON THE REAL FLEET THAN THE MOCK SHOWED, WHICH IS THE DIRECTION
+THAT MATTERS.** The mock's worst gap was 9 points; production spans **−18 to +8**, and **15 of 16
+firewalls disagree** (only ITC-SK agrees, at 0). Vietnam-YCC reads header **72** / card **54**;
+TSR_EKM **52** / **35**. ⛔ **TSR_EKC reads header 59 / card 55 — exactly the two figures the defect
+was reported with, on the device it was reported about.** Expansion factor 2.729 and 0 checks
+outside the five scored frameworks, matching the mock, so the latent discard is latent here too.
+
+⛔ **ITEM 12 IS ALSO BIGGER THAN REPORTED.** **Eight** firewalls exceed one page — IDC FW at **743
+rules = 15 pages, with 693 rules beyond page 1** — and **every one of the eight has a rule at
+sequence 55**. `rule_id_vendor` is populated on **100% of rows** on all eight (743/743, 197/197,
+…), so the identifier an operator reads off the console was present in every row and was not
+searchable at all.
+
 ⛔ **WHAT TO WATCH.** `blendDisagreement` is exported, tested and has **no caller** — the header
 side was deliberately not wired, because a second percentage beside the blended donut is what
 CLAUDE.md forbids. It is dead code rather than a false verdict, but it is the

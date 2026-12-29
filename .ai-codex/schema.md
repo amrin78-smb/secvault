@@ -1792,6 +1792,15 @@ strictly-newer test, which is exactly what a device with no recent pull should d
 (join + `WHERE ... IS NULL`), one statement so no real pull can land in a read-then-write window,
 and it writes neither `last_collected_at` nor `last_connectivity_ok`. Ledger-gated, revision 1.
 
+⛔ **AND ON THE REFERENCE FLEET IT STAMPED ZERO, BECAUSE THE DEFECT SELF-RESOLVED HOURS BEFORE THE
+FIX SHIPPED (measured post-deploy 2026-12-29).** The TSR firewalls recovered the same day, and a
+successful pull is this column's only writer, so recovery filled in precisely the rows the backfill
+was written for. Pre-deploy: **zero NULLs with rules behind them** — all 16 active firewalls stamped
+2026-12-29, the one NULL (`StarUnion`) holding 0 rules and excluded by design. **The repair is
+latent insurance for installations that have not recovered**, and can never become active here,
+since a stamp once written is never moved. The defect was real and measured; do not read this
+paragraph as saying it was not.
+
 ### devices.last_collected_at — a RUN stamp, and six surfaces read it as evidence (v2.244.31)
 
 ⛔ **IT IS ADVANCED BY A VERSION-ONLY PULL, WHICH IS CORRECT AND IS ALSO THE PROBLEM.**
@@ -1814,6 +1823,11 @@ overstates it. ⛔ **The run figure STAYS** — it answers "when did SecVault la
 this firewall", which the collection-failure note is built on; what was missing was the second
 date. ⛔ When BOTH are stale `collectOverstated` is false, because a second warning for one fault
 sends an operator looking for a second problem.
+
+⛔ **ALSO CLOSED ON THE REFERENCE FLEET BY THE SAME RECOVERY (measured post-deploy 2026-12-29).**
+All 16 active devices read run stamp = newest config = 2026-12-29, **gap 0 days**, so
+`collectOverstated` is false everywhere today. The 126-against-144 measurement above was true when
+taken and was overtaken within hours. The guard fires the next time a pull half-succeeds.
 
 ### advisories.matchability + device_cve_assessments.log_hit tri-state (v2.98.0)
 
