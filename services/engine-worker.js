@@ -628,14 +628,31 @@ async function runRuleVersionPullJob() {
           // fully unreachable since 2026-08-06 and every cycle still logged
           // "collected device ... OK — rules: n/a". A run that produced no rules
           // AND no config is a FAILURE and now says so, at WARN.
+          // ⛔ THE LOG LEVEL ONLY. `recordConnectivity` MOVED INTO
+          // `collectAndStore` in v2.244.26 and the call that stood here is gone,
+          // for two reasons:
+          //
+          //  1. It was the ONLY collect-source writer, so the manual Collect-now
+          //     path (device_collect job -> runDeviceCollectJob -> collectAndStore)
+          //     recorded nothing. Measured on production 2026-12-29: TSR_EKC's
+          //     `last_collected_at` read 15:11:01 while its newest collect
+          //     observation was 12:13:54 and FAILED — the page said "collected 20
+          //     minutes ago" and "0% succeeding" at once.
+          //  2. ⛔ THIS PREDICATE DISAGREED WITH THE ADAPTER'S. It omitted
+          //     `version`, while `lib/adapters/index.js` ORs it in. So a
+          //     version-only success (SSH up, policy dump blocked by an access
+          //     profile) stamped `last_collected_at` and
+          //     `last_connectivity_ok = true` from the adapter while THIS wrote
+          //     `reachable = false` — one pull, two contradictory signals, from
+          //     two definitions of one word. There is now ONE.
+          //
+          // ⛔ Keep reading the adapter's own flags for the LOG LEVEL, not a
+          // re-derivation: this must stay in step with what was recorded.
           const collectedSomething =
-            collectResult.rulesCount != null || collectResult.configCollected === true;
+            collectResult.rulesCount != null
+            || collectResult.configCollected === true
+            || collectResult.version != null;
           const level = collectedSomething ? 'info' : 'warn';
-          await recordConnectivity(pool, device.id, {
-            reachable: collectedSomething,
-            source: 'collect',
-            message: collectedSomething ? null : (collectResult.errors || []).join('; ') || 'nothing collected',
-          });
           // Rule-cleanup verification summary, when it ran (it only runs after
           // a SUCCESSFUL rules pull — see collectAndStore). Logged separately
           // from the counts above because the operator-visible claim here is

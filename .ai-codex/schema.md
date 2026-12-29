@@ -2077,3 +2077,25 @@ would delete against the pre-insert snapshot and quietly keep the husks.
 for those two controls is unchanged and `tests/workQueueFilter.test.js` asserts BOTH the
 absent control and the absent column, so adding either column fails the build and forces
 the UI decision to be revisited deliberately rather than going stale.
+
+## device_connectivity_history — `error_class` / `tcp_connected` (v2.244.26)
+
+Two additive, nullable columns, plus companion `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`
+(the `CREATE TABLE IF NOT EXISTS` guards creation only, so a deployed server needs them).
+
+⛔ **`error_class` NULL means NOT CLASSIFIED, never `'unknown'`.** Every row written before
+v2.244.26 is NULL — on production 2026-12-29 that was **33,801 failure rows for two
+firewalls alone**, reaching back to 2026-08-07, and this table has **no retention job**. A
+reader must not treat those as unclassifiable; they are unclassifiED.
+
+⛔ **No CHECK constraint, deliberately.** A vendor-specific class added later must not require
+a migration on a live table; an unrecognised value is handled by the reader.
+
+⛔ **`tcp_connected` is TRI-STATE and the NULL is the point.** ssh2 arms `readyTimeout`
+BEFORE `sock.connect` (verified in the vendored `client.js:1130-1131`), so the window spans
+connect + banner + kex + auth and genuinely cannot say whether TCP connected — a firewall
+DROPPING a SYN and a reachable one with a wedged sshd produce the identical error. It must
+never render as `false`.
+
+Values come from `lib/adapters/sshErrorClass.js`'s `CLASSES`. Grants are unchanged — the
+existing table-level `GRANT SELECT` covers new columns.

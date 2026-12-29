@@ -1183,8 +1183,31 @@ CREATE TABLE IF NOT EXISTS device_connectivity_history (
   latency_ms INTEGER, -- NULL when the caller has no timing (collect/metrics paths)
   source TEXT NOT NULL, -- 'test' | 'collect' | 'metrics'
   message TEXT, -- failure detail, NULL on success
+  -- ⛔ THE CLASSIFIED FAILURE, AND NULL MEANS *NOT CLASSIFIED*, NEVER 'unknown'.
+  -- Added v2.244.26. Every row written before it is NULL, and on production
+  -- 2026-12-29 that was 33,801 failure rows for two firewalls alone, reaching
+  -- back to 2026-08-07 (this table has no retention job). A reader MUST NOT
+  -- treat those as unclassifiable: they are unclassifiED, which is a different
+  -- fact and the one this column's absence used to hide.
+  -- Values come from lib/adapters/sshErrorClass.js CLASSES; deliberately NO
+  -- CHECK constraint, because a vendor-specific class added later must not
+  -- require a migration on a live table, and an unrecognised value is handled
+  -- by the reader (it is reported, never read as a success).
+  error_class TEXT,
+  -- ⛔ TRI-STATE, AND THE NULL IS THE POINT. ssh2's readyTimeout is armed
+  -- BEFORE sock.connect (verified in the vendored client.js:1130-1131), so it
+  -- spans connect + banner + kex + auth as one window and genuinely cannot say
+  -- whether TCP connected. A firewall DROPPING a SYN and a reachable firewall
+  -- with a wedged sshd produce the identical error. NULL = could not be
+  -- determined; it must never be rendered as false.
+  tcp_connected BOOLEAN,
   checked_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Companion ALTERs: CREATE TABLE IF NOT EXISTS guards CREATION ONLY, so an
+-- already-deployed server keeps the old shape without these.
+ALTER TABLE device_connectivity_history ADD COLUMN IF NOT EXISTS error_class TEXT;
+ALTER TABLE device_connectivity_history ADD COLUMN IF NOT EXISTS tcp_connected BOOLEAN;
 
 CREATE INDEX IF NOT EXISTS idx_dch_device_time ON device_connectivity_history(device_id, checked_at DESC);
 CREATE INDEX IF NOT EXISTS idx_dch_checked_at ON device_connectivity_history(checked_at);

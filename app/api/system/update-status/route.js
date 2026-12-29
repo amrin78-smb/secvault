@@ -7,6 +7,14 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.244.26': [
+    'SecVault now records WHY a collection failed, not just that it did. An SSH failure is classified \u2014 connection refused, host unreachable, handshake failure, rejected credential, command failure \u2014 instead of every cause arriving as the same "timed out" sentence. On the reference fleet, 33,801 recorded failures carried just three distinct messages between them.',
+    'Where the cause genuinely cannot be determined, it says so rather than guessing. A timeout before SSH is ready covers the connect, the banner and the login as one window, so whether the firewall answered at all is unknowable from it \u2014 and that is now reported as unknown, with a note that a timeout rather than a refusal usually means traffic is being dropped rather than rejected.',
+    'A collection started from the Collect button now records its result like a scheduled one. Previously only the nightly job did, so a firewall could show "collected 20 minutes ago" and "0% of polls succeeding" at the same time, and a successful manual recovery left no trace.',
+    'Fixes two different definitions of "collected something" that could disagree about one pull \u2014 a firewall that answered for its version but not its rules was recorded as both reachable and unreachable.',
+    'SecVault can now report how long a firewall has been failing and what the newest error was, from history it already keeps, instead of being limited to a three-day window that showed only that it was failing now.',
+  ],
+
   '2.244.25': [
     'A firewall page no longer presents stale data as current. Where a verdict was computed from evidence older than the collection cadence, the date that evidence was collected is now shown beside it \u2014 a firewall whose collection had been failing for months previously reported "Assessed 3h ago" over four-month-old data, including two urgent CVEs that no longer applied after an upgrade.',
     'The Overview no longer says "No configuration changes detected in the last 7 days \u2026 a real comparison, not a gap" when nothing was collected during those 7 days. It now says changes are unknown since the last successful collection, and names that date. The same gap on the fleet dashboard and the Changes tab is closed too.',
