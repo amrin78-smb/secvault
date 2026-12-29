@@ -1267,7 +1267,59 @@ mutations you thought of; it says nothing about the assertion you never wrote.**
 
 ---
 
-## Row 90 — two report-section builders return `null` on an EMPTY FLEET (opened 2026-12-08)
+## Row 90 — two report-section builders return `null` on an EMPTY FLEET (opened 2026-12-08, **CLOSED v2.244.31**)
+
+⛔ **CLOSED, AND THE MEASUREMENT THE ROW DEMANDED FOUND A SECOND CONSEQUENCE THIS ROW HAD NOT
+RECORDED.** Generated against a migrated zero-device database on 2026-12-29, as instructed below
+rather than inferred:
+
+| path | before | after |
+|---|---|---|
+| custom report section | RED *"Rule hygiene findings by type could not be gathered… Nothing in this section is a measurement of your estate"* (3,168-byte PDF, 2 refusals) | renders, **0 refusals**, 4,508 bytes |
+| **catalogue download** | **HTTP 404 `"That record does not exist."`** | real PDFs, 8,816 and 10,841 bytes |
+
+⛔ **THE 404 IS THE WORSE HALF AND WAS NOT IN THIS ROW.** `generateRuleHygienePdf` returned `null`,
+and `app/api/reports/[id]/pdf/route.js` renders a falsy buffer as *"That record does not exist."* —
+a sentence written for a deleted **ENTITY-scoped** record, on a **FLEET-scoped** report where no
+record is involved. So two catalogue reports 404'd on every fresh install.
+
+⛔ **THE SEVERITY WAS "HANDLED DEGRADATION", NOT A CRASH** — the third of the three the row listed.
+Nothing threw; the document was produced and said the wrong thing.
+
+⛔ **THE EARLY RETURN SERVED TWO CASES AND ONLY ONE WAS A MISSING RECORD.** A NAMED device that does
+not exist is genuinely absent, so `null` and the 404 are RIGHT there and are unchanged — pinned by
+a mutation. An EMPTY FLEET now returns the ordinary shape with `fleetEmpty: true`, empty
+collections and an explicit `fleetEmptyNote`, so every consumer keeps working and `null` goes back
+to meaning only what it says. ⛔ **`nullable` STAYS OFF both dbcheck specs**, as this row required.
+
+⛔ **IT IS THIS CODEBASE'S SIGNATURE BUG RUN BACKWARDS**, which is worth naming because the guards
+all point the other way: everywhere else the rule is never to record a failed read as a fact; here a
+FACT (this installation has no firewalls) was recorded as a FAILED READ. Both destroy the same
+distinction.
+
+⛔ **AND A PRE-EXISTING TEST PINNED THE OLD BEHAVIOUR, WITH SOUND REASONING AND THE WRONG OUTCOME.**
+`tests/reportFleetLifecycle.test.js` asserted `null` under the comment *"the documented 'nothing in
+scope' answer, rather than a confident empty report"*. The worry was real and is now asserted
+DIRECTLY (the document must open by naming the inventory gap, every empty table must say "No
+firewalls in scope", and six all-clear phrasings are rejected) rather than served by withholding the
+document — because **"nothing in scope" never reached a reader**: both consumers turned the null
+into a report that SecVault had failed. ⛔ A deliberate decision whose intent the plumbing never
+delivered is not the same as a decision that was wrong, and the test now records which it was.
+
+⛔ **`gatherDatasets`' COMMENT WAS CORRECTED IN PLACE, NOT DELETED.** It claimed "Every builder
+returns null only when a NAMED DEVICE does not exist … so this should be unreachable" — a false
+premise with a correct conclusion, and the conclusion is what made the red branch look safe. After
+the fix the whole comment is TRUE, so an assertion that it had been removed (which this work's first
+draft contained) would have demanded deleting an accurate note. A comment cannot be checked;
+`tests/emptyFleetReports.test.js` holds the behaviour.
+
+⛔ **Also fixed, found only by reading the generated PDF:** `datasetRefusal` appended a full stop to
+an `error` that already ended in one, printing *"returned nothing.."* in a document that leaves the
+building as audit evidence.
+
+### The original row, as opened
+
+## Row 90 (original) — two report-section builders return `null` on an EMPTY FLEET
 
 ⛔ **FOUND BY RUNNING `npm run dbcheck` AGAINST STAGING FOR THE FIRST TIME**, which became
 possible the same day (5432 opened to the dev box; see CLAUDE.md's "Deploy After Commit"). **This

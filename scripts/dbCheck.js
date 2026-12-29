@@ -1414,7 +1414,19 @@ const REGISTRY = [
   // and because its own try/catch returns null on ANY failure, which is
   // exactly the shape that hides a broken query from a checker that only
   // asks "did it throw".
-  { mod: 'lib/serverHealth.js', fn: 'getLastIngestGap', args: () => [], spec: {} },
+  // ⛔ `nullable` HERE IS CORRECT, AND IT IS THE OPPOSITE CALL FROM ROADMAP ROW
+  // 90 — read both before copying either. This file warns that declaring
+  // `nullable` to quieten a red run turns an entry into a guard that cannot
+  // fire, and that warning is about a null nobody handles. This one is handled:
+  // `getLastIngestGap` has its own try/catch, its docblock states "Unreadable
+  // returns null, which renders as not-measured rather than as 'no gap'", and
+  // `components/dashboard/ServerHealthWidgets.js` tests `=== null ||
+  // === undefined` as its FIRST branch. Zero rows is also the ordinary state of
+  // a fresh install, which has recorded no ingest gap. Row 90's two builders
+  // had none of that — no caller handled their null and both consumers turned
+  // it into a reported FAILURE — which is why theirs was fixed in the code and
+  // their specs still carry no `nullable`.
+  { mod: 'lib/serverHealth.js', fn: 'getLastIngestGap', args: () => [], spec: { nullable: true } },
 
   // ── per-user storage and directory mappings ─────────────────────────────
   //

@@ -654,10 +654,44 @@ describe('the generated document', () => {
     const pool = makePool(fixture({
       devices: [], licenses: [], ha: [], disks: [], content: [], versions: [],
     }));
-    // No devices at all -> null, the documented "nothing in scope" answer,
-    // rather than a confident empty report.
+    // ⛔ THIS ASSERTED `null` UNTIL v2.244.31, AND THE REASONING BEHIND IT WAS
+    // RIGHT WHILE THE OUTCOME WAS NOT. The comment here read: "No devices at
+    // all -> null, the documented 'nothing in scope' answer, rather than a
+    // confident empty report." The worry — that an empty report reads as a
+    // confident one — is real and is still honoured below.
+    //
+    // ⛔ WHAT WAS WRONG IS THAT "nothing in scope" NEVER REACHED A READER.
+    // Measured 2026-12-29 against a migrated zero-device database: the
+    // catalogue download turned this null into HTTP 404 "That record does not
+    // exist." — a sentence written for a deleted ENTITY-scoped record, on a
+    // FLEET-scoped report — and a custom report turned it into a RED "could not
+    // be gathered … Nothing in this section is a measurement of your estate".
+    // Neither says "nothing in scope"; both say SecVault failed. A fresh
+    // install is an empty fleet, so that was day one for every new customer.
+    // Roadmap row 90.
+    //
+    // ⛔ So the answer is now the scope statement the comment always wanted,
+    // rendered rather than implied — and the original concern is asserted
+    // directly instead of being served by withholding the document.
     const buf = await generateFleetLifecyclePdf(pool, { now: NOW });
-    assert.equal(buf, null);
+    assert.ok(Buffer.isBuffer(buf), 'a null here becomes a 404 blaming a missing record');
+    assert.equal(buf.subarray(0, 4).toString('latin1'), '%PDF');
+    const text = pdfText(buf);
+    assert.ok(
+      says(text, 'No firewalls have been added to SecVault yet'),
+      'the document must OPEN by naming the inventory gap, not by drawing empty tables'
+    );
+    assert.ok(
+      says(text, 'statement about the inventory'),
+      'it must say whose absence this is — SecVault\'s inventory, not the firewalls\' contracts'
+    );
+    assert.ok(says(text, 'No firewalls in scope'), 'each empty table must say so in words');
+    // ⛔ The original concern, asserted rather than avoided: it may not read as
+    // a clean or complete fleet.
+    for (const banned of ['all clear', 'nothing expires', 'no issues', 'fully compliant',
+      'everything is current', 'no action required']) {
+      assert.ok(!says(text, banned), `an empty fleet reads as a confident report: "${banned}"`);
+    }
   });
 
   it('⛔ a fleet with devices but no lifecycle data at all still renders, as a coverage report', async () => {

@@ -7,6 +7,14 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.244.31': [
+    'Fixes two reports that told a brand-new installation that SecVault had failed, when the truth was simply that no firewalls had been added yet. Downloading the Rule hygiene or Lifecycle report on a fresh install returned \u201cThat record does not exist\u201d, and a custom report containing either section drew a red \u201ccould not be gathered\u201d notice.',
+    'Both now produce a real document that opens by saying no firewalls have been added, states that this describes the inventory rather than any firewall, and marks every empty table in words \u2014 so it can be read neither as a fault nor as a clean fleet.',
+    'Asking for a specific firewall that does not exist still returns \u201cthat record does not exist\u201d, which is correct; only the whole-fleet case changed.',
+    'Found by running the database read sweep against a database with no devices in it, which is the state every installation starts in and which the reference fleet can never reproduce.',
+    'Also corrects a doubled full stop in the report text and an internal check that was flagging a handled, documented result as an unhandled one.',
+  ],
+
   '2.244.30': [
     'A firewall\u2019s Overview tab showed two different compliance percentages that disagreed \u2014 measured at 78 against 87 on one device, and 70 against 68 on two others, so the gap ran in both directions. Both figures were correct answers to different questions; each now says on screen which question it answers, and neither number changed.',
     'The rules page could report a rule as absent when it was simply on a later page. Asking for a page past the end of a long policy rendered \u201cNo rules match these filters\u201d over a firewall with 706 rules; it now shows the last page and says which page number was out of range.',
