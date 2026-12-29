@@ -2833,3 +2833,97 @@ hit-count evidence (live on TSR-TL today), and a 98-day-stale item stays in
 `lib/engines/deviceDeletion.js:162`'s comment credits `rollupBatchSize` with
 covering the `indicator_hits` fold, which is a single unbounded statement
 holding the lock the collector needs.
+
+---
+
+### 91 — ⛔ **A SHARED FORCEPOINT LOG SERVER CANNOT BE ATTRIBUTED PER ENGINE, AND ADDING THE SECOND ENGINE SILENTLY UN-ATTRIBUTES THE FIRST**
+
+**Status: OPEN. Latent on the reference fleet and armed by ordinary use.** Measured on production
+2026-12-29: **zero Forcepoint devices deployed** (fortinet 5, paloalto 12), **zero rows share an
+`smc_host`**, 5 `device_syslog_sources` aliases in use for other devices. So nothing is wrong
+today; the defect arrives on the day somebody adds a second engine behind one SMC, which is the
+documented way to add Forcepoint at all.
+
+⛔ **THE REGRESSION IS THE PART TO READ FIRST — IT IS NOT MERELY "THE NEW ENGINE IS
+UNATTRIBUTED".** `buildDeviceMap` drops an address claimed by more than one device, so the second
+engine does not just fail to attribute: it **removes the attribution the first engine already
+had**. Measured by calling the real `lib/syslog/deviceMap.js` (not inferred from reading it):
+
+| devices behind `10.1.1.50` | resulting map | ambiguous |
+|---|---|---|
+| 1 engine | `10.1.1.50 → eng-1` | 0 |
+| **2 engines** | **`[]` — EMPTY** | `[{ip, deviceIds:[eng-1, eng-2]}]` |
+| 2 engines + one alias row | `10.1.1.50 → eng-1` only | 0 |
+
+**That behaviour is correct and must not be "fixed" by relaxing it.** `deviceMap.js` argues it in
+its own header: a last-writer-wins map would file every engine's events under whichever row the
+query happened to return last, "a FABRICATED ATTRIBUTION, indistinguishable from a real one once
+stored, and strictly worse than leaving the event unattributed." The ambiguity is reported, which
+is how it is meant to be noticed. What is missing is a way to RESOLVE it for this topology.
+
+⛔ **THE EXISTING ESCAPE HATCH IS STRUCTURALLY ONE-TO-ONE AND CANNOT COVER THIS.**
+`device_syslog_sources.source_ip` is `INET NOT NULL **UNIQUE**` — one address belongs to one device,
+enforced by the database. The third row above is the whole story: an alias rescues exactly one
+engine and the rest stay `NULL`. There is no second alias row to add.
+
+⛔ **BOTH ARRIVAL SHAPES END IN `device_id NULL`, SO NEITHER IS LOUDER THAN THE OTHER.** If the Log
+Server address differs from the SMC address it is claimed by nobody and is simply absent from the
+map; if they are the same address it is claimed by every engine and is deliberately withheld. One
+looks like an unknown sender, the other like a collision, and the stored events are identical.
+
+**What it costs.** Everything log-derived goes fleet-blind for Forcepoint: `log_hit` — which is
+**decision rule 2 of the CVE priority tree, above CVSS 9.0** — plus `hit_count`, rule-usage
+evidence and therefore `unused` findings, `evidenceWindow` coverage, traffic and threat rollups,
+and `indicator_hits.device_id`. The API half is unaffected: version, rules, config, compliance and
+CVE matching are per engine via `_resolveEngine()` and keep working regardless.
+
+⛔ **THE IDENTITY IS ALREADY BEING CAPTURED, WHICH IS WHY THIS IS A JOIN AND NOT A PARSER JOB.**
+`vendorParsers.js:962` reads `deviceExternalId || dvchost || dvc` into `deviceName`, and
+`eventShape.js:134` stores it as `syslog_events.hostname`. `cef.js`'s header cites a real Forcepoint
+capture — `deviceExternalId=NGFW2 node 1` — and the extension grammar handles the spaces in that
+value correctly, which a naive splitter does not. So after forwarding, every event would carry the
+right engine name beside a NULL `device_id`. Nothing joins on it.
+
+**Design sketch — attribute by `(source_ip, payload device name)`, not by `source_ip` alone.**
+
+1. A sender known to be a **relay** (a Log Server, not a firewall) resolves its events by the
+   payload's device name instead of by its own address. That has to be an explicit per-sender
+   statement, because "this address speaks for other devices" is exactly the claim the ambiguity
+   rule exists to refuse inferring.
+2. An **engine-name → device** mapping. ⛔ It must share ONE identity with `findEngineByIdentity`,
+   not carry a second spelling of the same fact: the operator already types the engine name into
+   `devices.name` for the API half, and two sources of "which engine is this" will disagree.
+   The match must be as strict as that function (trim + lowercase, nothing else) or this
+   reintroduces the fabricated attribution it is meant to resolve.
+3. ⛔ **An unmatched name stays `device_id NULL`.** It must never fall back to the relay's own
+   device, to the first engine, or to anything positional — that is `engines[0]` wearing a
+   different hat, and `forcepoint/index.js` already refuses it for the API path by throwing.
+
+**Hazards, in the order they will bite.**
+
+- ⛔ **It lands on the ~1,000 events/sec ingest path.** It has to be a Map lookup already in memory
+  beside `deviceByIp`, refreshed on the same 5-minute timer. A per-event query is not an option,
+  and `syslog_events` has no index that would make one survivable.
+- ⛔ **A relay must not also be attributed as itself.** If the Log Server is co-resident with the
+  SMC, that address is both "the relay" and "an engine's management address".
+- ⛔ **`/devices/discovered` has no shape for this.** `deviceDiscovery.js` groups by `source_ip`, so
+  one Log Server surfaces as ONE unknown sender regardless of how many engines are behind it, and
+  linking it to a device via `device_syslog_sources` would be exactly the wrong action. The
+  discovered row needs to say "this address relays for N named engines" or the operator resolves it
+  the harmful way. The hostname is already captured per source_ip (`DISTINCT ON (source_ip) …
+  hostname`), but only the newest one, so the discovery read needs widening to the set.
+- ⛔ **`vendor_conflict` will fire.** One address carrying CEF from several engines is fine, but the
+  discovery grain `(source_ip, device_id, vendor)` was not built for one address legitimately
+  speaking for many devices.
+
+**Not yet decided, deliberately.** Whether the relay statement and the engine-name map are one table
+or two, and whether `device_syslog_sources` is extended (dropping the UNIQUE, which is load-bearing
+for its current purpose) or left alone with a new table beside it. Leaving `source_ip UNIQUE` intact
+and adding a separate relay table is the safer default — that constraint is what makes an operator's
+alias an unambiguous statement — but it has not been designed, and the choice should be made with
+the discovery surface in hand rather than ahead of it.
+
+⛔ **Do NOT start this by widening the matcher.** The honest interim behaviour is what ships today:
+unattributed events, stored and counted, with the engine name in `hostname`. That is this product's
+own rule — an unmatched sender is still evidence — and it is strictly better than a plausible wrong
+firewall on a security finding.

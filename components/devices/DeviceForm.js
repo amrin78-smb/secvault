@@ -17,6 +17,11 @@ import {
   MONITORING_ONLY_CLAIM,
   MONITORING_ONLY_REMEDY,
 } from '../../lib/monitoringOnly';
+// ⛔ FROM lib/smcTestResult.js, WHICH HAS ZERO IMPORTS, so the bundle this form
+// ships with carries exactly the verdict the tests exercise. The tone decision
+// lives there rather than here because a client component cannot be rendered by
+// `npm test` — see that file's header.
+import { describeSmcTest } from '../../lib/smcTestResult';
 
 const CRITICALITY_OPTIONS = [
   { value: 'low', label: 'Low' },
@@ -34,6 +39,17 @@ const AUTH_MODE_OPTIONS = [
 // used for text prose, checkboxes, the connectivity-test row, and the submit
 // button, which read better full-width than squeezed into one grid column.
 const FULL_WIDTH = { gridColumn: '1 / -1' };
+
+// ⛔ `unmeasured` IS HUELESS AND MUST STAY HUELESS. A reachable SMC whose engine
+// list could not be read is neither a success nor a failure, and tinting it
+// either way states something nobody measured. An unrecognised tone falls back
+// to hueless rather than to green, so a tone added later cannot read as an
+// all-clear by default.
+const TEST_TONE_COLOR = {
+  ok: 'var(--green)',
+  bad: 'var(--red)',
+  unmeasured: 'var(--unmeasured)',
+};
 
 // Add/Edit device form, driven by VENDOR_META (frozen Tier 1 vendor table).
 //
@@ -170,7 +186,7 @@ export default function DeviceForm({
   );
 
   const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState(null); // { ok, message, engineCount }
+  const [testResult, setTestResult] = useState(null); // { ok, message, engineCount, engineNames }
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
 
@@ -330,6 +346,7 @@ export default function DeviceForm({
         ok: Boolean(data.ok),
         message: data.message || (data.ok ? 'Connected' : 'Connection test failed'),
         engineCount: data.engineCount,
+        engineNames: Array.isArray(data.engineNames) ? data.engineNames : null,
       });
     } catch (err) {
       setTestResult({ ok: false, message: err.message || 'Connection test failed' });
@@ -338,12 +355,21 @@ export default function DeviceForm({
     }
   }
 
+  // ⛔ Derived, never stored in state: `testResult` is the raw response and this is
+  // the verdict over it, so there is one place the two can disagree and it is a
+  // tested pure function. Null until a test has run — nothing is claimed before
+  // anybody asks.
+  const testVerdict = testResult ? describeSmcTest(testResult) : null;
+
   // Forcepoint keeps the test-before-save gate in CREATE mode only; other
   // vendors, and Forcepoint in EDIT mode, can save directly (see the header
   // comment for why edit mode skips this).
   // ⛔ `&& willConnect`: there is nothing to test when SecVault will never dial
   // the device, so requiring a passing test would block the save for ever.
-  const saveBlocked = isSmc && willConnect && mode === 'create' ? !testResult?.ok : false;
+  // ⛔ Reads `testVerdict.ok`, not `testResult.ok`, so the gate and the sentence
+  // beside it cannot disagree — and so the gate inherits the strict `=== true`
+  // check rather than opening on a truthy value from a malformed response.
+  const saveBlocked = isSmc && willConnect && mode === 'create' ? !testVerdict?.ok : false;
 
   const credentialProvided = showSecretInput ? Boolean(secret) : Boolean(username && password);
 
@@ -806,12 +832,59 @@ export default function DeviceForm({
           <Button type="button" variant="secondary" onClick={handleTest} disabled={testing || !smcHost}>
             {testing ? 'Testing…' : 'Test Connectivity'}
           </Button>
-          {testResult && (
-            <span style={{ fontSize: 'var(--text-base)', color: testResult.ok ? 'var(--green)' : 'var(--red)' }}>
-              {testResult.ok
-                ? `Connected — ${testResult.engineCount ?? 0} engines found`
-                : testResult.message}
+          {testVerdict && (
+            <span
+              style={{
+                fontSize: 'var(--text-base)',
+                color: TEST_TONE_COLOR[testVerdict.tone] || TEST_TONE_COLOR.unmeasured,
+              }}
+            >
+              {testVerdict.message}
             </span>
+          )}
+          {/* ⛔ The engine names, which are what the operator actually needs: a
+              Forcepoint device collects only if `name` matches one of these
+              EXACTLY. Rendered monospace because leading/trailing spaces and
+              punctuation are the difference between a working device and one that
+              throws on every pull. */}
+          {testVerdict?.names && testVerdict.names.length > 0 && (
+            <div style={{ flexBasis: '100%', fontSize: 'var(--text-sm)' }}>
+              <p style={{ margin: '0 0 6px', color: 'var(--text-secondary)' }}>
+                Name this device exactly as its engine is named on the SMC — one device per engine,
+                all sharing this SMC address:
+              </p>
+              <ul
+                style={{
+                  margin: 0,
+                  paddingLeft: 20,
+                  fontFamily: 'var(--font-mono)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                {/* Keyed by position as well as name: SMC element names are unique
+                    in practice, but a duplicate would collide on a name-only key and
+                    React would drop a row — silently shortening the one list whose
+                    completeness is the point. */}
+                {testVerdict.names.map((engineName, i) => (
+                  <li key={`${i}-${engineName}`}>{engineName}</li>
+                ))}
+              </ul>
+              {/* An element with no name is counted but unlistable, and saying so beats
+                  a short list that looks complete. */}
+              {testVerdict.unnamedCount !== null && (
+                <p style={{ margin: '6px 0 0', color: 'var(--unmeasured)' }}>
+                  {testVerdict.unnamedCount} of {testResult.engineCount} engines reported no name
+                  and cannot be matched.
+                </p>
+              )}
+            </div>
+          )}
+          {/* Counted engines, none of them nameable — a distinct state from an
+              unreadable list, and from an SMC with no engines at all. */}
+          {testVerdict?.allUnnamed && (
+            <p style={{ flexBasis: '100%', margin: 0, fontSize: 'var(--text-sm)', color: 'var(--unmeasured)' }}>
+              No engine on this SMC reported a name, so none can be matched to a device by name.
+            </p>
           )}
         </div>
       )}

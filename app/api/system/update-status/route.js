@@ -7,6 +7,12 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.244.22': [
+    'Adding a Forcepoint firewall is no longer guesswork. "Test Connectivity" now lists the engine names found on the SMC, so you can name each device exactly as its engine is named there. Previously the names could only be learned by saving a device, letting its first collection fail, and reading them out of the error \u2014 once per firewall.',
+    'A reachable SMC whose engine list could not be read is no longer reported as "Connected \u2014 0 engines found" in green. That was a failed read shown as a measured zero: an SMC that manages no engines and an SMC we could not ask are different problems, and they now look different.',
+    'Engines that report no name are counted and called out rather than quietly left off the list, because a firewall with no name on the SMC cannot be matched to a device at all.',
+  ],
+
   '2.244.21': [
     'The change-audit report no longer tells you a change would have been detected, or that your change-review process is working, when SecVault compared no firewall at all. On a new installation \u2014 or one where every collection failed \u2014 those sentences were true only because there was nothing to contradict them, and one of them was printed in green.',
     'In that situation the report now states plainly that it is an absence of measurement rather than a clean result.',

@@ -49,7 +49,7 @@ POST /api/devices/[id]/test [admin] [db,device] — `getAdapter(device,pool).tes
 
 ## /api/devices/test-smc
 
-POST /api/devices/test-smc [admin] [device] — pre-save SMC connectivity test for the Add Device form (raw API key in body, no device row/credStore yet); never writes to DB.
+POST /api/devices/test-smc [admin] [device] — pre-save SMC connectivity test for the Add Device form (raw API key in body, no device row/credStore yet); never writes to DB. Returns `{ok, message, engineCount, engineNames}` — v2.244.22 added `engineNames`, because `devices.name` must match an SMC engine element's `name` EXACTLY (forcepoint/parser.js `findEngineByIdentity`) and the names were previously learnable only from a FAILED collection's error text. ⛔ `engineCount`/`engineNames` are BOTH null when the engine list could not be read — never 0 and never [], which read as "this SMC manages no engines".
 
 ## /api/devices/[id]/acknowledgements
 

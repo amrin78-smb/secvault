@@ -5430,3 +5430,49 @@ also tells the transform whether the cap bit, so a group built from a capped set
 
 ⛔ **`groupedFrom` IS DISCLOSED ON THE CLOSED ROW**, hueless. An aggregation travels WITH
 the item (CLAUDE.md's rule), so a grouped row cannot pass as a single one.
+
+---
+
+## smcTestResult.js (v2.244.22)
+
+The verdict over `POST /api/devices/test-smc`'s response: what tone the Add Device form
+renders, what sentence it shows, and which SMC engine names the operator may name a device
+after. **ZERO IMPORTS**, so the client bundle carries exactly the policy the tests exercise
+— the arrangement `lib/workItemAck.js` and `lib/licenceBanner.js` already have.
+
+**Pure:** `describeSmcTest(data)` → `{ok, tone, message, names, unnamedCount, allUnnamed}`.
+No pool, no clock, no I/O, never throws.
+
+⛔ **IT EXISTS BECAUSE THE DECISION COULD NOT OTHERWISE BE TESTED.** `DeviceForm.js` is a
+client component and this repo has no React test harness (`package.json` carries no
+devDependencies, deliberately), so a verdict left inline is assertable only as source text —
+the shape CLAUDE.md records passing over an inverted guard more than once. Extracted for the
+same reason as `lib/scheduledTaskState.js` and `feedStatus.js`'s `summarisePill`.
+
+⛔ **THREE TONES, NOT TWO, AND THAT IS THE BUG IT WAS EXTRACTED TO FIX.** The route returns
+`engineCount: null` when the SMC answered but its engine list could not be read, and the form
+rendered that as a GREEN **"Connected — 0 engines found"** (`engineCount ?? 0`) — a measured
+zero invented from a failed read, on the screen an operator uses to decide whether their SMC
+credentials work. `unmeasured` is hueless, like every other not-measured state here. "This SMC
+manages no engines" and "we could not ask this SMC what it manages" send a person to different
+places, and a test pins the two apart.
+
+⛔ **`names` IS `null`, NEVER `[]`, WHEN THE LIST WAS NOT READ.** An empty array is the correct
+answer for an SMC with no engines and the wrong one for an unread list; `undefined` (an older
+server build that predates the field) must not become an empty list either.
+
+⛔ **`ok === true`, NEVER TRUTHY.** `Boolean('yes-ish')` is true, so a malformed or truncated
+body would render a green success. `DeviceForm`'s save gate reads `testVerdict.ok` rather than
+re-deriving it, so the gate and the sentence beside it cannot disagree and the gate inherits
+the strict check.
+
+⛔ **A non-numeric `engineCount` is NOT a count.** `Number(null)` is 0 and 0 is finite, so a
+bare `Number.isFinite(Number(x))` guard would convert "not measured" into "no engines" — the
+`maxDevices` trap in `productLicense.js`, one form over.
+
+⛔ **Counted-but-unnameable engines are REPORTED** (`unnamedCount`, `allUnnamed`) rather than
+silently dropped from the list: an element with no `name` cannot be matched by
+`findEngineByIdentity` at all, and a short list that looks complete is the more insidious
+failure. Pinned by `tests/smcTestResult.test.js` (14 cases; 8 mutations verified, including
+one that initially ESCAPED because the source scan was satisfied by the IMPORT LINE rather
+than the call — the `useFocusTrap`/`hasFixedVersionsSql` defect again).
