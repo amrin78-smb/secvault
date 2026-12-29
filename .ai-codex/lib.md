@@ -5476,3 +5476,77 @@ silently dropped from the list: an element with no `name` cannot be matched by
 failure. Pinned by `tests/smcTestResult.test.js` (14 cases; 8 mutations verified, including
 one that initially ESCAPED because the source scan was satisfied by the IMPORT LINE rather
 than the call — the `useFocusTrap`/`hasFixedVersionsSql` defect again).
+
+---
+
+## engines/evidenceAge.js + engines/snmpFreshness.js (v2.244.24-.25, Priority 1)
+
+**How old is the EVIDENCE a verdict was computed from**, as opposed to when the engine last ran.
+
+⛔ **NEITHER IS A SECOND DEFINITION OF FRESHNESS.** `evidenceAge` delegates its state machine
+to `complianceFreshness.freshnessOf()` unchanged — that function is already generic, already
+cadence-relative, and already correct on never / unparseable / future — and
+`snmpFreshness` delegates to `evidenceAge`, injecting the SNMP cadence through its `env`
+argument rather than inventing a rival threshold. Tests pin both delegations.
+
+**`evidenceAge`:** `evidenceAge(collectedAt, now, env)` → `{state, hours, stale, measured, asOf}`
+· `evidenceDay(asOf)` · `evidenceNote(subject, age)` · `runOverstatesEvidence(runAge, evidence)`
+· `EVIDENCE_AS_OF_CLAIM`.
+
+**`snmpFreshness`:** `snmpSampleFreshness(latest, now, env)` · `metricTile(freshness, raw)` ·
+`pollIntervalMinutes(env)` · `sampleReason(age, minutes)` · `POLL_DEFAULT_MINUTES` · `NO_READING`.
+
+⛔ **MEASURED ON PRODUCTION 2026-12-29 and live when written:** a CVE match ran at 12:03:54
+against a `device_versions` row collected 2026-08-07 — 144 days earlier — producing two
+KEV-listed `patch_now` rows whose 7.4 ranges end at 7.4.9 and 7.4.11 on a firewall running
+7.4.12. Both false positives, and every surface said "Assessed 3h ago".
+`versionMatcher.js:562` stamps the run under a comment reading "STAMP THE RUN, NOT ITS
+OUTPUT" — correct for telling a clean firewall from a never-assessed one, and exactly the
+figure that launders stale evidence when it travels alone. `device_versions.collected_at`
+was referenced in ONE place in the whole application (an `ORDER BY`).
+
+⛔ **`measured` IS NOT `state !== 'never'`.** UNKNOWN means a timestamp we could not read;
+that is a different fact from holding none, and neither is a measurement — both must block an
+"as of" date because there is no date. ⛔ Only a MEASURED stale reading arms `stale`, or a
+firewall added five minutes ago reads as carrying months-old evidence.
+
+⛔ **`evidenceDay` formats from LOCAL parts.** `toISOString().slice(0,10)` renders a 02:00
+Asia/Bangkok timestamp as the PREVIOUS day. It is deliberately NOT `complianceTrend.isoDay`
+and says why: that helper exists for pg `date` values parsed to local midnight; these are
+`timestamptz` with a real time of day, so reusing it would be the wrong tool rather than a
+reuse. A third `timestamptz` reader reuses THIS one.
+
+⛔ **THE AGE NEVER ENTERS A SCORE.** Stale evidence is real evidence about an old
+configuration, not garbage; a test rejects *worthless/invalid/wrong/garbage/meaningless* in
+the note, because wording it as garbage makes operators ignore the page instead of fixing the
+collection.
+
+⛔ **`snmpFreshness` EXISTS BECAUSE TWO SURFACES GRADED ONE SAMPLE 160x APART.** The helpers
+were written inside `devices/[id]/snmp/page.js` (its two components are `'use client'`, and a
+server component cannot import from a client module), while the Overview card renders the same
+four tiles over the same `latest` row. On the first draft the Overview graded against the
+CONFIG cadence (stale at 7 DAYS) and the tab against the metric poll cadence (stale at 7
+HOURS) — one sample two days old would have been withheld on one page and printed as current
+one click away. `tests/snmpFreshness.test.js` pins that both surfaces import the shared
+verdict, that each CALLS it rather than merely importing it, and that neither calls
+`evidenceAge()` on a `sampled_at` directly.
+
+⛔ **The SNMP cadence is HONESTLY A CONSTANT TODAY and says so** rather than dressing it as a
+derivation: `pullIntervalHours` floors at 1 hour and `SNMP_POLL_INTERVAL_MINUTES` is clamped
+5–59, so every legal value resolves to a 1-hour cadence — AGEING past 2h, STALE past 7h. The
+division is kept because it is the correct expression and starts working the day that window
+widens. The 2h boundary lands on `vpnTunnelHealth.DEFAULT_STALE_AFTER_MINUTES`, the one
+measured minute-scale precedent in the product.
+
+⛔ **THE SNMP READ IS NOT WINDOWED, DELIBERATELY.** A `sampled_at > now() - interval` bound
+fixes the tiles by DELETING the history: a firewall last polled in August would lose its
+charts and read as "never polled", swapping one wrong answer for another. The age is GRADED
+instead — tiles withhold, charts keep every sample.
+
+⛔ **`complianceFreshness.pullIntervalHours` NOW CLAMPS AT 24, NOT 720.**
+`services/engine-worker.js` accepts only an integer 1–24 and warns and falls back otherwise,
+so a mis-set `CONFIG_PULL_INTERVAL_HOURS=720` left the worker collecting DAILY while every
+staleness verdict believed the cadence was 30 days — putting STALE at 210 days, so the
+144-day outage would have graded merely `ageing`. This can only TIGHTEN a verdict: the real
+cadence is already capped at 24 by the scheduler. Measured on production: 23.14h average
+collect gap over 14 days (max 24.19), so nothing in the field changes today.

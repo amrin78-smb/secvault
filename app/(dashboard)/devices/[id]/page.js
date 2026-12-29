@@ -35,6 +35,19 @@ import SnmpTrendMini from '../../../../components/snmp/SnmpTrendMini';
 import ZoneClassificationPanel from '../../../../components/devices/ZoneClassificationPanel';
 import { getDeviceZones } from '../../../../lib/engines/zoneClassification';
 import { haStatus } from '../../../../lib/engines/deviceHealth';
+// ⛔ The EVIDENCE age of a metric sample. Before this, both per-device SNMP
+// reads were unbounded and the latest row was rendered as current whatever its
+// age -- measured on production, a 2026-08-07 sample was still 'the latest' on
+// 2026-12-29 and drew CPU, memory, sessions and uptime in series colour inside
+// solid-bordered tiles.
+import TimeAgo from '../../../../components/ui/TimeAgo';
+// ⛔ THE SHARED SNMP VERDICT, NOT evidenceAge DIRECTLY. The Overview card
+// renders the same four tiles over the same `latest` row as the SNMP tab, and
+// the two cadences differ: evidenceAge alone grades against
+// CONFIG_PULL_INTERVAL_HOURS (stale at 7 DAYS) while the metric poller runs
+// every SNMP_POLL_INTERVAL_MINUTES (stale at 7 HOURS). Deriving it here would
+// have put two verdicts on one sample, ~160x apart, one click from each other.
+import { snmpSampleFreshness } from '../../../../lib/engines/snmpFreshness';
 
 export const dynamic = 'force-dynamic';
 
@@ -501,7 +514,16 @@ async function getLatestConfigParsed(dbPool, id) {
 // (version/model/last collected) already lives on.
 async function getLatestSnmpSnapshot(dbPool, id) {
   const result = await dbPool.query(
-    `SELECT cpu_percent, memory_percent, session_count, uptime_seconds, sampled_at
+    // ⛔ `source` IS PROJECTED BECAUSE THE CARD IS TITLED "SNMP Monitoring" AND
+    // THE DATA IS OFTEN NOT SNMP. The metric poller calls getPerformanceMetrics()
+    // over the management transport on every active device and falls back to
+    // getSnmpMetrics() only for snmp_enabled ones, so a row here may have come
+    // from either. Measured on production 2026-12-29: ALL 102 samples in the
+    // preceding two hours, across all 16 devices, carried source = 'metrics' --
+    // not one came from SNMP. Rendering the source is the honest fix; renaming
+    // the card would be wrong in the other direction, since a real SNMP sample
+    // belongs here too.
+    `SELECT cpu_percent, memory_percent, session_count, uptime_seconds, sampled_at, source
      FROM snmp_metric_snapshots
      WHERE device_id = $1
      ORDER BY sampled_at DESC
@@ -728,6 +750,17 @@ export default async function DeviceDetailPage({ params, searchParams }) {
       tab === 'manage' && canWrite ? getDeviceZones(device.id, pool) : Promise.resolve([]),
     ]);
 
+  // ⛔ GRADED, NOT ASSUMED CURRENT. `stale` is true only for a MEASURED old
+  // sample: an absent one is `never` and must not arm a staleness warning on a
+  // firewall that simply has not been polled yet.
+  // ⛔ The cadence caveat that stood here on the first draft is GONE, and the
+  // reason is worth recording: this surface originally graded against the
+  // CONFIG pull interval (stale at 7 days) and said so, which was honest but
+  // wrong -- the SNMP tab, one click away, graded the same row against the
+  // metric poll interval (stale at 7 hours). `snmpSampleFreshness` is now the
+  // single answer for both.
+  const snmpEvidence = snmpSampleFreshness(snmpSnapshot);
+
   // "Does this device's already-collected config show SNMP enabled?" —
   // presence/status only, never the community string (either never
   // collected, or already redacted before config_parsed exists — see
@@ -879,7 +912,15 @@ export default async function DeviceDetailPage({ params, searchParams }) {
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: snmpSnapshot ? 16 : 0 }}>
               <div style={{ fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-primary)' }}>SNMP Monitoring</div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                {device.snmp_enabled || snmpSnapshot ? (
+                {/* ⛔ THE BADGE REFLECTS THE CONFIGURATION, NOT THE PRESENCE OF A ROW.
+                    It was `device.snmp_enabled || snmpSnapshot`, so ONE sample of
+                    any age turned it green. Measured on production 2026-12-29:
+                    13 of 17 active firewalls have `snmp_enabled = false` and 12 of
+                    them rendered a green "Enabled" badge, several over samples four
+                    months old. `snmp_enabled` is written only by the admin PUT;
+                    nothing about polling success touches it, so a stored row is
+                    evidence that something once polled — not that SNMP is on. */}
+                {device.snmp_enabled ? (
                   <Badge color="success">Enabled</Badge>
                 ) : snmpDetectedLooksConfigured ? (
                   <Badge color="warning">Detected in config</Badge>
@@ -890,6 +931,8 @@ export default async function DeviceDetailPage({ params, searchParams }) {
                   href={`/devices/${device.id}/snmp`}
                   style={{ fontSize: 'var(--text-base)', color: 'var(--primary)', textDecoration: 'underline' }}
                 >
+                  {/* The LINK may still follow the data: history worth reading
+                      exists whenever a sample does, however it got there. */}
                   {device.snmp_enabled || snmpSnapshot ? 'Full history & config →' : 'Configure →'}
                 </Link>
               </div>
@@ -902,18 +945,29 @@ export default async function DeviceDetailPage({ params, searchParams }) {
                     label="CPU"
                     value={snmpSnapshot.cpu_percent !== null && snmpSnapshot.cpu_percent !== undefined ? `${snmpSnapshot.cpu_percent}%` : '—'}
                     color="var(--series-2)"
+                    unmeasured={snmpEvidence.stale}
                   />
                   <StatCard
                     label="Memory"
                     value={snmpSnapshot.memory_percent !== null && snmpSnapshot.memory_percent !== undefined ? `${snmpSnapshot.memory_percent}%` : '—'}
                     color="var(--series-1)"
+                    unmeasured={snmpEvidence.stale}
                   />
-                  <StatCard label="Sessions" value={snmpSnapshot.session_count ?? '—'} color="var(--series-3)" />
-                  <StatCard label="Uptime" value={formatSnmpUptime(snmpSnapshot.uptime_seconds)} color="var(--text-muted)" />
+                  <StatCard label="Sessions" value={snmpSnapshot.session_count ?? '—'} color="var(--series-3)" unmeasured={snmpEvidence.stale} />
+                  <StatCard label="Uptime" value={formatSnmpUptime(snmpSnapshot.uptime_seconds)} color="var(--text-muted)" unmeasured={snmpEvidence.stale} />
                 </div>
                 <SnmpTrendMini points={snmpHistory} />
-                <p style={{ marginTop: 12, fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
-                  Last polled: {formatDateTime(snmpSnapshot.sampled_at)}
+                {/* ⛔ The age and the SOURCE, both visible. "Last polled: <date>"
+                    alone left the reader to work out whether four months ago was
+                    recent, and the card is titled "SNMP Monitoring" while every
+                    sample measured on 2026-12-29 came from the management
+                    transport (source = 'metrics'), not from SNMP. */}
+                <p style={{ marginTop: 12, fontSize: 'var(--text-xs)', color: snmpEvidence.stale ? 'var(--unmeasured)' : 'var(--text-muted)' }}>
+                  Last polled {formatDateTime(snmpSnapshot.sampled_at)} (<TimeAgo value={snmpSnapshot.sampled_at} />)
+                  {snmpSnapshot.source ? ` · via ${snmpSnapshot.source === 'metrics' ? 'the management API/SSH, not SNMP' : snmpSnapshot.source}` : ''}
+                  {snmpEvidence.stale
+                    ? ' · These figures are NOT current. They describe the device as it was then.'
+                    : ''}
                 </p>
               </>
             ) : device.snmp_enabled ? (

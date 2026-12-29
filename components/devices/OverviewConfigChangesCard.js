@@ -3,8 +3,8 @@ import { describeConfigChange } from '../../lib/configChangeSummary';
 import { pool } from '../../lib/db';
 import Card, { CardBody } from '../ui/Card';
 import Badge from '../ui/Badge';
-import EmptyState from '../ui/EmptyState';
 import { classifyDiff } from '../../lib/engines/configDiff';
+import { evidenceAge, evidenceDay } from '../../lib/engines/evidenceAge';
 
 // Per-device Overview tab card: config-change summary over the trailing
 // `days` window for ONE device. Near-exact analog of
@@ -60,13 +60,316 @@ async function getConfigChanges(dbPool, deviceId, days) {
 //
 // coalesce because a pre-dedupe row can hold NULL until the backfill runs;
 // one observation each is exactly what those rows were.
+//
+// ⛔ AND IT NOW READS AN EVIDENCE TIMESTAMP, WHICH IS THE WHOLE FIX. The count
+// above has NO TIME PREDICATE, while getConfigChanges() beside it is windowed
+// — two halves answering two different questions, and the reassuring half won.
+// Measured on production 2026-12-29: TSR_EKC held 10 snapshots, every one of
+// them collected 4–7 August, and 0 config_diffs rows, with collection dead for
+// 144 days. `snapshot_count >= 2` was true, so the card rendered "No
+// configuration changes detected in the last 7 days … so this is a real
+// comparison, not a gap." It was a gap, four months wide.
+//
+// ⛔ `max(collected_at)` FROM device_configs, NOT devices.last_collected_at.
+// lib/deviceContext.js records why: on that same device `last_collected_at`
+// read 2026-08-25 while every artefact behind it stopped on 2026-08-07 — the
+// one staleness signal every surface rendered was 18 days NEWER than anything
+// it described. Dedupe keeps `collected_at` meaning "the most recent moment
+// this configuration was OBSERVED" (lib/schema.sql), so the max of it is
+// exactly the newest evidence a diff could have been computed from.
 async function getConfigCoverage(dbPool, deviceId) {
   const { rows } = await dbPool.query(
-    `SELECT COALESCE(SUM(COALESCE(observation_count, 1)), 0)::int AS snapshot_count
+    `SELECT COALESCE(SUM(COALESCE(observation_count, 1)), 0)::int AS snapshot_count,
+            max(collected_at) AS last_collected_at
        FROM device_configs WHERE device_id = $1`,
     [deviceId]
   );
-  return rows[0] || { snapshot_count: 0 };
+  return rows[0] || { snapshot_count: 0, last_collected_at: null };
+}
+
+// ── The shared verdict ──────────────────────────────────────────────────────
+//
+// ⛔ ONE DEFINITION, THREE SURFACES. This card, the fleet-wide
+// components/dashboard/ConfigChangesWidget.js and
+// app/(dashboard)/devices/[id]/changes/page.js all made the same claim, and
+// only this one had any gate at all. Two implementations of "may we say the
+// configuration is unchanged" would eventually disagree, and the one that
+// drifted loose would be publishing a false all-clear on a security product.
+// It lives in this file rather than in lib/ because the pure engine it needs
+// (evidenceAge) already exists and this is the only piece left — a sentence
+// and its licence, not a second engine.
+//
+// ⛔ FIVE STATES, DELIBERATELY NOT FOUR, because the five send an operator to
+// five different places: add the device to collection, wait for the next pull,
+// FIX collection, fix SecVault's own read, or nothing at all. Collapsing any
+// pair loses which one you have — the call capacityForecast.js makes between
+// `no_log_coverage` and `bytes_not_summable`.
+export const CHANGE_EVIDENCE_STATES = Object.freeze({
+  NEVER_COLLECTED: 'never_collected',
+  ONE_SNAPSHOT: 'one_snapshot',
+  NOT_IN_WINDOW: 'not_in_window',
+  EVIDENCE_UNREADABLE: 'evidence_unreadable',
+  COMPARED: 'compared',
+});
+
+// ⛔ The negation clause, written ONCE. Every non-comparable sentence that
+// mentions the word "unchanged" has to deny it in the same breath, and
+// tests/configChangeCoverage.test.js pins that from both ends. A sentence that
+// merely OMITS the claim still reads as "nothing to report".
+const NOT_UNCHANGED = 'This is NOT a statement that the configuration is unchanged';
+
+const MS_PER_DAY = 86400000;
+
+/** A snapshot count we can act on, or null. ⛔ Never a fabricated 0. */
+function readCount(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.trunc(n);
+}
+
+/**
+ * May this surface say "no configuration changes", and if not, why not?
+ *
+ * @param {number|string|null} snapshotCount  SUM(observation_count), lifetime.
+ * @param {Date|string|null} lastCollectedAt  max(device_configs.collected_at).
+ * @param {number|null} days  the window the sentence names; null for an
+ *   all-time list, which has no window to fall outside of.
+ *
+ * Pure: `now` and `env` are always arguments. Never throws.
+ */
+export function configChangeEvidence({
+  snapshotCount,
+  lastCollectedAt,
+  days = null,
+  now = new Date(),
+  env = undefined,
+} = {}) {
+  const count = readCount(snapshotCount);
+  const window = Number.isFinite(Number(days)) && Number(days) > 0 ? Number(days) : null;
+  const windowPhrase = window ? `the last ${window} day${window === 1 ? '' : 's'}` : null;
+
+  const base = { comparable: false, snapshotCount: count, asOf: null, asOfDay: null, age: null };
+
+  // ⛔ AN UNREADABLE COUNT FAILS CLOSED. `Number(null)` is 0 and 0 is finite,
+  // so a bare Number() guard would turn "the coverage read failed" into "this
+  // device has no snapshots" — a different and more confident claim.
+  if (count === null) {
+    return {
+      ...base,
+      state: CHANGE_EVIDENCE_STATES.EVIDENCE_UNREADABLE,
+      message:
+        'SecVault could not read how many configuration snapshots it holds for this firewall, '
+        + `so whether anything has changed is UNKNOWN. ${NOT_UNCHANGED}.`,
+    };
+  }
+
+  if (count === 0) {
+    return {
+      ...base,
+      state: CHANGE_EVIDENCE_STATES.NEVER_COLLECTED,
+      message:
+        'No configuration has ever been collected from this firewall, so change detection has '
+        + `nothing to compare. ${NOT_UNCHANGED} — run Collect Now on the Manage tab.`,
+    };
+  }
+
+  // ⛔ BEFORE the date check, deliberately. With one observation there is no
+  // predecessor, so no date makes a comparison possible and the actionable
+  // statement is "wait for the next pull" whatever the timestamp says.
+  if (count < 2) {
+    return {
+      ...base,
+      state: CHANGE_EVIDENCE_STATES.ONE_SNAPSHOT,
+      message:
+        'Only one configuration snapshot has been collected from this firewall. A change is a '
+        + 'difference between two snapshots, so nothing can be detected until the next successful '
+        + `pull. ${NOT_UNCHANGED}.`,
+    };
+  }
+
+  // ⛔ THE STALENESS DECISION AND THE DATE BOTH COME FROM lib/engines/
+  // evidenceAge.js, which delegates its state machine to
+  // complianceFreshness.freshnessOf — cadence-relative to
+  // CONFIG_PULL_INTERVAL_HOURS, and already right about never/unparseable/
+  // future. A second freshness definition here would be a second opinion about
+  // the same firewall on the same screen.
+  const age = env === undefined ? evidenceAge(lastCollectedAt, now) : evidenceAge(lastCollectedAt, now, env);
+  const asOf = age.asOf;
+  const asOfDay = evidenceDay(asOf);
+
+  // We hold snapshots but cannot say when the newest was taken: unparseable,
+  // or in the future (a clock disagreement). ⛔ Distinct from "never
+  // collected" — the rows are right there — and distinct from a measured gap.
+  if (!age.measured || !asOfDay) {
+    return {
+      ...base,
+      age,
+      state: CHANGE_EVIDENCE_STATES.EVIDENCE_UNREADABLE,
+      message:
+        `SecVault holds ${count} configuration snapshots for this firewall but could not read `
+        + 'when the most recent one was collected, so whether anything has changed is UNKNOWN. '
+        + `${NOT_UNCHANGED}.`,
+    };
+  }
+
+  // ⛔ TWO DISJUNCTS, AND NEITHER IS REDUNDANT.
+  //
+  // `age.stale` is the cadence judgement: collection is overdue by seven pull
+  // intervals, so the tail between the last pull and now was never covered,
+  // whatever window the sentence names.
+  //
+  // `outsideWindow` is arithmetic against the sentence's OWN window, and it is
+  // the guard a long cadence would otherwise defeat: at
+  // CONFIG_PULL_INTERVAL_HOURS=720 `stale` lands at 210 days, so the real
+  // 144-day outage above grades merely `ageing` while the card still claims a
+  // 7-day comparison. It is NOT a second freshness definition — it asks
+  // whether any collection landed inside the period being described.
+  const outsideWindow = window !== null && asOf.getTime() < now.getTime() - window * MS_PER_DAY;
+
+  if (age.stale || outsideWindow) {
+    const lead = windowPhrase
+      ? `Changes in ${windowPhrase} could NOT be measured. SecVault`
+      : 'SecVault';
+    return {
+      ...base,
+      age,
+      asOf,
+      asOfDay,
+      state: CHANGE_EVIDENCE_STATES.NOT_IN_WINDOW,
+      message:
+        `${lead} last collected a configuration from this firewall on ${asOfDay}, so whether `
+        + `anything has changed since then is UNKNOWN. This is a gap in collection, and `
+        + `${NOT_UNCHANGED}.`,
+    };
+  }
+
+  return {
+    ...base,
+    age,
+    asOf,
+    asOfDay,
+    comparable: true,
+    state: CHANGE_EVIDENCE_STATES.COMPARED,
+    message: windowPhrase
+      ? `No configuration changes detected in ${windowPhrase}. SecVault holds ${count} `
+        + `configuration snapshots for this firewall, the most recent collected on ${asOfDay}, `
+        + 'so this is a real comparison, not a gap.'
+      : `No configuration changes have been detected on this firewall. SecVault holds ${count} `
+        + `configuration snapshots, the most recent collected on ${asOfDay}, so this is a real `
+        + 'comparison, not a gap.',
+  };
+}
+
+/**
+ * The fleet-wide roll-up, built from the SAME per-device verdict.
+ *
+ * ⛔ `rows === null` IS AN UNREADABLE READ, NOT AN EMPTY FLEET. The two are
+ * opposite instructions and an empty array is the more reassuring of them.
+ *
+ * ⛔ THE GAP COUNTS ARE REPORTED SEPARATELY AND NEVER SUMMED. "3 firewalls
+ * could not be compared" hides that one needs onboarding, one needs a second
+ * pull and one needs its collection fixed; the test refuses any combined field.
+ */
+export function fleetChangeEvidence(rows, { days = null, now = new Date(), env = undefined } = {}) {
+  const windowPhrase = Number(days) > 0
+    ? `the last ${Number(days)} day${Number(days) === 1 ? '' : 's'}`
+    : 'any window SecVault can measure';
+
+  if (!Array.isArray(rows)) {
+    return {
+      measured: false,
+      total: null,
+      comparable: 0,
+      anyComparable: false,
+      neverCollected: null,
+      oneSnapshot: null,
+      notInWindow: null,
+      evidenceUnreadable: null,
+      verdicts: [],
+      message:
+        'SecVault could not read which firewalls hold configuration snapshots, so whether '
+        + `anything has changed in ${windowPhrase} is UNKNOWN. ${NOT_UNCHANGED} anywhere on the `
+        + 'fleet.',
+    };
+  }
+
+  const verdicts = rows.map((r) =>
+    configChangeEvidence({
+      snapshotCount: r.snapshotCount ?? r.snapshot_count,
+      lastCollectedAt: r.lastCollectedAt ?? r.last_collected_at ?? null,
+      days,
+      now,
+      env,
+    })
+  );
+  const count = (s) => verdicts.filter((v) => v.state === s).length;
+  const out = {
+    measured: true,
+    total: verdicts.length,
+    comparable: verdicts.filter((v) => v.comparable).length,
+    neverCollected: count(CHANGE_EVIDENCE_STATES.NEVER_COLLECTED),
+    oneSnapshot: count(CHANGE_EVIDENCE_STATES.ONE_SNAPSHOT),
+    notInWindow: count(CHANGE_EVIDENCE_STATES.NOT_IN_WINDOW),
+    evidenceUnreadable: count(CHANGE_EVIDENCE_STATES.EVIDENCE_UNREADABLE),
+    verdicts,
+  };
+  out.anyComparable = out.comparable > 0;
+
+  const gaps = [];
+  if (out.notInWindow) gaps.push(`${out.notInWindow} last collected before this window`);
+  if (out.oneSnapshot) gaps.push(`${out.oneSnapshot} with only one snapshot`);
+  if (out.neverCollected) gaps.push(`${out.neverCollected} never collected`);
+  if (out.evidenceUnreadable) gaps.push(`${out.evidenceUnreadable} whose collection date could not be read`);
+  const gapClause = gaps.length ? `${gaps.join(', ')}.` : '';
+
+  if (out.total === 0) {
+    out.message = 'No active firewall is in the inventory, so there is nothing to compare.';
+  } else if (!out.anyComparable) {
+    // ⛔ Not one firewall could be compared. The shortest sentence here is the
+    // dangerous one: silence over an uncollected fleet reads as a quiet fleet.
+    out.message =
+      `None of the ${out.total} active firewalls could be compared over ${windowPhrase} — `
+      + `${gapClause} This is a gap in collection, not a clean result.`;
+  } else if (gaps.length) {
+    out.message =
+      `No configuration changes in ${windowPhrase} across the ${out.comparable} of ${out.total} `
+      + `firewalls SecVault could compare. The rest were not compared: ${gapClause}`;
+  } else {
+    out.message = `No configuration changes in ${windowPhrase} across all ${out.total} firewalls.`;
+  }
+  return out;
+}
+
+/**
+ * The sentence an operator actually reads.
+ *
+ * ⛔ HUELESS WHEN NOT COMPARABLE. A gap in OUR collection is not a severity of
+ * the customer's, so it never borrows from the severity ramp — the rule
+ * components/ui/NotMeasured.js states and the reason StatCard's dashed border
+ * exists. ⛔ And it is plain visible text: a load-bearing honesty sentence may
+ * not sit inside a <details> or a title attribute, where most readers never
+ * meet it.
+ *
+ * Presentational and pool-free on purpose, so the three call sites render one
+ * appearance and tests/configChangeCoverage.test.js can render it directly.
+ */
+export function ConfigChangeEvidenceNote({ evidence, compact = false }) {
+  if (!evidence) return null;
+  const gap = !evidence.comparable;
+  return (
+    <div
+      style={{
+        border: `1px ${gap ? 'dashed' : 'solid'} var(--border)`,
+        borderRadius: 'var(--radius)',
+        padding: compact ? 'var(--s3)' : 'var(--s4) var(--s3)',
+        textAlign: 'center',
+        fontSize: 'var(--text-base)',
+        color: gap ? 'var(--unmeasured)' : 'var(--text-muted)',
+      }}
+    >
+      <span style={{ display: 'inline-block', maxWidth: '68ch' }}>{evidence.message}</span>
+    </div>
+  );
 }
 
 // Section labels that classifyDiff() (lib/engines/configDiff.js) can produce
@@ -134,9 +437,15 @@ export default async function OverviewConfigChangesCard({ deviceId, days = 7 }) 
     getConfigCoverage(pool, deviceId),
   ]);
 
-  // Fewer than two snapshots -> change detection has never been able to run,
-  // whatever the window says. See getConfigCoverage's note.
-  const canDetectChanges = coverage.snapshot_count >= 2;
+  // ⛔ THE GATE IS NOW THE WINDOWED VERDICT, NOT A LIFETIME COUNT. See
+  // getConfigCoverage's note and configChangeEvidence above: `snapshot_count
+  // >= 2` answered "has this firewall ever been collected twice", while the
+  // sentence it licensed is about the last `days` days.
+  const evidence = configChangeEvidence({
+    snapshotCount: coverage.snapshot_count,
+    lastCollectedAt: coverage.last_collected_at,
+    days,
+  });
 
   const totalCount = rows.length;
   const totals = rows.reduce(
@@ -159,17 +468,16 @@ export default async function OverviewConfigChangesCard({ deviceId, days = 7 }) 
         </div>
 
         {totalCount === 0 ? (
-          <EmptyState
-            message={
-              canDetectChanges
-                ? `No configuration changes detected in the last ${days} days. SecVault holds ${coverage.snapshot_count} configuration snapshots for this device, so this is a real comparison, not a gap.`
-                : coverage.snapshot_count === 0
-                  ? 'No configuration has ever been collected from this device, so change detection has nothing to compare. This is NOT a statement that the configuration is unchanged — run Collect Now on the Manage tab.'
-                  : 'Only one configuration snapshot has been collected from this device. A change is a difference between two snapshots, so nothing can be detected until the next successful pull — this is NOT a statement that the configuration is unchanged.'
-            }
-          />
+          <ConfigChangeEvidenceNote evidence={evidence} />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {/* ⛔ A NON-EMPTY LIST CAN STILL BE AN INCOMPLETE ONE. A diff is
+                written by the same pull that stores the configuration, so a
+                stale snapshot normally means an empty list — but where both
+                happen, the changes shown are real AND the picture stops at the
+                evidence date, and a list that looks complete is the more
+                insidious failure. */}
+            {!evidence.comparable && <ConfigChangeEvidenceNote evidence={evidence} compact />}
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
               <div>
                 <div style={{ fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-primary)' }}>

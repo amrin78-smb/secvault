@@ -2,8 +2,11 @@ import Link from 'next/link';
 import { describeConfigChange } from '../../lib/configChangeSummary';
 import { pool } from '../../lib/db';
 import Card, { CardTitle } from '../ui/Card';
-import EmptyState from '../ui/EmptyState';
 import NotMeasured from '../ui/NotMeasured';
+import {
+  fleetChangeEvidence,
+  ConfigChangeEvidenceNote,
+} from '../devices/OverviewConfigChangesCard';
 
 // Dashboard widget: fleet-wide config-change summary over the trailing
 // `days` window. Standalone, read-only, server component -- not wired into
@@ -25,6 +28,36 @@ import NotMeasured from '../ui/NotMeasured';
 // never string-concatenated into the query -- per CLAUDE.md's "always
 // parameterized queries" rule, with no exception for internally-supplied
 // prop values.
+
+// ⛔ HOW MANY FIREWALLS COULD ACTUALLY BE COMPARED IN THIS WINDOW. This
+// widget had NO coverage gate of any kind: it counted config_diffs rows inside
+// the window and, finding none, printed "No configuration changes in the last 7
+// days." over a fleet that might not have been collected from at all. That is
+// the strongest all-clear this product renders, and it rested on an empty
+// result set.
+//
+// ⛔ PER DEVICE, THEN AGGREGATED, reusing the per-device verdict unchanged --
+// a fleet-grain rule of its own would be a second opinion about the same
+// firewalls that the device card is already judging one route away.
+//
+// ⛔ `d.active = true` matches the change query beside it, so the denominator
+// and the numerator describe the same fleet. LEFT JOIN, so a firewall with no
+// device_configs rows at all is counted as never collected rather than
+// vanishing from both halves -- the `loadReportingGrid` hole this codebase
+// already records, in a different table.
+async function getFleetChangeCoverage(dbPool) {
+  const { rows } = await dbPool.query(
+    `SELECT d.id,
+            COALESCE(SUM(COALESCE(dc.observation_count, 1)) FILTER (WHERE dc.id IS NOT NULL), 0)::int
+              AS snapshot_count,
+            max(dc.collected_at) AS last_collected_at
+       FROM devices d
+       LEFT JOIN device_configs dc ON dc.device_id = d.id
+      WHERE d.active = true
+      GROUP BY d.id`
+  );
+  return rows;
+}
 
 async function getConfigChanges(dbPool, days) {
   const { rows } = await dbPool.query(
@@ -60,7 +93,14 @@ async function getConfigChanges(dbPool, days) {
 const RECENT_LIST_LIMIT = 5;
 
 export default async function ConfigChangesWidget({ days = 7 }) {
-  const rows = await getConfigChanges(pool, days);
+  // ⛔ THE COVERAGE READ FAILS TO `null`, NEVER TO `[]`. An empty array means
+  // "no active firewall holds a configuration", which is a confident claim; a
+  // failed read is not, and fleetChangeEvidence() reports the two apart.
+  const [rows, coverageRows] = await Promise.all([
+    getConfigChanges(pool, days),
+    getFleetChangeCoverage(pool).catch(() => null),
+  ]);
+  const evidence = fleetChangeEvidence(coverageRows, { days });
 
   const totalCount = rows.length;
   // ⛔ A row whose diff carries none of the three arrays contributes NOTHING to
@@ -97,7 +137,7 @@ export default async function ConfigChangesWidget({ days = 7 }) {
       </div>
       <div className="card-body-compact">
         {totalCount === 0 ? (
-          <EmptyState message={`No configuration changes in the last ${days} days.`} />
+          <ConfigChangeEvidenceNote evidence={evidence} compact />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s2)' }}>
             <div style={{ display: 'flex', gap: 'var(--s3)', flexWrap: 'wrap', alignItems: 'flex-end' }}>
@@ -155,6 +195,14 @@ export default async function ConfigChangesWidget({ days = 7 }) {
                 diff.
               </div>
             )}
+
+            {/* ⛔ A NON-EMPTY FLEET LIST IS STILL NOT A COMPLETE ONE. Changes
+                from the firewalls SecVault could compare say nothing about the
+                ones it could not, and a list with rows in it is the shape that
+                most reads as finished. */}
+            {!evidence.anyComparable || evidence.comparable !== evidence.total ? (
+              <ConfigChangeEvidenceNote evidence={evidence} compact />
+            ) : null}
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s2)' }}>
               {recent.map((r) => (

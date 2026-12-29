@@ -16,6 +16,10 @@ import { loadDeviceContext } from '../../../../../lib/deviceContext';
 import { visibleDeviceNav } from '../../../../../lib/deviceNav';
 import PageHeader from '../../../../../components/ui/PageHeader';
 import DiffViewer, { DiffBody } from '../../../../../components/config/DiffViewer';
+import {
+  configChangeEvidence,
+  ConfigChangeEvidenceNote,
+} from '../../../../../components/devices/OverviewConfigChangesCard';
 import AcknowledgeButton from '../../../../../components/config/AcknowledgeButton';
 import BackupActions from '../../../../../components/config/BackupActions';
 import ConfigVersionPicker from '../../../../../components/config/ConfigVersionPicker';
@@ -226,6 +230,26 @@ async function getBackups(dbPool, deviceId, limit, offset) {
   return result.rows;
 }
 
+// ⛔ WHETHER "no configuration changes detected yet" IS A RESULT OR A GAP.
+// This list is UNWINDOWED -- countDiffs() has no time predicate -- so unlike
+// the Overview card there is no window to fall outside of. What still applies
+// is the tail: a firewall whose collection died in August was compared up to
+// August and not since, and an empty list under a bare "No configuration
+// changes detected yet" reads as a firewall nobody has ever touched.
+//
+// ⛔ `max(collected_at)`, not devices.last_collected_at -- see the note on
+// getConfigCoverage in components/devices/OverviewConfigChangesCard.js, which
+// owns this verdict for all three surfaces that make the claim.
+async function getChangeCoverage(dbPool, deviceId) {
+  const result = await dbPool.query(
+    `SELECT COALESCE(SUM(COALESCE(observation_count, 1)), 0)::int AS snapshot_count,
+            max(collected_at) AS last_collected_at
+       FROM device_configs WHERE device_id = $1`,
+    [deviceId]
+  );
+  return result.rows[0] || { snapshot_count: 0, last_collected_at: null };
+}
+
 async function countBackups(dbPool, deviceId) {
   const result = await dbPool.query(
     'SELECT COUNT(*)::int AS n FROM config_backups WHERE device_id = $1',
@@ -255,11 +279,13 @@ export default async function DeviceChangesPage({ params, searchParams }) {
     );
   }
 
-  const [diffTotal, backupTotal, versions, baselineRow, outcome] = await Promise.all([
+  const [diffTotal, backupTotal, versions, baselineRow, changeCoverage, outcome] = await Promise.all([
     countDiffs(pool, device.id),
     countBackups(pool, device.id),
     getConfigVersions(pool, device.id),
     getBaselineConfig(pool, device.id),
+    // Whether an empty change list is a result or a collection gap.
+    getChangeCoverage(pool, device.id),
     // What FOLLOWED each of those changes, in this firewall's own traffic.
     //
     // ⛔ IN THE SAME Promise.all, NOT AWAITED AFTER IT. It is three independent
@@ -508,7 +534,17 @@ export default async function DeviceChangesPage({ params, searchParams }) {
         <h2 style={SECTION_HEADING_STYLE}>Configuration changes</h2>
 
         {diffTotal === 0 ? (
-          <EmptyState message="No configuration changes detected yet" />
+          /* ⛔ `days: null` -- this list counts EVERY diff ever recorded, so
+             there is no window for the evidence to fall outside of. The
+             staleness half still applies: changes since the last successful
+             collection are unknown however long the list has been empty. */
+          <ConfigChangeEvidenceNote
+            evidence={configChangeEvidence({
+              snapshotCount: changeCoverage.snapshot_count,
+              lastCollectedAt: changeCoverage.last_collected_at,
+              days: null,
+            })}
+          />
         ) : (
           <>
             {/* Only the changes ON THIS PAGE have a #diff-<id> anchor in the

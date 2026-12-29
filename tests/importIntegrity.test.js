@@ -195,3 +195,74 @@ describe('pages and components import what they use', () => {
     });
   }
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ⛔ DEFAULT-EXPORTED COMPONENTS WERE INVISIBLE TO THE CHECK ABOVE (added
+// 2026-12-29). The export set is built from NAMED exports, so a component
+// exported as `export default function TimeAgo(...)` was never in it — and a
+// page that renders `<TimeAgo …/>` without importing it passed cleanly.
+//
+// ⛔ MEASURED BY MAKING THE MISTAKE: while adding a sample-age caption to
+// `app/(dashboard)/devices/[id]/page.js`, `<TimeAgo>` was used and not
+// imported. `npm test` stayed green, `tests/jsxSyntax.test.js` stayed green
+// (it parses, it does not resolve), and the omission was caught by READING,
+// which is exactly the failure mode this file's own header calls "builds clean
+// and crashes when the page is opened".
+//
+// ⛔ SAFE TO ADD, AND THAT WAS MEASURED FIRST: 157 default-exported components
+// exist and the repo had ZERO violations, so this catches a real class without
+// a backlog to pay down. Had it found dozens, it would have been reported
+// rather than enforced.
+//
+// Narrow on purpose, like its neighbour: only `export default function <Name>`
+// is recognised, because that is the convention every component in this repo
+// follows and a looser match invites false positives — and a guard with false
+// positives gets waived, which loses the check.
+describe('⛔ a DEFAULT-exported component must be imported where it is rendered', () => {
+  const defaults = new Map();
+  for (const file of walk(path.join(REPO, 'components'))) {
+    const m = stripComments(fs.readFileSync(file, 'utf8')).match(
+      /export\s+default\s+function\s+(\w+)/
+    );
+    if (m) defaults.set(m[1], file);
+  }
+
+  it('finds the default-exported components, so this cannot go vacuous', () => {
+    assert.ok(
+      defaults.size >= 100,
+      `expected >= 100 default-exported components, found ${defaults.size}`
+    );
+  });
+
+  const consumers = [
+    ...walk(path.join(REPO, 'app')),
+    ...walk(path.join(REPO, 'components')),
+  ];
+
+  for (const file of consumers) {
+    const rel = path.relative(REPO, file);
+    it(`${rel} imports every default-exported component it renders`, () => {
+      const code = stripComments(fs.readFileSync(file, 'utf8'));
+      const missing = [];
+      for (const [name] of defaults) {
+        // Rendered as a JSX element in this file?
+        if (!new RegExp(`<${name}[\\s/>]`).test(code)) continue;
+        // Imported (default or named), or defined locally?
+        const declared = new RegExp(
+          `(import\\s+${name}\\b|` +
+            `import\\s*\\{[^}]*\\b${name}\\b[^}]*\\}|` +
+            `function\\s+${name}\\b|` +
+            `const\\s+${name}\\s*=|` +
+            `\\{[^}]*\\b${name}\\b[^}]*\\}\\s*=\\s*require)`
+        ).test(code);
+        if (!declared) missing.push(name);
+      }
+      assert.deepEqual(
+        missing,
+        [],
+        `${rel} renders <${missing.join('>, <')}> without importing it — ` +
+          'this builds clean and crashes when the page is opened'
+      );
+    });
+  }
+});

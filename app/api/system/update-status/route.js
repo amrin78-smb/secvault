@@ -7,6 +7,14 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.244.25': [
+    'A firewall page no longer presents stale data as current. Where a verdict was computed from evidence older than the collection cadence, the date that evidence was collected is now shown beside it \u2014 a firewall whose collection had been failing for months previously reported "Assessed 3h ago" over four-month-old data, including two urgent CVEs that no longer applied after an upgrade.',
+    'The Overview no longer says "No configuration changes detected in the last 7 days \u2026 a real comparison, not a gap" when nothing was collected during those 7 days. It now says changes are unknown since the last successful collection, and names that date. The same gap on the fleet dashboard and the Changes tab is closed too.',
+    'SNMP figures last polled months ago are no longer drawn as live readings. The tiles withhold the value, state why in words, and show the age \u2014 while the charts keep every sample, so no history is lost.',
+    'The "SNMP Enabled" badge now reflects the configuration rather than the presence of any stored sample. On the reference fleet 12 of 17 firewalls showed a green "Enabled" badge with SNMP switched off, several over samples four months old; the card also now says when a sample came from the management connection rather than from SNMP.',
+    'Fixes a staleness threshold that honoured a collection interval the scheduler ignores, which could have pushed "stale" out to 210 days.',
+  ],
+
   '2.244.24': [
     'Groundwork for showing how old the evidence behind a verdict is, rather than only when the engine last ran. A firewall whose collection had been failing for months was reporting "Assessed 3h ago" over four-month-old data.',
     'A firewall page now also knows the date its version and ruleset were actually collected, and whether a recent assessment was computed from stale evidence. The displays that use it follow in the next release.',

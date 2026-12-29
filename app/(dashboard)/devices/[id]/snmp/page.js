@@ -11,11 +11,25 @@ import Badge from '../../../../../components/ui/Badge';
 import Card, { CardBody } from '../../../../../components/ui/Card';
 import StatCard from '../../../../../components/ui/StatCard';
 import EmptyState from '../../../../../components/ui/EmptyState';
+import NotMeasured from '../../../../../components/ui/NotMeasured';
+import TimeAgo from '../../../../../components/ui/TimeAgo';
 import SnmpMetricsCharts from '../../../../../components/snmp/SnmpMetricsCharts';
 import SnmpConfigForm from '../../../../../components/devices/SnmpConfigForm';
 import { isValidUuid } from '../../../../../lib/apiUtils';
 import { vendorLabel } from '../../../../../components/devices/vendorMeta';
 import { detectSnmpConfig, looksConfigured } from '../../../../../lib/engines/snmpConfigDetection';
+// ⛔ ONE ANSWER FOR ONE SAMPLE. These helpers were defined in this file; they
+// moved to lib/engines/snmpFreshness.js on integration because the Overview
+// card renders the same four tiles over the same row and would otherwise have
+// derived the verdict a second time. See that module's header.
+import {
+  NO_READING,
+  snmpSampleFreshness,
+  metricTile,
+} from '../../../../../lib/engines/snmpFreshness';
+// STATES is still read directly for the AGEING branch, which states the
+// lateness WITHOUT withholding the reading.
+import { STATES } from '../../../../../lib/engines/evidenceAge';
 
 export const dynamic = 'force-dynamic';
 
@@ -42,12 +56,6 @@ function latestSampleConfidence(latest) {
   return { lowConfidence: true, source: null, known: false };
 }
 
-function formatDateTime(value) {
-  if (!value) return 'Never';
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return 'Never';
-  return d.toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
-}
 
 function formatUptime(seconds) {
   if (seconds === null || seconds === undefined) return '—';
@@ -132,6 +140,13 @@ export default async function DeviceSnmpPage({ params }) {
   ]);
 
   const latest = history.length > 0 ? history[history.length - 1] : null;
+  // ⛔ Graded BEFORE anything reads a value off `latest` — see the block above
+  // sampleReason(). A stale sample is still a sample; it is just not a reading.
+  const freshness = snmpSampleFreshness(latest);
+  const cpuTile = metricTile(freshness, latest?.cpu_percent);
+  const memTile = metricTile(freshness, latest?.memory_percent);
+  const sessionTile = metricTile(freshness, latest?.session_count);
+  const uptimeTile = metricTile(freshness, latest?.uptime_seconds);
   const confidence = latestSampleConfidence(latest);
   const lowConfidence = confidence.lowConfidence;
   const snmpDetected = configRow ? detectSnmpConfig(device.vendor, configRow.config_parsed) : null;
@@ -194,17 +209,66 @@ export default async function DeviceSnmpPage({ params }) {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 16 }}>
         {/* ⛔ --series-*, matching SnmpMetricsCharts' lines below. CPU was
             var(--red) here too, so the figure itself printed through
-            StatCard's TEXT_SAFE_VALUE as danger ink on a healthy reading. */}
-        <StatCard label="CPU" value={latest?.cpu_percent !== null && latest?.cpu_percent !== undefined ? `${latest.cpu_percent}%` : '—'} color="var(--series-2)" />
-        <StatCard label="Memory" value={latest?.memory_percent !== null && latest?.memory_percent !== undefined ? `${latest.memory_percent}%` : '—'} color="var(--series-1)" />
-        <StatCard label="Sessions" value={latest?.session_count ?? '—'} color="var(--series-3)" />
-        <StatCard label="Uptime" value={formatUptime(latest?.uptime_seconds)} color="var(--text-muted)" />
+            StatCard's TEXT_SAFE_VALUE as danger ink on a healthy reading.
+            ⛔ `unmeasured` IS PASSED EXPLICITLY, in BOTH directions, and it is
+            load-bearing rather than decorative: `color` stays the series hue, so
+            StatCard's legacy inference (`color === 'var(--unmeasured)'`) could
+            never have armed the dashed border from here however stale the sample
+            got. The hueless tone rides on `textColor`, which the inference does
+            not read — the same split ConformanceBoard already uses. */}
+        <StatCard
+          label="CPU"
+          color="var(--series-2)"
+          textColor={cpuTile.ok ? undefined : 'var(--unmeasured)'}
+          unmeasured={!cpuTile.ok}
+          value={cpuTile.ok ? `${latest.cpu_percent}%` : <NotMeasured reason={cpuTile.reason} />}
+        />
+        <StatCard
+          label="Memory"
+          color="var(--series-1)"
+          textColor={memTile.ok ? undefined : 'var(--unmeasured)'}
+          unmeasured={!memTile.ok}
+          value={memTile.ok ? `${latest.memory_percent}%` : <NotMeasured reason={memTile.reason} />}
+        />
+        <StatCard
+          label="Sessions"
+          color="var(--series-3)"
+          textColor={sessionTile.ok ? undefined : 'var(--unmeasured)'}
+          unmeasured={!sessionTile.ok}
+          value={sessionTile.ok ? latest.session_count : <NotMeasured reason={sessionTile.reason} />}
+        />
+        {/* ⛔ Uptime is the tile a stale sample makes actively WRONG rather than
+            merely old: an uptime read 144 days ago is understated by 144 days,
+            and it is the one figure a reader uses to decide whether a firewall
+            has rebooted. */}
+        <StatCard
+          label="Uptime"
+          color="var(--text-muted)"
+          textColor={uptimeTile.ok ? undefined : 'var(--unmeasured)'}
+          unmeasured={!uptimeTile.ok}
+          value={uptimeTile.ok ? formatUptime(latest.uptime_seconds) : <NotMeasured reason={uptimeTile.reason} />}
+        />
       </div>
-      {latest && (
-        <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', margin: 0 }}>
-          Last polled: {formatDateTime(latest.sampled_at)}
-        </p>
-      )}
+      {/* ⛔ RELATIVE, VIA TimeAgo — the absolute UTC string moves to its `title`.
+          This line used to be a hand-formatted "Last polled: 2026-08-07 09:16
+          UTC", which is the exact pattern TimeAgo was built to replace across 27
+          sites: every reader of it is answering a FRESHNESS question and was
+          being made to do timezone arithmetic to get there. It also renders
+          UNCONDITIONALLY now, because "never sampled" is a thing this line has
+          to be able to say — it used to be hidden behind `latest &&`, so the one
+          state with no sample at all got no sentence. */}
+      <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', margin: 0 }}>
+        {freshness.measured && (
+          <>
+            Last sampled <TimeAgo value={latest.sampled_at} />
+            {freshness.state === STATES.AGEING && (
+              <> — later than the {freshness.pollMinutes}-minute poll interval</>
+            )}
+            {freshness.reason ? ' · ' : '.'}
+          </>
+        )}
+        {freshness.reason}
+      </p>
 
       {history.length > 0 ? (
         <SnmpMetricsCharts points={history} />

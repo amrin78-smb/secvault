@@ -47,10 +47,20 @@ const FRESH_TONE = {
   unknown: { color: 'var(--unmeasured)', glyph: '⚠' },
 };
 
-function Freshness({ label, fresh, staleAfterDays }) {
-  const tone = FRESH_TONE[fresh.state] || FRESH_TONE.unknown;
-  const title =
-    fresh.state === 'never'
+function Freshness({ label, fresh, staleAfterDays, evidence, evidenceSubject, overstated }) {
+  // ⛔ A RUN TIME THAT OVERSTATES ITS EVIDENCE IS TONED AND DATED, NOT LEFT
+  // GREEN. When `overstated` is true the engine ran recently over evidence that
+  // is stale, so the run time alone is a true statement that produces a false
+  // impression. `--tint-warn-fg` rather than a danger hue: the firewall may be
+  // perfectly healthy; what is wrong is that we cannot currently tell.
+  const tone = overstated
+    ? FRESH_TONE.stale
+    : FRESH_TONE[fresh.state] || FRESH_TONE.unknown;
+  const title = overstated && evidence && evidence.asOfDay
+    ? `This ran recently, but the ${evidenceSubject || 'evidence'} it was computed from was ` +
+      `collected on ${evidence.asOfDay}. It describes the firewall as it was then, ` +
+      'which may not be how it is now.'
+    : fresh.state === 'never'
       ? `SecVault has no record of this ever happening for this firewall.`
       : fresh.state === 'stale'
         ? `Over ${staleAfterDays} days ago. Everything derived from it is that old too.`
@@ -71,6 +81,18 @@ function Freshness({ label, fresh, staleAfterDays }) {
         <strong>never</strong>
       ) : (
         <strong><TimeAgo value={fresh.at} /></strong>
+      )}
+      {/* ⛔ VISIBLE TEXT, NEVER ONLY A `title`. This is the sentence that stops
+          the run time being read as currency, so by CLAUDE.md's rule ("a
+          coverage caveat behind a hover is one most readers never meet", and
+          the repo-wide ban on a caveat living only in a hover) it must be on
+          screen. `asOfDay` is pre-formatted on the server from LOCAL date
+          parts — a component formatting its own would be a second formatter
+          free to drift. */}
+      {overstated && evidence && evidence.asOfDay && (
+        <span className="fact-label">
+          {' '}— from {evidenceSubject || 'evidence'} collected {evidence.asOfDay}
+        </span>
       )}
     </span>
   );
@@ -188,7 +210,22 @@ export default function DeviceContextHeader({
       {c && (
         <div className="fact-strip">
           <Freshness label="Collected" fresh={c.collected} staleAfterDays={c.staleAfterDays} />
-          <Freshness label="Assessed" fresh={c.assessed} staleAfterDays={c.staleAfterDays} />
+          {/* ⛔ "Assessed" is the RUN time (versionMatcher stamps now() on every
+              match, under a comment reading "STAMP THE RUN, NOT ITS OUTPUT").
+              That is correct for telling a clean firewall from a never-assessed
+              one, and it is exactly the figure that launders stale evidence
+              when it travels alone — measured 2026-12-29, this strip rendered
+              "⚠ Collected 144 days ago" directly beside "Assessed 3h ago",
+              which is one of the things derived from it. `evidence` makes the
+              contradiction impossible to render. */}
+          <Freshness
+            label="Assessed"
+            fresh={c.assessed}
+            staleAfterDays={c.staleAfterDays}
+            evidence={c.versionEvidence}
+            evidenceSubject="the version"
+            overstated={c.assessedOverstated}
+          />
           <span className="fact-sep" aria-hidden="true" />
           <Figure
             label="Patch now"

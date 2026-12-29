@@ -134,116 +134,139 @@ export default function SnmpMetricsCharts({ points }) {
   // Counted over the REAL rows, never the synthetic gap fillers.
   const { qualified, unknown } = countConfidence(rows);
 
-  return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 'var(--s4)' }}>
-      <Card>
-        <CardBody>
-          <div style={CHART_TITLE_STYLE}>CPU / memory utilization (%)</div>
-          {usageMissing ? (
-            <ChartEmpty
-              title="Not measured"
-              message={
-                rows.length === 0
-                  ? 'No polls have been stored for this device yet, so there is no CPU or memory history to draw.'
-                  : `${rows.length} poll${rows.length === 1 ? '' : 's'} were stored, but none returned a CPU or memory reading — this device or transport does not report them. That is a gap in what SecVault can read, not a measured zero.`
-              }
-            />
-          ) : (
-            <>
-              <div style={{ width: '100%', height: 220 }}>
-                <ResponsiveContainer>
-                  <LineChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 8 }}>
-                    <CartesianGrid {...GRID_PROPS} />
-                    <XAxis
-                      dataKey="sampled_at"
-                      tickFormatter={utcMinute}
-                      tick={AXIS_TICK}
-                      axisLine={AXIS_LINE}
-                      tickLine={false}
-                      minTickGap={40}
-                    />
-                    <YAxis domain={[0, 100]} tick={AXIS_TICK} axisLine={AXIS_LINE} tickLine={false} width={32} />
-                    <Tooltip cursor={TOOLTIP_CURSOR} content={<UsageTooltip />} />
-                    {/* Two series, so a legend. */}
-                    <Legend {...LEGEND_PROPS} />
-                    {/* ⛔ connectNulls={false} (in LINE_PROPS), deliberately. With
-                        it on, a poll cycle that returned NULL was bridged by a
-                        straight interpolated segment, pixel-identical to the real
-                        samples either side — an invented reading where a
-                        measurement failed. That is hit_count's old DEFAULT 0
-                        rendered in a chart. The gap is now visibly a gap. */}
-                    <Line
-                      {...LINE_PROPS}
-                      dataKey="cpu_percent"
-                      name="CPU %"
-                      stroke={CPU_COLOR}
-                      dot={<ConfidenceDot color={CPU_COLOR} />}
-                      activeDot={{ r: 5 }}
-                    />
-                    <Line
-                      {...LINE_PROPS}
-                      dataKey="memory_percent"
-                      name="Memory %"
-                      stroke={MEM_COLOR}
-                      dot={<ConfidenceDot color={MEM_COLOR} />}
-                      activeDot={{ r: 5 }}
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-              <ConfidenceKey qualified={qualified} unknown={unknown} total={rows.length} />
-              <PollingGapNote gaps={gaps} />
-            </>
-          )}
-        </CardBody>
-      </Card>
+  // ⛔ THE TWO HONESTY NOTES BELONG TO THE DATASET, NOT TO EITHER CARD, AND
+  // THEY WERE PRINTED TWICE. `ConfidenceKey` and `PollingGapNote` were rendered
+  // inside BOTH <Card> bodies from ONE set of counts (`qualified`/`unknown`/
+  // `gaps`, all computed once above), so a device with unqualified samples and
+  // a polling gap printed four identical sentences — "N of M samples have no
+  // recorded provenance" and "Line broken at N points where no poll was stored"
+  // each appearing twice, a card apart, about the same N. Repetition reads as
+  // texture rather than information, which is the complaint that got the
+  // "No change since yesterday" sentence collapsed to a glyph; here it was also
+  // simply arithmetic that did not add up on screen.
+  //
+  // ⛔ NO CLAIM IS LOST — both are still rendered, unconditionally, from the
+  // same counts, once. Gated only on at least one chart having actually drawn:
+  // the key explains DOTS and the note explains a BROKEN LINE, and with both
+  // charts showing ChartEmpty there is neither a dot nor a line for them to be
+  // about. Each still self-suppresses at zero, so this is the only added
+  // condition.
+  const drewSomething = !usageMissing || !sessionsMissing;
 
-      <Card>
-        <CardBody>
-          <div style={CHART_TITLE_STYLE}>Active sessions (polled)</div>
-          {sessionsMissing ? (
-            <ChartEmpty
-              title="Not measured"
-              message={
-                rows.length === 0
-                  ? 'No polls have been stored for this device yet, so there is no session history to draw.'
-                  : `${rows.length} poll${rows.length === 1 ? '' : 's'} were stored, but none returned a session count — this device or transport does not report one. Not the same as "nobody was connected".`
-              }
-            />
-          ) : (
-            <>
-              <div style={{ width: '100%', height: 220 }}>
-                <ResponsiveContainer>
-                  <LineChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 8 }}>
-                    <CartesianGrid {...GRID_PROPS} />
-                    <XAxis
-                      dataKey="sampled_at"
-                      tickFormatter={utcMinute}
-                      tick={AXIS_TICK}
-                      axisLine={AXIS_LINE}
-                      tickLine={false}
-                      minTickGap={40}
-                    />
-                    <YAxis allowDecimals={false} tick={AXIS_TICK} axisLine={AXIS_LINE} tickLine={false} width={32} />
-                    <Tooltip cursor={TOOLTIP_CURSOR} content={<SessionTooltip />} />
-                    {/* Single series — no legend, by the shared grammar. */}
-                    <Line
-                      {...LINE_PROPS}
-                      dataKey="session_count"
-                      name="Sessions"
-                      stroke={SESSION_COLOR}
-                      dot={<ConfidenceDot color={SESSION_COLOR} />}
-                      activeDot={{ r: 5 }}
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-              <ConfidenceKey qualified={qualified} unknown={unknown} total={rows.length} />
-              <PollingGapNote gaps={gaps} />
-            </>
-          )}
-        </CardBody>
-      </Card>
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s2)' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 'var(--s4)' }}>
+        <Card>
+          <CardBody>
+            <div style={CHART_TITLE_STYLE}>CPU / memory utilization (%)</div>
+            {usageMissing ? (
+              <ChartEmpty
+                title="Not measured"
+                message={
+                  rows.length === 0
+                    ? 'No polls have been stored for this device yet, so there is no CPU or memory history to draw.'
+                    : `${rows.length} poll${rows.length === 1 ? '' : 's'} were stored, but none returned a CPU or memory reading — this device or transport does not report them. That is a gap in what SecVault can read, not a measured zero.`
+                }
+              />
+            ) : (
+              <>
+                <div style={{ width: '100%', height: 220 }}>
+                  <ResponsiveContainer>
+                    <LineChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 8 }}>
+                      <CartesianGrid {...GRID_PROPS} />
+                      <XAxis
+                        dataKey="sampled_at"
+                        tickFormatter={utcMinute}
+                        tick={AXIS_TICK}
+                        axisLine={AXIS_LINE}
+                        tickLine={false}
+                        minTickGap={40}
+                      />
+                      <YAxis domain={[0, 100]} tick={AXIS_TICK} axisLine={AXIS_LINE} tickLine={false} width={32} />
+                      <Tooltip cursor={TOOLTIP_CURSOR} content={<UsageTooltip />} />
+                      {/* Two series, so a legend. */}
+                      <Legend {...LEGEND_PROPS} />
+                      {/* ⛔ connectNulls={false} (in LINE_PROPS), deliberately. With
+                          it on, a poll cycle that returned NULL was bridged by a
+                          straight interpolated segment, pixel-identical to the real
+                          samples either side — an invented reading where a
+                          measurement failed. That is hit_count's old DEFAULT 0
+                          rendered in a chart. The gap is now visibly a gap. */}
+                      <Line
+                        {...LINE_PROPS}
+                        dataKey="cpu_percent"
+                        name="CPU %"
+                        stroke={CPU_COLOR}
+                        dot={<ConfidenceDot color={CPU_COLOR} />}
+                        activeDot={{ r: 5 }}
+                      />
+                      <Line
+                        {...LINE_PROPS}
+                        dataKey="memory_percent"
+                        name="Memory %"
+                        stroke={MEM_COLOR}
+                        dot={<ConfidenceDot color={MEM_COLOR} />}
+                        activeDot={{ r: 5 }}
+                      />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              </>
+            )}
+          </CardBody>
+        </Card>
+
+        <Card>
+          <CardBody>
+            <div style={CHART_TITLE_STYLE}>Active sessions (polled)</div>
+            {sessionsMissing ? (
+              <ChartEmpty
+                title="Not measured"
+                message={
+                  rows.length === 0
+                    ? 'No polls have been stored for this device yet, so there is no session history to draw.'
+                    : `${rows.length} poll${rows.length === 1 ? '' : 's'} were stored, but none returned a session count — this device or transport does not report one. Not the same as "nobody was connected".`
+                }
+              />
+            ) : (
+              <>
+                <div style={{ width: '100%', height: 220 }}>
+                  <ResponsiveContainer>
+                    <LineChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 8 }}>
+                      <CartesianGrid {...GRID_PROPS} />
+                      <XAxis
+                        dataKey="sampled_at"
+                        tickFormatter={utcMinute}
+                        tick={AXIS_TICK}
+                        axisLine={AXIS_LINE}
+                        tickLine={false}
+                        minTickGap={40}
+                      />
+                      <YAxis allowDecimals={false} tick={AXIS_TICK} axisLine={AXIS_LINE} tickLine={false} width={32} />
+                      <Tooltip cursor={TOOLTIP_CURSOR} content={<SessionTooltip />} />
+                      {/* Single series — no legend, by the shared grammar. */}
+                      <Line
+                        {...LINE_PROPS}
+                        dataKey="session_count"
+                        name="Sessions"
+                        stroke={SESSION_COLOR}
+                        dot={<ConfidenceDot color={SESSION_COLOR} />}
+                        activeDot={{ r: 5 }}
+                      />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              </>
+            )}
+          </CardBody>
+        </Card>
+      </div>
+      {drewSomething && (
+        <>
+          <ConfidenceKey qualified={qualified} unknown={unknown} total={rows.length} />
+          <PollingGapNote gaps={gaps} />
+        </>
+      )}
     </div>
   );
 }

@@ -242,3 +242,37 @@ describe('⛔ the age belongs to the EVIDENCE, never to the evaluation', () => {
     assert.equal(Math.round(f.evaluation.hours), 669);
   });
 });
+
+// ⛔ THE CADENCE CEILING MUST MATCH THE SCHEDULER'S (added 2026-12-29).
+// `services/engine-worker.js` getConfigPullIntervalHours() accepts only an
+// integer 1-24 and warns and falls back to 24 otherwise. This function used to
+// clamp to 24*30 = 720, so a mis-set CONFIG_PULL_INTERVAL_HOURS=720 left the
+// worker collecting DAILY while every staleness verdict believed the cadence
+// was 30 days -- putting STALE at 210 days, so the 144-day outage measured on
+// production would not have been called stale by anything.
+describe('⛔ the cadence ceiling matches the scheduler', () => {
+  it('never exceeds the 24h the scheduler will honour', () => {
+  const { freshnessOf } = require('../lib/engines/complianceFreshness');
+  const now = new Date('2026-12-29T12:00:00Z');
+  // 144 days old, with the cadence mis-set far above what the worker accepts.
+  const f = freshnessOf('2026-08-07T00:00:00Z', now, { CONFIG_PULL_INTERVAL_HOURS: '720' });
+  assert.equal(
+    f.expectedHours,
+    24,
+    'a value above the scheduler ceiling must be clamped to 24, not honoured'
+  );
+    assert.equal(f.state, 'stale', 'and a 144-day-old config must therefore grade STALE');
+  });
+
+  it('still honours a legitimate in-range cadence exactly', () => {
+  const { freshnessOf } = require('../lib/engines/complianceFreshness');
+  const now = new Date('2026-12-29T12:00:00Z');
+  for (const h of [1, 6, 12, 24]) {
+    assert.equal(
+      freshnessOf(now, now, { CONFIG_PULL_INTERVAL_HOURS: String(h) }).expectedHours,
+      h,
+        `${h}h must be honoured unchanged`
+      );
+    }
+  });
+});
