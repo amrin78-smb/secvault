@@ -161,7 +161,11 @@ describe('⛔ every adapter reports a parse failure as not-measured', () => {
   }
 
   const files = walk(adapterDir)
-    .map((f) => ({ file: path.relative(adapterDir, f), src: fs.readFileSync(f, 'utf8') }))
+    // ⛔ FORWARD SLASHES: `path.relative` returns BACKSLASHES on Windows, and
+    // the assertions below compare against 'fortinet/index.js'. Measured on the
+    // staging server 2026-12-29: both named-transport assertions failed there
+    // while Linux was green, so this guard had never once run on Windows.
+    .map((f) => ({ file: path.relative(adapterDir, f).split(path.sep).join('/'), src: fs.readFileSync(f, 'utf8') }))
     .map((f) => ({ ...f, methods: tunnelMethods(f.src) }))
     .filter((f) => f.methods.length > 0);
 

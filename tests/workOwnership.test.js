@@ -377,7 +377,13 @@ describe('⛔ snooze and due states, including every unreadable shape', () => {
     // under a UTC host the broken code is correct.
     const { execFileSync } = require('node:child_process');
     const script = `
-      const { dueState } = require('${path.join(ROOT, 'lib/engines/workOwnership.js')}');
+      // ⛔ JSON.stringify, NOT a bare interpolation. On Windows path.join yields
+      // C:\\Apps\\SecVault\\lib\\... and embedding that in a JS string literal turns
+      // \\A, \\l and \\e into escape sequences, so the child process required a path
+      // that does not exist. Measured on staging 2026-12-29: this test failed there
+      // and passed on Linux, so the behavioural half of the isoDay reuse proof had
+      // never actually run on the server platform.
+      const { dueState } = require(${JSON.stringify(path.join(ROOT, 'lib/engines/workOwnership.js'))});
       const d = new Date(2026, 11, 15);
       process.stdout.write(String(dueState({ due_on: d }, new Date(2026, 11, 6)).on));
     `;

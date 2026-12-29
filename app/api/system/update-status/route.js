@@ -7,6 +7,13 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.244.29': [
+    'Fixes two more internal checks that could never pass on Windows, so the full test suite now runs clean on the server platform and can be used as a release gate there.',
+    'One of them verified that every VPN tunnel implementation is present, including both Fortinet transports \u2014 the half most easily forgotten \u2014 and it had never actually checked them on a Windows server.',
+    'The other proved, by running it, that a date is read in the server\u2019s own timezone rather than UTC. On Windows it had been launching a helper process with a path the operating system could not resolve, so that proof had never run where it matters.',
+    'All three fixes this release and last are the same mistake in different places: comparing a path written with one separator against the form Windows reports.',
+  ],
+
   '2.244.28': [
     'Fixes an internal consistency check that could never pass on Windows, which meant the full test suite could not be used as a release gate on the server platform itself. It compared file paths written one way against the form the operating system reports them in.',
     'The check guards against an unverified database write slipping into a release, and it carries four deliberate, documented exemptions \u2014 none of which had ever actually been honoured on a Windows server, so the check reported four false problems and masked whether there were any real ones.',
