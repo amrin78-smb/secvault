@@ -5677,3 +5677,146 @@ injecting `zzz_column_that_never_existed`.
 `blockNote(verdict)` · `summariseBlockEvidence(verdicts)`; data layer
 `gatherCollectionBlockEvidence(pool, {days?,now?,deviceIds?,knownAddresses?,minDevices?})` plus the
 five SQL constants, exported so the cost can be re-derived.
+
+## `lib/engines/collectionOutcome.js` (NEW, v2.244.30, Priority 3 item 10c)
+
+ONE definition of "did this collection produce anything". Pure CommonJS, no pool. Exports
+`STATES` · `COLLECTION_OUTCOME_CLAIM` · `collectedSomething(result)` · `collectionState(result)`.
+
+⛔ **IT WAS WRITTEN OUT BY HAND IN TWO FILES AND THE COMMENT SAYING OTHERWISE WAS PART OF THE
+BUG.** v2.244.26 unified the two predicates' TERMS — the worker's copy had omitted `version`, so a
+version-only success stamped `last_collected_at` and `last_connectivity_ok = true` from the adapter
+while the worker logged COLLECTED NOTHING — and then wrote *"There is now ONE"* into
+`services/engine-worker.js`. There were still two, and they still differed:
+`lib/adapters/index.js` used `rulesCount !== null`, `services/engine-worker.js` used
+`rulesCount != null`. **Those part company on `undefined`**: an absent key read as COLLECTED
+SOMETHING in one file and COLLECTED NOTHING in the other. Unifying the terms and leaving two
+copies kept the failure mode and only narrowed the input that triggers it.
+
+⛔ **LATENT, NOT LIVE, AND FIXED ANYWAY.** Both of `collectAndStore`'s return shapes (the ordinary
+`result` and the monitoring-only early return) spell every key with an explicit `null`, so
+`undefined` is unreachable through either path today. That is a property of two object literals
+that any future early return can break without touching this logic — the same call v2.228.12 made
+about a `fail` mapped to `{CUSTOM}`.
+
+⛔ **TRI-STATE: `null` MEANS NOT MEASURED, NEVER "collected nothing".** The caller turns `false`
+into a recorded `device_connectivity_history` row with `reachable: false` and the sentence
+"nothing collected" — an OBSERVATION about a firewall. Producing that from a result nobody could
+read is a fabricated failure, the mirror of writing `true` for a connection nobody attempted.
+`lib/adapters/index.js` therefore writes NEITHER column and NO history row on `null`, and
+`services/engine-worker.js` logs it at `error` with its own word rather than as `warn`.
+
+⛔ **`rulesCount: 0` IS A MEASUREMENT** — the firewall genuinely has no rules; only `null` means
+the pull failed. `getRules()` is required to THROW rather than return `[]` for exactly this reason.
+
+⛔ **`!==` vs `!=` IS NOW AN EQUIVALENT MUTANT HERE, AND THE FILE SAYS SO** rather than presenting
+it as a tested invariant: the presence guards already turn every `undefined` into `null` before
+the comparisons. The defect was two call sites choosing different operators with no guard in front
+of either; the guard and the single copy are the fix, not the punctuation.
+`tests/collectionOutcome.test.js` (15 cases) fails the build on a third copy, and asserts each
+caller CALLS it rather than merely importing it.
+
+## `lib/migrate.js` — `backfillRulesCollectedAt` (NEW, v2.244.30, Priority 3 item 10a)
+
+⛔ **`devices.last_rules_collected_at` SHIPPED 2026-09-09 WITH NO BACKFILL.** It is stamped only by
+a successful `getRules()` pull (`lib/adapters/index.js` is the single writer), so on every server
+deployed before that date it stays NULL until the next successful rules pull — and on a firewall
+whose rule collection is ALREADY broken, that pull never comes, so the NULL is permanent. Measured
+on production 2026-12-29: the TSR firewalls' last good rules pull was 2026-08-07, a month BEFORE
+the column existed, while `firewall_rules` held their complete collected ruleset.
+
+Two readers act on that NULL and neither recovers on its own: `ruleConsolidationData.js` reports
+`rulesCollected: false`, so the product says the ruleset was never collected while showing it; and
+`ruleChangeRequests.js` requires the stamp to be STRICTLY NEWER than a request's `submitted_at`,
+so **rule-cleanup verification can never conclude on that device**.
+
+⛔ **THE VALUE IS EVIDENCE, NOT AN ESTIMATE.** `collectAndStore` DELETEs a device's
+`firewall_rules` and reinserts them on every successful pull, so `max(firewall_rules.collected_at)`
+is not a guess at when the last pull happened — it is that same event recorded in another table.
+
+⛔ **IT CAN ONLY EVER FILL A NULL.** Stamping `now()`, or widening it to rows that already hold a
+value, would hand the cleanup verifier a timestamp newer than a request's `submitted_at` with no
+pull having happened, and it would then report every requested rule as REMOVED — *"turning a
+collection outage into a fabricated cleanup"*. An OLD stamp is the SAFE direction: it fails the
+strictly-newer test, which is what a device with no recent pull should do. The guard is doubled
+(the join excludes a device with no rules; the `WHERE` carries its own `IS NULL`), it is ONE
+statement so no real pull can land in a read-then-write window, and it touches neither
+`last_collected_at` nor `last_connectivity_ok`. Ledger-gated at revision 1; nine cases in
+`tests/rulesCollectedBackfill.test.js`, four mutations verified red.
+
+## `lib/engines/complianceBlend.js` (NEW, v2.244.31, Priority 3 item 9)
+
+Pure. `PAIR_CLAIM` · `BLEND_CLAIM` · `blendStandards(standards, keys, {findings})` ·
+`countExcludedGradeable` · `blendDisagreement`.
+
+⛔ **TWO COMPLIANCE PERCENTAGES SAT ON ONE SCREEN AND DISAGREED.** The device context header
+renders `deviceContext.js`'s `compliance_pct` — one increment per (device, check) PAIR, counted
+once, v2.228.12's corrected unit. `OverviewComplianceCard` renders the MEAN of five per-standard
+scores, each computed over STANDARD-EXPANDED counts. **Measured on `secvault_mock` 2026-12-29:
+MOCK-SANGFOR-Branch-06 header 78 / card 87, MOCK-CP-Perimeter-04 and MOCK-FP-DC-07 header 70 /
+card 68 — the gap goes BOTH WAYS**, so it is not an offset a reader learns once. The library is
+85 checks at an expansion factor of **2.729** (2.642 at 74 checks), non-uniform: 4 checks carry 1
+standard, 41 carry 2, 22 carry 3, 10 carry 4, 8 carry 5.
+
+⛔ **LABELLED, NOT UNIFIED, AND THAT IS THE USER'S DECISION.** The blended average was a
+deliberate user-requested product change (2026-07-21). **The arithmetic is UNCHANGED** and lifted
+verbatim; `tests/complianceBlend.test.js` compares the module DIRECTLY against a copy of the inline
+function it replaced rather than against hand-written numbers, and the figure was independently
+re-derived against the mock fleet (87/68/68 before and after).
+
+⛔ **`BLEND_CLAIM` IS VISIBLE TEXT**, never only a `title=` and never inside a `<details>`, and the
+label now names what the figure is an average OF — it read "Compliance Score", which on a screen
+also carrying the header's per-check figure reads as THE compliance figure.
+
+⛔ **A GRADEABLE FINDING OUTSIDE ALL FIVE SCORED FRAMEWORKS IS COUNTED, NEVER DROPPED.** Such a
+check enters no bucket and vanishes from the average. 0 of 85 today — latent — and structural in
+the schema (`standards` is `TEXT[] NOT NULL`, which permits `'{}'`, and `schema.sql` names
+`'CUSTOM'` as legitimate). `excludedGradeable` is TRI-STATE: `null` is "the basis could not be
+read" and prints a different sentence from a positive count; **0 prints nothing**.
+
+## `lib/engines/rulePolicyQuery.js` (NEW, v2.244.30, Priority 3 item 12)
+
+How `/devices/[id]/rules` decides WHICH rules to ask for and WHAT TO SAY when the answer is empty.
+Pure. `RULE_PAGE_SIZE` (50, unchanged) · `SORT_OPTIONS` · `EMPTY_STATES` · `buildFilters` ·
+`resolveSort` · `emptyReason` · `describeClampedPage`.
+
+⛔ **AN OPERATOR REPORTED A RULE AS MISSING AND IT WAS NEVER MISSING.** It sits at
+`sequence_number 55`, the page shows 50 at a time, and both ways they tried to reach it answered
+with the same sentence — *"No rules match these filters."* — over a policy holding 706 rules.
+
+⛔ **DEFECT 1: A PAGE PAST THE END READ AS AN EMPTY POLICY.** The page hand-rolled
+`offset = (page - 1) * PAGE_SIZE` with no clamp, while `lib/pagination.js`'s `pageWindow()` has
+clamped for `/changes`, `/alerts` and `/vpn` all along — **this was the one paginated view that
+never adopted it**, which is why the identical `/indicators` fix did not reach it. The page now
+**COUNTS FIRST, CLAMPS, THEN FETCHES**: that costs one extra round trip and is deliberate, because
+the offset must be computed before the rows query is sent and the clamp needs the total.
+⛔ **The clamp is STATED, naming both page numbers** — a page number silently corrected is
+indistinguishable from the list having changed under the reader — and the sentence is about the
+PAGE NUMBER only, may not read as an all-clear and may not imply anything was removed.
+
+⛔ **DEFECT 2: THE RULE YOU READ OFF THE FIREWALL WAS NOT SEARCHABLE.** The search covered
+`rule_name`, src/dst addresses and services — not `rule_id_vendor`, **the identifier printed on the
+device's own console and therefore the first thing an operator types**, and not the sequence number
+beside it. Both are now searched, plus `comment`. ⛔ **An integer term matches `sequence_number`
+EXACTLY**, bound separately and compared with `=`: `sequence_number::text ILIKE '%55%'` would also
+match 155, 550 and 1550, which is a different and wrong answer that looks like a working search.
+⛔ **A non-integer term binds no integer at all**, and an out-of-range one is searched as TEXT —
+`sequence_number` is int4, so a `9999999999` bind raises 22003 and the page would report it could
+not read the policy over a healthy ruleset. ⛔ The field LABEL now names what is searched; it
+advertised three fields and omitted the two an operator actually has.
+
+⛔ **FOUR EMPTY STATES, WORDED APART, AND THE CONFLATION WAS THE SYMPTOM.**
+`no_rules_collected` (a gap in OUR collection — it may not claim the firewall's policy is empty,
+because a firewall nothing was collected from is silently the cleanest device on the fleet) ·
+`no_match` (rules exist, filters are narrowing) · `page_past_end` (kept rather than assumed away, so
+a future caller that forgets to clamp still gets the right sentence) · `unknown`.
+⛔ **AN UNREADABLE COUNT YIELDS NO CLAIM, NEVER `no_rules_collected`** — a failed COUNT is not a
+measurement of zero — and the page's counts default to `null`, never `0`.
+
+⛔ **THE PAGE-LEVEL GUARDS EXIST BECAUSE THE PURE TESTS COULD NOT SEE THE PAGE.** A route cannot be
+`require`d into `npm test`, so those assertions read source — and **three of them first matched a
+COMPUTATION rather than its RENDER and the mutations survived**: `/\{clampNote/` also matched
+`{clampNote}` inside the block, `/EMPTY_STATES\[/` matched the assignment, and a negative offset
+scan missed `(requestedPage - 1) *` because it looked for `(page`. All three are fixed to assert the
+conditional itself, and the positive form (`win.limit` / `win.offset` must appear) is the
+load-bearing half, because a negative scan can always be stepped around by a rename.

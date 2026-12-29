@@ -1772,6 +1772,49 @@ observed the operator's change.
 failed pull cannot be mistaken for an empty ruleset; stamping on failure would resurrect that bug
 one level up, and in the direction that fabricates success.
 
+⛔ **AND IT SHIPPED WITH NO BACKFILL, SO ON EVERY PRE-2026-09-09 INSTALL IT WAS NULL WHILE THE
+RULES SAT IN THE TABLE (closed v2.244.30).** Being stamped only by a successful pull is the whole
+point of the column AND the trap: a firewall whose rule collection is already broken never gets
+that pull, so the NULL is permanent. Measured on production 2026-12-29 — the TSR firewalls' last
+good rules pull was **2026-08-07, a month before the column existed**, with their complete
+collected ruleset in `firewall_rules`. The cost was not cosmetic: `ruleConsolidationData.js`
+reports `rulesCollected: false` from it (so the product says the ruleset was never collected while
+displaying it) and verification can never conclude, because NULL fails the strictly-newer test for
+ever.
+
+⛔ **`lib/migrate.js`'s `backfillRulesCollectedAt` FILLS IT FROM `max(firewall_rules.collected_at)`,
+WHICH IS EVIDENCE RATHER THAN AN ESTIMATE** — `collectAndStore` DELETEs and reinserts a device's
+rules on every successful pull, so that timestamp IS the moment of the last successful pull,
+recorded in another table. ⛔ **It can only ever fill a NULL, and `now()` is forbidden**: a
+fabricated stamp newer than a request's `submitted_at` makes the verifier report every requested
+rule as REMOVED with no pull having happened. An OLD stamp is the safe direction — it fails the
+strictly-newer test, which is exactly what a device with no recent pull should do. Guard doubled
+(join + `WHERE ... IS NULL`), one statement so no real pull can land in a read-then-write window,
+and it writes neither `last_collected_at` nor `last_connectivity_ok`. Ledger-gated, revision 1.
+
+### devices.last_collected_at — a RUN stamp, and six surfaces read it as evidence (v2.244.31)
+
+⛔ **IT IS ADVANCED BY A VERSION-ONLY PULL, WHICH IS CORRECT AND IS ALSO THE PROBLEM.**
+`lib/engines/collectionOutcome.js` owns the predicate, and counting a version-only success as a
+collection is right — SSH was up and something came back. But `device_configs` gains nothing on
+such a pull, so the stamp and the newest artefact part company exactly when collection is
+half-broken, which is when somebody is reading the device header.
+
+⛔ **Measured on production 2026-12-29: `last_collected_at` 2026-08-25 11:41:43 (126 days) against
+`max(device_configs.collected_at)` of 2026-08-07 (144 days)** — the one staleness signal every
+surface renders was **18 days NEWER than any artefact it describes**, and newer in the reassuring
+direction. The 08-25 stamp is the last UNCONDITIONAL one, written nine minutes before the guard
+commit that stopped stamping it on a failed pull.
+
+⛔ **This is Priority 1's run-age-vs-evidence-age defect in the other timestamp**, and it is closed
+the same way: `lib/deviceContext.js` projects `config_collected_at` and computes
+`configEvidence` + `collectOverstated` through the SAME `evidenceAge`/`runOverstatesEvidence`, and
+`DeviceContextHeader`'s Collected row renders the config date as VISIBLE TEXT when the run
+overstates it. ⛔ **The run figure STAYS** — it answers "when did SecVault last get anything from
+this firewall", which the collection-failure note is built on; what was missing was the second
+date. ⛔ When BOTH are stale `collectOverstated` is false, because a second warning for one fault
+sends an operator looking for a second problem.
+
 ### advisories.matchability + device_cve_assessments.log_hit tri-state (v2.98.0)
 
 **`advisories.matchability`** — `matched` | `other_product` | `unmatchable` | NULL.

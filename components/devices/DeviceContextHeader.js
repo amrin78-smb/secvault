@@ -248,7 +248,33 @@ export default function DeviceContextHeader({
 
       {c && (
         <div className="fact-strip">
-          <Freshness label="Collected" fresh={c.collected} staleAfterDays={c.staleAfterDays} />
+          {/* ⛔ "Collected" IS ALSO A RUN TIME, AND IT WAS THE LAST ONE TRAVELLING
+              ALONE. `devices.last_collected_at` is stamped when ANY of rules,
+              config or version came back — `lib/engines/collectionOutcome.js`
+              owns that predicate and counting a version-only pull is CORRECT —
+              so the stamp advances while `device_configs` gains nothing. The
+              two then part company exactly when collection is half-broken,
+              which is when somebody is reading this strip.
+
+              ⛔ Measured on production 2026-12-29: `last_collected_at`
+              2026-08-25 11:41:43 (126 days) against a newest config snapshot of
+              2026-08-07 (144 days) — the one staleness signal every surface
+              renders was 18 days NEWER than any artefact it describes, and
+              newer in the reassuring direction. The 08-25 stamp is the last
+              UNCONDITIONAL one, written nine minutes before the guard commit
+              that stopped stamping it on a failed pull.
+
+              ⛔ The run figure STAYS. It answers "when did SecVault last get
+              anything from this firewall", which the collection-failure note
+              below is built on; what was missing is the second date. */}
+          <Freshness
+            label="Collected"
+            fresh={c.collected}
+            staleAfterDays={c.staleAfterDays}
+            evidence={c.configEvidence}
+            evidenceSubject="the config"
+            overstated={c.collectOverstated}
+          />
           {/* ⛔ "Assessed" is the RUN time (versionMatcher stamps now() on every
               match, under a comment reading "STAMP THE RUN, NOT ITS OUTPUT").
               That is correct for telling a clean firewall from a never-assessed

@@ -7,6 +7,15 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.244.30': [
+    'A firewall\u2019s Overview tab showed two different compliance percentages that disagreed \u2014 measured at 78 against 87 on one device, and 70 against 68 on two others, so the gap ran in both directions. Both figures were correct answers to different questions; each now says on screen which question it answers, and neither number changed.',
+    'The rules page could report a rule as absent when it was simply on a later page. Asking for a page past the end of a long policy rendered \u201cNo rules match these filters\u201d over a firewall with 706 rules; it now shows the last page and says which page number was out of range.',
+    'Searching the rules page now finds a rule by the identifier printed on the firewall\u2019s own console and by its sequence number \u2014 the two things an operator actually reads off the device, and neither was searched before.',
+    'The rules page now says which of three things an empty list means: no ruleset has been collected from this firewall, the filters match none of its rules, or the count could not be read. One sentence used to serve all three, which is what made a present rule look missing.',
+    'A firewall\u2019s \u201clast collected\u201d time could be newer than anything it describes, because collecting only the firmware version advances it while the configuration does not. Measured on the reference fleet at 126 days against a newest configuration of 144 days. The page now shows the configuration date beside it when the two disagree.',
+    'Devices whose rule collection broke before the per-ruleset timestamp existed had no record of ever having a ruleset collected, which also prevented rule-cleanup verification from ever concluding. The timestamp is now filled in from the collected rules themselves, never from the current time.',
+  ],
+
   '2.244.29': [
     'Fixes two more internal checks that could never pass on Windows, so the full test suite now runs clean on the server platform and can be used as a release gate there.',
     'One of them verified that every VPN tunnel implementation is present, including both Fortinet transports \u2014 the half most easily forgotten \u2014 and it had never actually checked them on a Windows server.',

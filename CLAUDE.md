@@ -531,6 +531,26 @@ fabricated `unused` finding. `unused` now requires a MEASURED zero. Never coerce
 query, a renderer, or an engine; sort with `NULLS LAST`.
 
 ### Adapter contract
+
+⛔ **"DID THIS COLLECTION PRODUCE ANYTHING" HAS EXACTLY ONE DEFINITION, AND IT LIVES IN
+`lib/engines/collectionOutcome.js` (v2.244.30).** It decides three things that must never disagree:
+whether `devices.last_collected_at` is stamped, whether the `device_connectivity_history` row says
+`reachable: true` or `false`, and whether the scheduled pull logs the device at INFO or WARN.
+⛔ **IT WAS WRITTEN OUT BY HAND IN TWO FILES AND THE COMMENT SAYING OTHERWISE WAS PART OF THE BUG.**
+v2.244.26 unified the two predicates' TERMS — the worker's copy had omitted `version`, so a
+version-only success stamped `last_collected_at` and `last_connectivity_ok = true` from the adapter
+while the worker logged COLLECTED NOTHING — and then wrote *"There is now ONE"* into
+`services/engine-worker.js`. There were still two, and they still differed: `rulesCount !== null`
+in the adapter against `rulesCount != null` in the worker, **which part company on `undefined`**.
+Unifying the terms and leaving two copies kept the failure mode and only narrowed its trigger.
+⛔ **Latent — both of `collectAndStore`'s return shapes spell every key with an explicit `null` —
+and closed anyway**, because that is a property of two object literals any future early return can
+break. ⛔ **TRI-STATE: `null` means NOT MEASURED, never "collected nothing"**, so an unreadable
+result writes NEITHER column and NO history row rather than a reachability failure nobody observed.
+⛔ `rulesCount: 0` is a MEASUREMENT — which is the same reason `getRules()` must throw, below.
+⛔ A THIRD collect path must call it; `tests/collectionOutcome.test.js` fails the build on a new
+copy and asserts each caller CALLS it rather than merely importing it.
+
 - **`getRules()` must THROW on a retrieval failure — never return `[]`.** `collectAndStore` DELETEs
   a device's `firewall_rules` before reinserting; an empty array from a *failed* pull silently wipes
   the real ruleset. `[]` means "this device genuinely has no rules," nothing else.
@@ -1627,6 +1647,41 @@ the device PDF would otherwise print `overall` in different units. ⛔ It also a
 the device PAGE, which has always counted once; that was pre-existing and is closed too. ⛔ **An
 absent pair tally yields `overall: null`, never a fallback to the per-standard sum** — a fallback
 would answer silently in the other unit, which is the whole defect.
+
+### ⛔ THERE ARE **TWO** PER-DEVICE COMPLIANCE PERCENTAGES, AND THEY SIT ON ONE SCREEN (v2.244.31)
+
+v2.228.12 fixed the pair-vs-expanded unit at FLEET grain and left the same split live one grain
+down, on the tab an operator opens first. Both of these render on a firewall's Overview:
+
+| surface | figure | unit |
+|---|---|---|
+| `DeviceContextHeader` (from `lib/deviceContext.js`'s `compliance_pct`) | pass rate over every check answered on this firewall | (device, check) PAIRS, **counted once** |
+| `OverviewComplianceCard` (from `lib/engines/complianceBlend.js`) | mean of the five framework scores | **STANDARD-EXPANDED** — a check counts once per framework it is mapped to |
+
+⛔ **THE GAP GOES BOTH WAYS, WHICH IS WHY NOBODY SPOTTED A PATTERN.** Measured on `secvault_mock`
+2026-12-29: MOCK-SANGFOR-Branch-06 reads header **78** / card **87**; MOCK-CP-Perimeter-04 and
+MOCK-FP-DC-07 read header **70** / card **68**. The library is 85 checks at an expansion factor of
+**2.729** (2.642 at 74 checks) and is NON-UNIFORM — 4 checks carry 1 standard, 41 carry 2, 22 carry
+3, 10 carry 4, 8 carry 5 — so the skew cannot cancel, and it moves when CURATION changes rather
+than when the fleet does.
+
+⛔ **LABELLED, NOT UNIFIED, AND THAT IS THE USER'S CALL RATHER THAN A JUDGEMENT IN THE CODE.** The
+blended average was a deliberate product request (2026-07-21) and is not ours to delete. **The
+arithmetic is UNCHANGED** — lifted verbatim into `blendStandards`, compared by test against a copy
+of the inline function it replaced, and re-derived independently against the mock fleet (87/68/68
+before and after). What changed is that the card's label now names what the figure is an average
+OF, and `BLEND_CLAIM` states the unit as VISIBLE TEXT.
+
+⛔ **THE REFUSAL RECORDED AGAINST THIS CARD STILL STANDS: NO SECOND PERCENTAGE BESIDE THE BLENDED
+DONUT.** The device-wide figure is NOT rendered here, and a test asserts it does not appear. So
+reconciling the two on screen is deliberately not offered — `blendDisagreement()` exists, is
+tested, and has no caller for exactly that reason.
+
+⛔ **A GRADEABLE FINDING OUTSIDE ALL FIVE SCORED FRAMEWORKS ENTERS NO BUCKET AND VANISHES FROM THE
+AVERAGE.** 0 of 85 checks today — latent — and structural in the schema, since `audit_checks.standards`
+is `TEXT[] NOT NULL` (which permits `'{}'`) and `schema.sql` names `'CUSTOM'` as legitimate. It is
+now COUNTED and named; `excludedGradeable` is TRI-STATE, where `null` is "the basis could not be
+read" and prints a different sentence, and **0 prints nothing**.
 
 ### ⛔ The compliance history was written nightly and never read (v2.227.0)
 

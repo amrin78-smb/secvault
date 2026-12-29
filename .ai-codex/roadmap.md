@@ -2927,3 +2927,50 @@ the discovery surface in hand rather than ahead of it.
 unattributed events, stored and counted, with the engine name in `hostname`. That is this product's
 own rule — an unmatched sender is still evidence — and it is strictly better than a plausible wrong
 firewall on a security finding.
+
+---
+
+### 92 — ⛔ **PRIORITY 3 OF THE STALE-DATA REPORT: TWO COMPLIANCE PERCENTAGES, A RUN STAMP READ AS EVIDENCE, AND A RULE REPORTED MISSING THAT WAS ON PAGE 2**
+
+**Status: CLOSED in v2.244.30-.31.** Items 9, 10 and 12 of the 16-item defect report. Item 11 was
+closed in Priority 2 (v2.244.26) once its real cause turned out to be the manual collect path
+recording no observation at all, so a "Recovering" state would have had nothing to recover from.
+
+⛔ **ITEM 9 — THE GAP GOES BOTH WAYS, WHICH IS WHY A READER CANNOT LEARN IT.** Measured on
+`secvault_mock` 2026-12-29: MOCK-SANGFOR-Branch-06 reads header **78** / card **87**, while
+MOCK-CP-Perimeter-04 and MOCK-FP-DC-07 read header **70** / card **68**. The header counts (device,
+check) PAIRS once (v2.228.12's corrected unit); the card means five STANDARD-EXPANDED rates. The
+library is 85 checks at an expansion factor of **2.729** (2.642 at 74), non-uniform — 4 checks carry
+1 standard, 8 carry 5 — so the skew does not cancel and moves when CURATION changes rather than
+when the fleet does. **Labelled, not unified, which is the user's decision**: the blend was a
+deliberate product request (2026-07-21). The arithmetic is unchanged and was re-derived
+independently against the mock fleet (87/68/68 before and after). Findings outside all five scored
+frameworks are now COUNTED (0 of 85 today, structural in the schema).
+
+⛔ **ITEM 10 HAD THREE PARTS AND ONE OF THEM WAS A FIX THAT DECLARED ITSELF COMPLETE.** 10c:
+v2.244.26 unified the two `collectedSomething` predicates' TERMS and wrote *"There is now ONE"*
+while leaving **two copies that differed on `undefined`** (`!==` in the adapter, `!=` in the
+worker). Latent — both return shapes spell every key with an explicit `null` — and closed anyway,
+because that is a property of two object literals. 10a: `last_rules_collected_at` shipped
+2026-09-09 **with no backfill**, and being stamped only by a successful pull is both the point of
+the column and the trap — a firewall whose rule collection is already broken never gets that pull,
+so the NULL is permanent and rule-cleanup verification can never conclude. 10b:
+`devices.last_collected_at` is a RUN stamp advanced by a version-only pull, measured on production
+at **126 days against a newest config of 144 days** — the staleness signal every surface renders
+was 18 days newer than anything it described, in the reassuring direction.
+
+⛔ **ITEM 12 WAS NOT A COLLECTION GAP AT ALL.** The rule an operator could not find sits at
+`sequence_number 55` with `PAGE_SIZE = 50`. Two real defects behind the symptom: the page
+hand-rolled its pagination instead of using `lib/pagination.js`'s `pageWindow`, so **`?page=60` on
+a 706-rule policy rendered "No rules match these filters"** — the `indicatorWindow.js` defect,
+unfixed here because this was the one paginated view that never adopted the shared helper; and
+`buildFilters` searched name/addresses/services but **not `sequence_number` and not
+`rule_id_vendor`**, so searching for the rule you read off the firewall returned nothing.
+
+⛔ **WHAT TO WATCH.** `blendDisagreement` is exported, tested and has **no caller** — the header
+side was deliberately not wired, because a second percentage beside the blended donut is what
+CLAUDE.md forbids. It is dead code rather than a false verdict, but it is the
+guard-that-cannot-fire shape and should either gain a caller or be removed. And
+`blend.excludedGradeable === null` is unreachable from `OverviewComplianceCard` today, because
+`getFindings` has no `try/catch` and a failed read throws before the blend is reached; the engine's
+null arm is behaviourally tested, the component's branch is defensive for a future caller.

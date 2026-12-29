@@ -1079,6 +1079,15 @@ const REGISTRY = [
 
   // ── rule hygiene / traffic correlation ──────────────────────────────────
   { mod: 'lib/engines/ruleHitCorrelation.js', fn: 'getDeviceLogCoverage', args: (c) => [1, c.now], spec: {} },
+  // ⛔ READ ON SIX ROUTES AND NOT REGISTERED HERE UNTIL v2.244.31, so its
+  // eleven lateral joins were never executed by this sweep. It is also the one
+  // read that NEVER THROWS — it returns null on failure by design, because it
+  // is chrome on somebody else's page — which means a broken projection here is
+  // INVISIBLE everywhere: the header silently vanishes and every page still
+  // renders. `nullable` would make this entry a guard that cannot fire, so the
+  // spec demands the real object and a null is a FAILURE.
+  { mod: 'lib/deviceContext.js', fn: 'loadDeviceContext', args: (c) => [c.deviceId], needsDevice: true,
+    spec: { object: ['id', 'name', 'collected', 'assessed', 'configEvidence', 'collectOverstated', 'posture', 'gaps'] } },
   { mod: 'lib/engines/ruleHitCorrelation.js', fn: 'getLoggedRuleHits', args: (c) => [c.deviceId, 1, c.now], needsDevice: true, spec: {} },
   { mod: 'lib/engines/ruleChangeRequests.js', fn: 'getCleanupCandidates', args: (c) => [c.deviceId], needsDevice: true, spec: { object: ['eligible', 'withheld'] } },
   { mod: 'lib/engines/ruleChangeRequests.js', fn: 'listRequests', args: (c) => [c.deviceId], needsDevice: true, spec: RAW },

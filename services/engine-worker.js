@@ -68,6 +68,10 @@ const { pool } = require('../lib/db');
 const { runFullSync } = require('../lib/feeds');
 const { runMatchForAllDevices } = require('../lib/engines/versionMatcher');
 const { collectAndStore, getAdapter, SUPPORTED_VENDORS } = require('../lib/adapters');
+// ⛔ THE ONE DEFINITION of "did this collection produce anything", shared with
+// lib/adapters/index.js so the stamp it writes and the level logged here cannot
+// disagree. This file used to carry its own copy — see the note at the call site.
+const { collectedSomething } = require('../lib/engines/collectionOutcome');
 const { computeAndStoreDashboardSnapshot } = require('../lib/engines/dashboardSnapshot');
 const {
   storeVpnSessions,
@@ -646,13 +650,29 @@ async function runRuleVersionPullJob() {
           //     `reachable = false` — one pull, two contradictory signals, from
           //     two definitions of one word. There is now ONE.
           //
+          //     two definitions of one word.
+          //
+          // ⛔ AND v2.244.26 SAID "There is now ONE" WHILE WRITING A SECOND COPY.
+          // It unified the two predicates' TERMS and left both spellings in
+          // place — `!==` in the adapter, `!=` here — which part company on
+          // `undefined`: an absent key read as COLLECTED SOMETHING there and
+          // COLLECTED NOTHING here. The shared definition now lives in
+          // lib/engines/collectionOutcome.js and neither file re-derives it;
+          // tests/collectionOutcome.test.js fails the build on a third copy.
+          //
           // ⛔ Keep reading the adapter's own flags for the LOG LEVEL, not a
           // re-derivation: this must stay in step with what was recorded.
-          const collectedSomething =
-            collectResult.rulesCount != null
-            || collectResult.configCollected === true
-            || collectResult.version != null;
-          const level = collectedSomething ? 'info' : 'warn';
+          //
+          // ⛔ `null` IS NOT `warn`. An outcome nobody could determine is not a
+          // failed collection, and logging it as one sends somebody to
+          // investigate a firewall that may be fine. It gets its own level and
+          // its own word.
+          const outcome = collectedSomething(collectResult);
+          const level = outcome === true ? 'info' : outcome === false ? 'warn' : 'error';
+          const outcomeWord =
+            outcome === true ? 'collected OK'
+              : outcome === false ? 'COLLECTED NOTHING'
+                : 'COLLECTION OUTCOME UNKNOWN (result shape unreadable)';
           // Rule-cleanup verification summary, when it ran (it only runs after
           // a SUCCESSFUL rules pull — see collectAndStore). Logged separately
           // from the counts above because the operator-visible claim here is
@@ -665,7 +685,7 @@ async function runRuleVersionPullJob() {
             ? `, ruleCleanup: checked ${rcv.checked} (removed ${rcv.removed}, stillPresent ${rcv.stillPresent}, unverifiable ${rcv.unverifiable})`
             : '';
           logger[level](
-            `Job [rule-version-pull] device ${device.id} (${device.name || 'unnamed'}) ${collectedSomething ? 'collected OK' : 'COLLECTED NOTHING'} — ` +
+            `Job [rule-version-pull] device ${device.id} (${device.name || 'unnamed'}) ${outcomeWord} — ` +
               `rules: ${collectResult.rulesCount ?? 'n/a'}, findings: ${collectResult.analysisFindings ?? 'n/a'}, ` +
               `configChanged: ${collectResult.configChanged}` +
               rcvSummary +

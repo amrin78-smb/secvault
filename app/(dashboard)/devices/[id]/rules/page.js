@@ -8,26 +8,23 @@ import { loadDeviceContext } from '../../../../../lib/deviceContext';
 import { visibleDeviceNav } from '../../../../../lib/deviceNav';
 import PageHeader from '../../../../../components/ui/PageHeader';
 import RuleUsageCell, { USAGE_CLAIM } from '../../../../../components/analysis/UsageGrade';
+// ⛔ THE SHARED PAGINATION, AND THIS WAS THE ONE VIEW THAT NEVER ADOPTED IT.
+// `pageWindow()` has clamped a past-the-end page for /changes, /alerts and /vpn
+// since it was written; this page hand-rolled `offset = (page - 1) * PAGE_SIZE`
+// with no clamp, so `?page=60` on a 706-rule device returned zero rows and
+// rendered an empty panel reading "No rules match these filters." over a full
+// policy. See lib/engines/rulePolicyQuery.js for the whole story.
+import { pageWindow } from '../../../../../lib/pagination';
+import {
+  RULE_PAGE_SIZE,
+  EMPTY_STATES,
+  buildFilters,
+  resolveSort,
+  emptyReason,
+  describeClampedPage,
+} from '../../../../../lib/engines/rulePolicyQuery';
 
 export const dynamic = 'force-dynamic';
-
-const PAGE_SIZE = 50;
-
-const SORT_OPTIONS = {
-  sequence: 'sequence_number ASC NULLS LAST',
-  // NULLS LAST is required, not cosmetic: Postgres sorts NULLs FIRST in a
-  // DESC ordering, so without it every UNMEASURED rule would head the
-  // "most hits" list ahead of the genuinely busiest rules.
-  //
-  // ⛔ THIS SORTS THE DEVICE'S OWN COUNTER, NOT THE DISPLAYED FIGURE. The Usage
-  // column below can also answer from the firewall's logs, and that answer
-  // lives in syslog_rollup_hourly — it cannot be reached from this ORDER BY at
-  // all. So a log-answered rule still sorts as a NULL, i.e. last. Stated in the
-  // option label rather than left for someone to discover: a sort that quietly
-  // means something narrower than the column it names is the same class of
-  // mistake as a number whose window is smaller than its sentence claims.
-  hits: 'hit_count DESC NULLS LAST',
-};
 
 function actionBorderColor(action) {
   if (action === 'allow') return 'var(--green)';
@@ -40,87 +37,55 @@ function joinArray(value) {
   return value.join(', ');
 }
 
-// Builds a parameterized WHERE clause + params array — never interpolates raw query
-// param values into SQL, only bound parameters.
-//
-// ⛔ Extended 2026-07-19: `action` now accepts a comma-separated list (e.g.
-// `action=deny,drop,reject`), matched via `= ANY($N::text[])` instead of
-// plain `=` — added so the Rule hygiene Summary tab's "Denied Rules"
-// StatCard (which counts action IN ('deny','drop','reject','block'), see
-// getRuleStats() in devices/[id]/analysis/page.js) can link to a filtered
-// view that actually matches what it counted, rather than only the single
-// literal 'deny' action. A bare single value (no comma) still works exactly
-// as before — ANY() over a 1-element array is equivalent to `=`. Also added
-// `nat=true`, for the new "NAT Enabled" stat/chart bar.
-function buildFilters(deviceId, searchParams) {
-  const conditions = ['device_id = $1'];
-  const params = [deviceId];
-
-  const action = searchParams?.action;
-  if (action) {
-    const actions = action.split(',').map((a) => a.trim()).filter(Boolean);
-    if (actions.length > 0) {
-      params.push(actions);
-      conditions.push(`action = ANY($${params.length}::text[])`);
-    }
-  }
-
-  const enabled = searchParams?.enabled;
-  if (enabled === 'true' || enabled === 'false') {
-    params.push(enabled === 'true');
-    conditions.push(`enabled = $${params.length}`);
-  }
-
-  const nat = searchParams?.nat;
-  if (nat === 'true' || nat === 'false') {
-    params.push(nat === 'true');
-    conditions.push(`nat_enabled = $${params.length}`);
-  }
-
-  const zone = searchParams?.zone;
-  if (zone) {
-    params.push(JSON.stringify([zone]));
-    const idx = params.length;
-    conditions.push(`(src_zones @> $${idx}::jsonb OR dst_zones @> $${idx}::jsonb)`);
-  }
-
-  const search = searchParams?.search;
-  if (search) {
-    params.push(`%${search}%`);
-    const idx = params.length;
-    conditions.push(
-      `(rule_name ILIKE $${idx} OR src_addresses::text ILIKE $${idx} OR dst_addresses::text ILIKE $${idx} OR services::text ILIKE $${idx})`
-    );
-  }
-
-  return { where: `WHERE ${conditions.join(' AND ')}`, params };
-}
-
 async function getDevice(dbPool, id) {
   const result = await dbPool.query('SELECT id, name FROM devices WHERE id = $1', [id]);
   return result.rows[0] || null;
 }
 
+// ⛔ COUNT FIRST, THEN CLAMP, THEN FETCH — AND THAT ORDER IS THE FIX.
+// This used to issue the rows and the count as one `Promise.all`, which is one
+// round trip fewer and CANNOT clamp: the offset has to be computed before the
+// rows query is sent, and the clamp needs the total. So the two are now
+// sequential, deliberately. The count is a single indexed aggregate over one
+// device's rules (706 on the busiest firewall in the reference fleet), which is
+// a cheap price for not rendering an empty policy over a full one.
+//
+// ⛔ THE UNFILTERED TOTAL IS READ AS WELL, and it is what separates the two
+// empty states. Without it "this firewall has no ruleset collected" and "your
+// filters match none of its rules" are indistinguishable — which is exactly the
+// conflation an operator reported as a missing rule.
 async function getRules(dbPool, deviceId, searchParams) {
   const { where, params } = buildFilters(deviceId, searchParams);
-  const sortKey = SORT_OPTIONS[searchParams?.sort] ? searchParams.sort : 'sequence';
-  const orderBy = SORT_OPTIONS[sortKey];
+  const { sortKey, orderBy } = resolveSort(searchParams);
 
-  const page = Math.max(1, parseInt(searchParams?.page || '1', 10) || 1);
-  const offset = (page - 1) * PAGE_SIZE;
+  const [filteredRes, totalRes] = await Promise.all([
+    dbPool.query(`SELECT COUNT(*)::int AS total FROM firewall_rules ${where}`, params),
+    dbPool.query('SELECT COUNT(*)::int AS total FROM firewall_rules WHERE device_id = $1', [deviceId]),
+  ]);
+  // ⛔ `?? null`, NEVER `?? 0`. A count the driver did not return is NOT a
+  // measured zero, and `emptyReason` refuses to claim a collection gap from it.
+  const filtered = filteredRes.rows[0]?.total ?? null;
+  const deviceTotal = totalRes.rows[0]?.total ?? null;
+
+  const requestedPage = Math.max(1, parseInt(searchParams?.page || '1', 10) || 1);
+  const win = pageWindow(requestedPage, RULE_PAGE_SIZE, filtered ?? 0);
 
   const limitIdx = params.length + 1;
   const offsetIdx = params.length + 2;
+  const rowsResult = await dbPool.query(
+    `SELECT * FROM firewall_rules ${where} ORDER BY ${orderBy} LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+    [...params, win.limit, win.offset]
+  );
 
-  const [rowsResult, countResult] = await Promise.all([
-    dbPool.query(
-      `SELECT * FROM firewall_rules ${where} ORDER BY ${orderBy} LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
-      [...params, PAGE_SIZE, offset]
-    ),
-    dbPool.query(`SELECT COUNT(*)::int AS total FROM firewall_rules ${where}`, params),
-  ]);
-
-  return { rows: rowsResult.rows, total: countResult.rows[0]?.total ?? 0, page, sortKey };
+  return {
+    rows: rowsResult.rows,
+    total: filtered,
+    deviceTotal,
+    page: win.page,
+    requestedPage,
+    totalPages: win.totalPages,
+    sortKey,
+  };
 }
 
 function buildQueryString(searchParams, overrides) {
@@ -148,8 +113,18 @@ export default async function DeviceRulesPage({ params, searchParams }) {
     );
   }
 
-  const { rows, total, page, sortKey } = await getRules(pool, device.id, searchParams || {});
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const { rows, total, deviceTotal, page, requestedPage, totalPages, sortKey } =
+    await getRules(pool, device.id, searchParams || {});
+
+  // ⛔ WHY IS THIS EMPTY? Four answers, worded apart, because they send an
+  // operator to four different places. One sentence used to serve the first two
+  // and that conflation IS the reported symptom.
+  const emptyKey = rows.length === 0
+    ? (emptyReason({ total: deviceTotal, filtered: total, page, totalPages }) || 'unknown')
+    : null;
+  const emptyState = emptyKey ? EMPTY_STATES[emptyKey] : null;
+  // ⛔ NAMES BOTH PAGE NUMBERS, and says nothing when no clamp happened.
+  const clampNote = describeClampedPage({ requestedPage, shownPage: page });
 
   // ⛔ THE HIT COUNTER IS NOT THE ONLY SOURCE, AND THIS COLUMN USED TO PRETEND
   // IT WAS. `hit_count` is NULL for every vendor/transport that cannot report
@@ -226,7 +201,11 @@ export default async function DeviceRulesPage({ params, searchParams }) {
 
       <form method="GET" className="filter-row" style={{ alignItems: 'flex-end' }}>
         <div className="form-field">
-          <label htmlFor="search">Search (name / IP / port)</label>
+          {/* ⛔ THE LABEL NAMES WHAT IS ACTUALLY SEARCHED. It advertised three
+              fields and omitted the two an operator reads off the device — the
+              vendor rule id and the sequence number — so somebody searching for
+              a rule they could see got "no match" and concluded it was absent. */}
+          <label htmlFor="search">Search (name / rule id / #seq / address / service / comment)</label>
           <input id="search" type="text" name="search" defaultValue={searchParams?.search || ''} className="input" />
         </div>
         <div className="form-field">
@@ -272,8 +251,18 @@ export default async function DeviceRulesPage({ params, searchParams }) {
         </button>
       </form>
 
-      {rows.length === 0 ? (
-        <EmptyState message="No rules match these filters." />
+      {/* ⛔ THE CLAMP IS STATED, NOT SILENT. A page number silently corrected is
+          indistinguishable from the list having changed under the reader. The
+          sentence is about the PAGE NUMBER only and may not imply anything was
+          removed from the firewall — same contract as indicatorWindow's. */}
+      {clampNote && (
+        <p style={{ margin: 0, fontSize: 'var(--text-sm)', color: 'var(--tint-warn-fg)' }}>
+          {clampNote}
+        </p>
+      )}
+
+      {emptyState ? (
+        <EmptyState title={emptyState.title} message={emptyState.message} />
       ) : (
         <Table>
           <colgroup>

@@ -6,6 +6,7 @@ import StandardDonut from '../compliance/StandardDonut';
 import { standardNullReason } from '../../lib/complianceDonutReason';
 import { STANDARDS, STANDARD_META, DeviceCoverageStrip } from '../compliance/ComplianceMatrix';
 import { buildDeviceCoverage } from '../../lib/engines/complianceCoverage';
+import { blendStandards, BLEND_CLAIM } from '../../lib/engines/complianceBlend';
 import { vendorLabel } from './vendorMeta';
 
 // Overview-tab card: a CONDENSED version of the already-built per-device
@@ -31,32 +32,37 @@ import { vendorLabel } from './vendorMeta';
 // compliance score" — that concept didn't exist anywhere else in this app
 // (only independent per-standard scores). A real, user-decided product
 // change now adds one below: a simple, unweighted average of whichever
-// standards currently have a real (non-null) scorePct, computed by
-// computeOverallScore(). This was a deliberate decision made BY the user
-// (not invented here) — see that function's own comment for the exact rule.
+// standards currently have a real (non-null) scorePct. This was a deliberate
+// decision made BY the user (not invented here).
+//
+// ⛔ AND IT PUT A SECOND COMPLIANCE PERCENTAGE ON ONE SCREEN, DISAGREEING WITH
+// THE FIRST. The device context header directly above this card renders
+// lib/deviceContext.js's `compliance_pct` — one increment per (device, check)
+// PAIR, counted once, which is v2.228.12's corrected unit. This card renders
+// the MEAN of five per-standard scores, each computed over STANDARD-EXPANDED
+// counts. Measured on secvault_mock 2026-12-29: MOCK-SANGFOR-Branch-06 reads
+// header 78 / card 87, while MOCK-CP-Perimeter-04 and MOCK-FP-DC-07 read
+// header 70 / card 68 — THE GAP GOES BOTH WAYS, so it is not an offset a
+// reader could learn once and apply.
+//
+// ⛔ THE FIX IS A LABEL, NOT A UNIFICATION, AND THAT IS THE USER'S DECISION
+// RATHER THAN A JUDGEMENT MADE HERE. Both figures are correct answers to
+// different questions, so neither is presented as the better one — a reader
+// told one number is the "real" score stops trusting the other. The
+// arithmetic is UNCHANGED and lifted verbatim into
+// lib/engines/complianceBlend.js's `blendStandards`, which
+// tests/complianceBlend.test.js compares DIRECTLY against the inline function
+// it replaced rather than against hand-written numbers.
+//
+// ⛔ `BLEND_CLAIM` IS RENDERED AS VISIBLE TEXT, never only in a `title=` and
+// never inside a `<details>`. A percentage with no unit beside it is a figure
+// a reader reconciles against the nearest other percentage, and on this screen
+// that reconciliation is wrong. v2.244.0's lesson cuts the other way too, so
+// it is ONE sentence pair, not a paragraph of hedging.
 
 function scorePctFromCounts(counts) {
   const measurable = counts.pass + counts.fail + counts.warning;
   return measurable > 0 ? Math.round((counts.pass / measurable) * 100) : null;
-}
-
-// User-decided aggregation (2026-07-21): a simple, unweighted average across
-// whichever standards currently have a real (non-null) scorePct. A standard
-// that's null (never audited against, or nothing measurable — see
-// scorePctFromCounts() above) is EXCLUDED from the average entirely, never
-// treated as 0 and never blocking the average for the others. If every
-// standard is null, the overall score is null too ("—", not a fabricated
-// number) — reuses the same neverAudited signal the rest of this card
-// already computes, rather than re-deriving it here.
-function computeOverallScore(standards) {
-  const scores = STANDARDS.map((s) => standards[s.key].scorePct).filter(
-    (pct) => pct !== null && pct !== undefined
-  );
-  if (scores.length === 0) return null;
-  return {
-    scorePct: Math.round(scores.reduce((sum, pct) => sum + pct, 0) / scores.length),
-    auditedCount: scores.length,
-  };
 }
 
 async function getFindings(dbPool, deviceId) {
@@ -189,7 +195,14 @@ export default async function OverviewComplianceCard({ deviceId }) {
   const standards = aggregateStandards(findings);
 
   const neverAudited = STANDARDS.every((s) => standards[s.key].total === 0);
-  const overall = neverAudited ? null : computeOverallScore(standards);
+  // ⛔ `findings` is handed in ONLY so the blend can COUNT what it leaves out —
+  // a gradeable finding whose check maps to none of the five scored frameworks
+  // enters no bucket and vanishes from this average. Latent today (0 of 85
+  // checks on secvault_mock) and structural in the schema: `standards` is
+  // TEXT[] NOT NULL, which permits '{}', and schema.sql names 'CUSTOM' as a
+  // legitimate value outside the five. It never changes the score.
+  const blend = blendStandards(standards, STANDARDS, { findings });
+  const overall = neverAudited ? null : blend;
   const zoneCheck = findings.find((f) => f.checkSlug === ZONE_DEPENDENT_CHECK_SLUG);
   const zoneCheckIsNa = Boolean(zoneCheck) && zoneCheck.status === 'na';
 
@@ -271,19 +284,57 @@ export default async function OverviewComplianceCard({ deviceId }) {
                 size={96}
                 reason={
                   neverAudited
-                    ? 'Not measured: no compliance standard has been audited on this firewall yet.'
-                    : 'Not measured: every audited standard resolved N/A — questions SecVault could not ask of this firewall, excluded from the score.'
+                    ? 'Not measured: no compliance framework has been audited on this firewall yet.'
+                    : 'Not measured: every audited framework resolved N/A — questions SecVault could not ask of this firewall, excluded from the score.'
                 }
               />
               <div>
+                {/* ⛔ THE LABEL NAMES WHAT THIS IS AN AVERAGE OF. It read
+                    "Compliance Score" — which on a screen that also carries the
+                    header's per-check figure reads as THE compliance figure for
+                    this firewall, and is the half of the defect a reader
+                    actually meets. */}
                 <div style={{ fontSize: 'var(--text-base)', fontWeight: 700, color: 'var(--text-primary)' }}>
-                  Compliance Score
+                  Average of framework scores
                 </div>
                 <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 2 }}>
-                  {overall
-                    ? `Average of ${overall.auditedCount} audited standard${overall.auditedCount === 1 ? '' : 's'}`
-                    : 'No standard currently has a measurable score'}
+                  {overall && overall.scorePct !== null
+                    ? `Mean of ${overall.auditedCount} audited framework${overall.auditedCount === 1 ? '' : 's'}`
+                    : 'No framework currently has a measurable score'}
                 </div>
+                {/* ⛔ VISIBLE TEXT, never a `title=` and never behind a
+                    `<details>`: the unit is the point, and a caveat behind a
+                    hover is one keyboard and touch never reach. */}
+                <div
+                  style={{
+                    fontSize: 'var(--text-2xs)',
+                    color: 'var(--text-muted)',
+                    marginTop: 'var(--s2)',
+                    lineHeight: 1.5,
+                    maxWidth: '52ch',
+                  }}
+                >
+                  {BLEND_CLAIM}
+                </div>
+                {/* ⛔ A POSITIVE EXCLUSION COUNT IS NAMED AND COUNTED; a null
+                    says the basis could not be read. 0 prints NOTHING — "none
+                    were excluded" is not news and would be one more line on a
+                    page v2.244.0 records as already too long. ⛔ 0 and null are
+                    never rendered the same way: one is a measurement. */}
+                {typeof blend.excludedGradeable === 'number' && blend.excludedGradeable > 0 && (
+                  <div style={{ fontSize: 'var(--text-2xs)', color: 'var(--tint-warn-fg)', marginTop: 4, maxWidth: '52ch' }}>
+                    {`⚠ ${blend.excludedGradeable} answered check${blend.excludedGradeable === 1 ? '' : 's'} `}
+                    {`map${blend.excludedGradeable === 1 ? 's' : ''} to no scored framework, so `}
+                    {blend.excludedGradeable === 1 ? 'it is' : 'they are'}
+                    {' absent from this average and from every ring below.'}
+                  </div>
+                )}
+                {blend.excludedGradeable === null && (
+                  <div style={{ fontSize: 'var(--text-2xs)', color: 'var(--unmeasured)', marginTop: 4, maxWidth: '52ch' }}>
+                    Whether any answered check falls outside these five frameworks could not be read, so this
+                    average may rest on fewer checks than were answered.
+                  </div>
+                )}
               </div>
             </div>
 
