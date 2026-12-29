@@ -210,6 +210,20 @@ printed inside it, and nothing was scheduled to go back.
   shipped, which is the same drift three times over in one paragraph. Its tracking table
   carries each item's state and the SQL to re-measure; `.ai-codex/roadmap.md` is the living plan
 
+- `.ai-codex/priority4-proposal.md` — ⛔ **PROPOSAL ONLY (not built).** Items 13-16 of the
+  2026-12-29 stale-data report, whose own instruction was "do not build Priority 4 until I approve
+  its design". Four unrelated features: config-change attribution from FortiGate/PAN-OS syslog, a
+  durable key-event record outliving the 8-day search cap, a warning when the collection account
+  holds write access, and answer-first prose on the device pages. ⛔ **Every figure in it is
+  measured and dated, and three of them corrected a premise** — including my own first reading of
+  the FortiOS numbers, and a Palo Alto admin count I measured as zero because I looked under
+  Fortinet's key. ⛔ **The two findings worth reading before anything else: PAN-OS forwards NO
+  config or audit log at all today** (so item 13's Palo Alto half delivers nothing until that is
+  changed on the firewalls, which is a customer configuration question and not a parser one), and
+  **`MAX_WINDOW_DAYS = 8` is a deliberate SCAN-COST cap whose own comment says to raise it only
+  with a measurement** — so item 14 is a narrow table, not a bigger number. ⛔ When any item ships,
+  correct that file's status line, the item's own section AND this entry in the SAME commit; the
+  entries above record what the alternative costs, seven times over.
 - `.ai-codex/indicator-watchlist-proposal.md` — ⛔ **PHASES 1, 2 AND 3 ARE BUILT — 1 AND 2 VERIFIED
   ON PRODUCTION (v2.238.0, v2.239.1), 3 DEPLOYED AND EXERCISED AGAINST PRODUCTION DATA (v2.241.0),
   AND THAT EXERCISE FAILED IT IN TWO WAYS, BOTH FIXED IN v2.242.0 (see the block at the end of this
