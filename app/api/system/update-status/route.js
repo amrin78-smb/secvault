@@ -7,6 +7,10 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.244.28': [
+    'Fixes an internal consistency check that could never pass on Windows, which meant the full test suite could not be used as a release gate on the server platform itself. It compared file paths written one way against paths the operating system reports another way.',
+  ],
+
   '2.244.27': [
     'When a collection fails, SecVault can now say what is refusing it \u2014 from firewall logs it already holds, with no new collection and no raw log search. On the reference fleet this separates the two blocked firewalls from the rest cleanly: 97% of the traffic SecVault sent them was denied, against 0% everywhere else.',
     'A long collection failure can now raise an outbound alert, and escalates after a week and after a month. Previously it could not reach any channel at all, at any duration \u2014 not because none was configured, but because the only route available filtered it out by design.',

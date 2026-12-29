@@ -67,6 +67,20 @@ const { assertScanFloor } = require('./scanFloor');
 
 const REPO = path.join(__dirname, '..');
 
+// ⛔ FORWARD SLASHES, ALWAYS. `path.relative` returns BACKSLASHES on Windows,
+// while every key in UPSERT_UNREACHABLE (and every file name this guard reports)
+// is written with forward slashes — so on Windows no exemption ever matched and
+// this guard reported all four named files as unchecked. Measured on the staging
+// server 2026-12-29: `npm test` there was 10594 pass / 4 fail, every failure this
+// one cause, while Linux was 10596 / 0. ⛔ THAT MEANS IT HAD NEVER PASSED ON
+// WINDOWS — the authoritative platform for the PowerShell gate — so the full
+// suite could not be used as a deploy gate there at all. Same family as
+// `tests/psScripts.js`'s readPs() normalising CRLF→LF, and for the same reason:
+// a guard that compares against a string nobody writes reports clean or reports
+// noise, never the truth.
+const relPath = (file) => path.relative(REPO, file).split(path.sep).join('/');
+
+
 // ── schema.sql -> table -> Set(column) ────────────────────────────────────
 // The closing paren is `\n)` followed by anything up to the semicolon, NOT
 // `\n);` — syslog_events ends `) PARTITION BY RANGE (received_at);` and the
@@ -315,7 +329,7 @@ function scanRepo() {
   const checked = [];                      // {file, lit}
   const skipped = [];                      // {file, reason, detail, lit}
   for (const file of walk(REPO)) {
-    const rel = path.relative(REPO, file);
+    const rel = relPath(file);
     const src = fs.readFileSync(file, 'utf8');
     for (const lit of src.match(/`[^`]*`/g) || []) {
       if (!/\b(SELECT|INSERT INTO|UPDATE|DELETE FROM)\b/.test(lit)) continue;
@@ -478,7 +492,7 @@ test('⛔ every ON CONFLICT ... DO UPDATE SET in the repo is checked, or named',
   const carry = new Set();
   const reached = new Set();
   for (const file of walk(REPO)) {
-    const rel = path.relative(REPO, file);
+    const rel = relPath(file);
     const src = fs.readFileSync(file, 'utf8');
     for (const lit of src.match(/`[^`]*`/g) || []) if (UPSERT_RE.test(lit)) carry.add(rel);
   }
