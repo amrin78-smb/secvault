@@ -1172,6 +1172,13 @@ const REGISTRY = [
   // two expensive sources stay on their cheap path. gatherWorkQueue isolates
   // each source, so harvestSwallowedErrors is what actually reads the verdict.
   { mod: 'lib/engines/workQueueData.js', fn: 'gatherWorkQueue', args: () => [], spec: { object: ['items', 'sources'] } },
+  // ⛔ v2.244.27. Registered because tests/dbcheckCoverage's guard failed the
+  // build without it: an engine data layer absent from this registry has its SQL
+  // exercised against NOTHING, which is how a column name that does not exist
+  // ships. The 7-day default matters here — the candidate sweep is the one read
+  // that scales with the window over a 6.27M-row, 1,988 MB table indexed on
+  // bucket_hour alone.
+  { mod: 'lib/engines/collectionBlockEvidenceData.js', fn: 'gatherCollectionBlockEvidence', args: () => [{ days: 7 }], spec: { object: ['ok', 'verdicts', 'summary', 'errors'] } },
 
   // ── Indicator watchlist, Phase 3 (v2.241.0) ─────────────────────────
   //

@@ -7,6 +7,13 @@ export const dynamic = 'force-dynamic';
 // release notes live here only. Pattern copied from netvault's equivalent
 // route (see lib/updateCheck.js header comment).
 const releaseNotes = {
+  '2.244.27': [
+    'When a collection fails, SecVault can now say what is refusing it \u2014 from firewall logs it already holds, with no new collection and no raw log search. On the reference fleet this separates the two blocked firewalls from the rest cleanly: 97% of the traffic SecVault sent them was denied, against 0% everywhere else.',
+    'A long collection failure can now raise an outbound alert, and escalates after a week and after a month. Previously it could not reach any channel at all, at any duration \u2014 not because none was configured, but because the only route available filtered it out by design.',
+    'Absence of denied traffic is never reported as a clear path. A firewall that sends no syslog, one whose logs never reached the rollups, and one whose outage is older than the retention window all produce the same zero, and that is said plainly rather than read as an all-clear.',
+    'Discovery of which address is doing the talking is evidence-based rather than assumed, and it is scoped to private address space \u2014 without that, internet scanners outranked the real management station on every measure the detector sorts by.',
+  ],
+
   '2.244.26': [
     'SecVault now records WHY a collection failed, not just that it did. An SSH failure is classified \u2014 connection refused, host unreachable, handshake failure, rejected credential, command failure \u2014 instead of every cause arriving as the same "timed out" sentence. On the reference fleet, 33,801 recorded failures carried just three distinct messages between them.',
     'Where the cause genuinely cannot be determined, it says so rather than guessing. A timeout before SSH is ready covers the connect, the banner and the login as one window, so whether the firewall answered at all is unknowable from it \u2014 and that is now reported as unknown, with a note that a timeout rather than a refusal usually means traffic is being dropped rather than rejected.',

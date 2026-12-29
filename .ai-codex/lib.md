@@ -5550,3 +5550,130 @@ staleness verdict believed the cadence was 30 days — putting STALE at 210 days
 144-day outage would have graded merely `ageing`. This can only TIGHTEN a verdict: the real
 cadence is already capped at 24 by the scheduler. Measured on production: 23.14h average
 collect gap over 14 days (max 24.19), so nothing in the field changes today.
+
+---
+
+## `lib/engines/collectionBlockEvidence.js` + `collectionBlockEvidenceData.js` (NEW)
+
+**What is blocking a failing collection, answered from evidence SecVault already holds.** Pure
+engine + pool-taking reads, the same split segmentation and the application view use. Nothing is
+wired to a surface yet — deliberate.
+
+⛔ **MEASURED ON PRODUCTION 2026-12-29, 7-day window, through the real engine against the readonly
+role: 17 firewalls → 2 `corroborated`, 1 `source_only`, 12 `no_denies_observed`, 2
+`not_answerable` (one per reason), 0 `unreadable`, in 3.4s.** TSR_EKC 4,349 of 4,466 events (97.4%,
+Wilson lower bound 0.969) from `192.168.7.69` denied, with 166 of 168 hours of denies to its own
+`10.248.68.254:22`; TSR-TL the same at 165 hours. Neither has ever been collected from.
+
+### The two halves, and why neither alone is proof
+- **SOURCE** (`syslog_talker_hourly`): a management-shaped address was denied on this firewall.
+  ⛔ `denied_count` counts denies from that source to **ANY destination** on that device, so it says
+  WHO and nothing about WHAT was refused. Strong evidence, never a single-row proof — stated in
+  `BLOCK_CLAIM`, which a test pins.
+- **DESTINATION** (`syslog_blocked_dst_hourly`): denies to that firewall's own
+  `(mgmt_ip, mgmt_port)`. Says WHAT (the management plane) and nothing about WHO.
+- Agreement is reported as `confidence`: `corroborated` / `source_only` / `destination_only` /
+  `none`. ⛔ **Vietnam-YCC is why that distinction is load-bearing**: 66% denied from a *different*
+  private broad talker (`192.168.6.111`) and **zero** at its management address — a real finding
+  about something, and not evidence that collection is blocked. Collapsing the two
+  (`sourceDenied || destDenied → CORROBORATED`) is a verified-red mutation.
+
+### ⛔ ABSENCE OF DENIES IS NOT A CLEAR PATH — the rule the module exists for
+`ABSENCE_CLAIM` names the other causes of the identical zero (a firewall that sends no syslog, logs
+that never reached these rollups, an outage older than retention) and a test rejects *path is
+clear*, *not blocked*, *reachable*, *all clear*, *nothing is blocking*, *clean* in **both** claim
+strings and in every `blockNote()` branch. Four states, and three gates stand between "found
+nothing" and `no_denies_observed`:
+- `no_syslog_coverage` — the device sent nothing (measured: PAKFood).
+- ⛔ `device_reports_no_action` — **the gate nothing else in this repo has.**
+  `syslog_talker_hourly.denied_count` is `NOT NULL DEFAULT 0` and that table carries no `action`
+  column, so a vendor reporting no allow/deny verb is *indistinguishable in it* from a firewall with
+  no denies. `syslog_rollup_hourly.action` is the only place that survives — the same split
+  `trafficWindow.js`'s `action_rows` draws. Measured: StarUnion, the unidentified-vendor device.
+- `window_predates_retention` — carried from `resolveWindow`'s own reason, never re-derived.
+- ⛔ The five reasons are counted **separately** and a test rejects any combined total.
+
+### Source-address discovery: behavioural, never asserted
+⛔ **`SERVER_IP` is never read, and a comment-stripped source scan over both files enforces it.**
+A candidate is an address that talks to ≥ `CANDIDATE_MIN_DEVICES` (5) of the fleet's firewalls —
+the shape a management station has. Two SQL filters make that usable, and both were forced by
+measurement rather than imagined:
+- ⛔ **Private address space only.** Without it, breadth ≥ 5 over 48h returned the real candidate
+  (10 firewalls) followed by **eight public scanners at 6-8 firewalls each with near-100% denial
+  ratios** — every one of which outranks it on the ratio this engine sorts by.
+- ⛔ **`0.0.0.0` excluded as the SENTINEL it is** — 9 firewalls, 44,809 of 45,193 events denied
+  (99.2%). It would have ranked **first** among private candidates.
+- Both live in SQL because PostgreSQL's `inet` containment is the authority on an address range; a
+  JS twin would be free to drift on the edge cases where a wrong answer is invisible.
+- `DISCOVERY_LIMITS` ships as **data**: a NAT on the path means the logged address need not be any
+  address SecVault holds; a jump host or monitoring system has the same shape; a public-path console
+  is outside what this can discover. There is deliberately **no `isSecVault` field**.
+- `knownAddresses` only **annotates** (`matchesConfiguredAddress`) — never filters, never reorders,
+  never required, and no caller supplies it. Making it a filter is a verified-red mutation.
+
+### ⛔ THE RATIO, NOT THE VOLUME — and judged on a Wilson LOWER BOUND
+The noisiest private broad talker on this fleet is `192.168.8.22` at **7,048,542 events and zero
+denies**, 134× the traffic of the address carrying the finding; the two blocked firewalls rank 5th
+and 6th by event count. `rankSources` sorts on `wilsonLowerBound` (1/1 → 0.21, so no picked
+minimum-event floor is needed), **ties break on breadth, never on events**, and swapping the key to
+`events` or reversing the sort are both verified red. The destination half uses **persistence**
+(hours with a deny ÷ window hours) for the same reason: TSR_EKC's highest-*volume* denied port at
+its own address is 53/UDP, while port 22 carries 718 of 720 hours.
+⛔ `DENIED_RATIO_THRESHOLD = 0.5` is a **STATED JUDGEMENT, labelled as one** — the measured ratios
+are 0.977 / 0.976 / 0.664 / 0.0018 / 0, so 0.05, 0.5 and 0.9 give the identical partition and
+nothing in the data chooses between them.
+
+### Tables: which, and which are refused
+⛔ **`syslog_events` is refused** (no index on either address, ~28M rows/day) and
+⛔ **`syslog_device_inbound_hourly` is refused for a reason that IS this feature's subject**: it
+bounds on `device_interfaces`, which `collectAndStore` DELETE+reinserts, so TSR_EKC — never
+successfully collected — had no interface rows, the rollup had no address to bound on, and it was
+absent from **numerator and denominator alike** over a 2.9M-row table. *The fault erased the
+evidence of itself from that table.* A test fails the build on either name appearing.
+⛔ **`host(b.dst_ip) = d.mgmt_ip`, never `::inet`** — `devices.mgmt_ip` is TEXT and may hold a
+hostname, on which the cast raises `invalid input syntax for type inet` and takes the read down.
+⛔ **Matched on the DECLARED `mgmt_port`, with no port inferred** — the adapter defaults
+(443/22/8082) live in `lib/adapters`, and the test rejects a literal `8082`, `443` or `= 22`
+appearing in the SQL. A device with no declared endpoint yields `not_applicable`, which corroborates
+neither way.
+⛔ **A LEFT JOIN**, so a firewall with no denies yields `hours = 0` and `events = NULL` — "no such
+row", not a measured zero.
+
+### ⛔ A failed read is `unreadable`, never zero denies
+Each read is isolated and returns `{rows: null}` on failure — **never `{rows: []}`**, which is a
+successful read that found nothing. `unreadable` outranks every other verdict, because every other
+verdict is a claim about data that would then not have been read. Three separate tests pin it (the
+corroboration read, the coverage read, and the candidate read, the last of which must not report
+"this fleet has no management station"). `gatherCollectionBlockEvidence` never throws and returns
+`{ok:false, errors}`.
+⛔ **`tone` can never be `ok`**, and an **empty fleet does not share a tone with a measured-clean
+one** — zero verdicts means nothing was examined, which is the opposite claim from "every firewall
+was examined and none showed denies".
+
+### Window
+⛔ **One resolver, not a third**: `lib/reports/trafficWindow.resolveWindow` + `detailRetentionDays`,
+imported, so the retention clamp is reported as a LIMIT with its own sentence rather than as
+absence. Default **7 days**, shorter than retention on purpose (the same call
+`LOG_HIT_LOOKBACK_DAYS` makes): a blocked poller is denied in essentially every hour — measured 167
+of 168 over 7 days, 718 of 720 over 30 — so a week answers it at a fraction of the scan. The cost is
+stated: an outage that **ended** more than the window ago leaves nothing.
+
+### ⛔ FIVE OF 23 MUTATIONS SURVIVED THE FIRST ROUND, ALL ONE FAMILY
+Every survivor was an assertion satisfied by text that outlives the thing it describes — the shape
+CLAUDE.md records three times over. `/0\.0\.0\.0/` matched the substring inside `'10.0.0.0/8'`;
+`/mgmt_port/` matched the `IS NOT NULL` guard in the same statement; `assert.notEqual(tone,'ok')`
+could not fire because the clean tone is `measured_none`; and the failed-read test passed
+**vacuously** because its stub also returned `[]` for the coverage read, so the verdict was
+`no_syslog_coverage` either way. ⛔ **The fixture was the test**, and the lesson is that a guard over
+a SQL string must assert the predicate (`dst_port = d.mgmt_port`), never the identifier.
+All 23 are red now, and `tests/sqlColumns.test.js` was confirmed to cover these statements by
+injecting `zzz_column_that_never_existed`.
+
+### API
+`BLOCK_CLAIM` · `ABSENCE_CLAIM` · `STATES` · `NOT_ANSWERABLE` · `CONFIDENCE` · `DEST_STATES` ·
+`DENIED_RATIO_THRESHOLD` · `WILSON_Z` · `CANDIDATE_MIN_DEVICES` · `DISCOVERY_LIMITS` ·
+`wilsonLowerBound(k,n,z?)` · `deniedRatio(row)` · `rankSources(rows)` ·
+`discoverSourceCandidates({rows,knownAddresses?,minDevices?})` · `assessDevice({device,source,coverage,mgmtDenials,window,candidatesFound?})` ·
+`blockNote(verdict)` · `summariseBlockEvidence(verdicts)`; data layer
+`gatherCollectionBlockEvidence(pool, {days?,now?,deviceIds?,knownAddresses?,minDevices?})` plus the
+five SQL constants, exported so the cost can be re-derived.

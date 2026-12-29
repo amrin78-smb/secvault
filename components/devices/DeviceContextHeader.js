@@ -47,6 +47,37 @@ const FRESH_TONE = {
   unknown: { color: 'var(--unmeasured)', glyph: '⚠' },
 };
 
+// ⛔ The failure's own span, rendered as text rather than hidden in a hover.
+// Self-suppressing: nothing is rendered when nothing has failed since the last
+// success, or when the read failed — `collectFailure` is null in both cases and
+// an empty object is never constructed, because that would read as "no failures".
+function CollectFailureNote({ failure }) {
+  if (!failure || !failure.firstFailureAt || !failure.failuresSince) return null;
+
+  const since = new Date(failure.firstFailureAt);
+  if (Number.isNaN(since.getTime())) return null;
+  const sinceDay = `${since.getFullYear()}-${String(since.getMonth() + 1).padStart(2, '0')}-${String(
+    since.getDate()
+  ).padStart(2, '0')}`;
+
+  // ⛔ NULL means NOT CLASSIFIED, which is said rather than rendered as
+  // "unknown" — every observation written before v2.244.26 is NULL.
+  const cause = failure.lastErrorClass
+    ? `, last classified as ${failure.lastErrorClass}`
+    : ' (recorded before failures were classified)';
+
+  return (
+    <span className="fact" style={{ color: 'var(--tint-warn-fg)' }}>
+      <span aria-hidden="true">⚠ </span>
+      <span className="fact-label">Collection failing since</span>{' '}
+      <strong>{sinceDay}</strong>
+      <span className="fact-label">
+        {' '}— {failure.failuresSince} consecutive attempts{cause}
+      </span>
+    </span>
+  );
+}
+
 function Freshness({ label, fresh, staleAfterDays, evidence, evidenceSubject, overstated }) {
   // ⛔ A RUN TIME THAT OVERSTATES ITS EVIDENCE IS TONED AND DATED, NOT LEFT
   // GREEN. When `overstated` is true the engine ran recently over evidence that
@@ -171,6 +202,14 @@ export default function DeviceContextHeader({
             <>
               <PollHealthDot band={c.reachability.band} health={c.reachability.health} />
               <PollHealthNote band={c.reachability.band} health={c.reachability.health} />
+              {/* ⛔ SINCE WHEN, AND WHY — AS VISIBLE TEXT. `PollHealthNote`
+                  carries the band and a percentage; the ERROR reached exactly one
+                  renderer in the whole product and it was inside a `title=` on a
+                  non-focusable span, so keyboard and touch never saw it. And the
+                  percentage is computed over 3 days, so on a 108-day outage it
+                  said "every poll in the last 3 days failed" — true, and useless
+                  for working out when collection stopped. */}
+              <CollectFailureNote failure={c.collectFailure} />
             </>
           ) : null}
           <h1 className="dev-ctx-name">{name}</h1>

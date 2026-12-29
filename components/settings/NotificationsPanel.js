@@ -33,6 +33,9 @@ const CHANNEL_TYPE_LABEL = {
 // components/devices/vendorMeta.js <-> lib/adapters/index.js.
 const ALERT_TYPES = [
   'patch_now_cve', 'compliance_critical', 'config_diff', 'ingest_drop', 'work_act_now',
+  // ⛔ v2.244.26 -- and absent from HERE it cannot be subscribed to at all,
+  // however correctly the engine gathers it.
+  'collection_failing',
   'compliance_report',
   // ⛔ ONE PER DETECTOR, AND SUBSCRIBING HERE IS HOW A DETECTOR IS SWITCHED ON.
   // Detection always runs; this only decides whether a finding reaches a
@@ -48,6 +51,7 @@ const ALERT_TYPE_LABEL = {
   // way on purpose: dropped datagrams are UNRECOVERABLE, so the channel owner
   // needs to know evidence was lost, not that a threat was seen.
   ingest_drop: 'Syslog Events Dropped',
+  collection_failing: 'Firewall Collection Failing',
   // ⛔ Named for the BAND, not for "the work queue", because that is what the
   // subscriber is choosing: only the items SecVault can show measured evidence
   // for AND that are urgent now. Anything unmeasured is refused entry to this

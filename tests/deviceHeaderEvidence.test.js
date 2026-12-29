@@ -183,3 +183,70 @@ test('the two chips can no longer contradict each other on one strip', () => {
   const text = visibleText(renderHeader(ekcRow()));
   assert.match(text, /collected 2026-08-07/, 'and rendered');
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ⛔ "FAILING SINCE WHEN" MUST BE ON SCREEN (item 5, v2.244.26).
+//
+// Measured on production 2026-12-29: `lastError` reached exactly ONE renderer in
+// the whole product — inside a `title=` on a non-focusable span, so keyboard and
+// touch never reached it — while the visible component carried only the band and
+// a percentage computed over 3 days. On a 108-day outage that percentage said
+// "every poll in the last 3 days failed": true, and useless for learning when
+// collection stopped. The row holding the answer sat in a table with no
+// retention job holding 146 days of history.
+
+test('⛔ a failing collection states SINCE WHEN, visibly', () => {
+  const row = ekcRow();
+  row.collectFailure = {
+    firstFailureAt: '2026-09-12T23:07:23+07:00',
+    failuresSince: 258,
+    lastErrorClass: 'timeout_unknown_phase',
+    lastTcpConnected: null,
+  };
+  const html = renderHeader(row);
+  const text = visibleText(html);
+
+  assert.match(text, /Collection failing since/i);
+  assert.match(text, /2026-09-12/, 'the date must be visible');
+  assert.match(text, /258 consecutive attempts/, 'and the count');
+  assert.match(text, /timeout_unknown_phase/, 'and the classified cause');
+
+  // ⛔ Outside every attribute — the original defect was hover-only.
+  const withoutAttrs = html.replace(/\s\w+(-\w+)*="[^"]*"/g, '');
+  assert.match(visibleText(withoutAttrs), /2026-09-12/, 'must survive attribute stripping');
+});
+
+test('⛔ an UNCLASSIFIED failure says so rather than reporting "unknown"', () => {
+  const row = ekcRow();
+  row.collectFailure = {
+    firstFailureAt: '2026-09-12T23:07:23+07:00',
+    failuresSince: 258,
+    lastErrorClass: null,
+    lastTcpConnected: null,
+  };
+  const text = visibleText(renderHeader(row));
+  assert.match(text, /before failures were classified/i);
+  assert.ok(!/classified as unknown/i.test(text));
+});
+
+test('⛔ a healthy device renders NOTHING — no empty failure note', () => {
+  // `collectFailure` is null both when nothing has failed and when the read
+  // failed. Neither may produce a note, and an empty object is never built.
+  for (const failure of [null, undefined, { firstFailureAt: null, failuresSince: 0 }]) {
+    const row = ekcRow();
+    row.collectFailure = failure;
+    const text = visibleText(renderHeader(row));
+    assert.ok(
+      !/Collection failing since/i.test(text),
+      `${JSON.stringify(failure)} must render no note`
+    );
+  }
+});
+
+test('an unparseable failure date renders nothing rather than an invented one', () => {
+  const row = ekcRow();
+  row.collectFailure = { firstFailureAt: 'not-a-date', failuresSince: 9, lastErrorClass: null };
+  const text = visibleText(renderHeader(row));
+  assert.ok(!/Collection failing since/i.test(text));
+  assert.ok(!/NaN|Invalid/i.test(text));
+});
