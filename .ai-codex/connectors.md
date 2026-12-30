@@ -59,13 +59,69 @@ a long bug-fix history and can be stale — this file is the current-state cross
 
 ## Forcepoint (`forcepoint`)
 
-**Files**: `lib/adapters/forcepoint/{index.js, smc.js, parser.js}`
+**Files**: `lib/adapters/forcepoint/{index.js, smc.js, smcProtocol.js, smcSessionRegistry.js, parser.js}`
+
+⛔ **THIS ENTRY DESCRIBED AN AUTHENTICATION PROTOCOL THE SMC API DOES NOT HAVE, AND DESCRIBED IT AS
+THOUGH IT WERE THE DESIGN (corrected 2026-12-30, v2.245.0).** It read: *"Auth header
+`SMC-API-KEY: <apiKey>` (no session/cookie flow)"*. That was an accurate description of the CODE and
+a false description of the API. A full-text search of the official SMC 7.4 API User Guide finds **no
+such header anywhere**, and Forcepoint's own Python client authenticates only by session. So the
+adapter had never been able to work against a real SMC past the one unauthenticated endpoint — and
+this file, whose job is to be the current-state cross-check, recorded the defect as the contract.
+⛔ The parallel entry in CLAUDE.md said the same thing. Both were corrected in the commit that fixed
+the code, which is the same-commit rule the stale "PROPOSAL ONLY" entries at the top of CLAUDE.md
+exist to enforce.
 
 **Auth / endpoint**: SMC-only, by design (never SSH to Forcepoint engines). Base URL
-`https://<smc_host>:<smc_port||8082>` (`smc.js:smcRequest`). Auth header `SMC-API-KEY: <apiKey>`
-(no session/cookie flow) — `credential_type='smc_api'`, plaintext is a **raw string**, not JSON
-(unlike every other vendor's REST credential). Self-signed accepted by default
-(`device.allow_self_signed_ssl !== false`).
+`https://<smc_host>:<smc_port||8082>`. ⛔ **A SESSION, NOT A HEADER** — all four steps quoted from
+the guide:
+1. `GET /api` → `{"version":[{"href":".../7.4/api","rel":"7.4"}]}`. **Unauthenticated**, which is
+   why a successful call here proves nothing about the credential (that was the Test Connectivity
+   defect).
+2. `GET /<ver>/api` → `{"entry_point":[{"href":"...","rel":"login"}, ...]}`. Also unauthenticated.
+   **Every destination is resolved from this list by `rel`** — no URL is string-built, which is what
+   makes the old `/api/elements/<type>` class of mistake impossible rather than merely fixed.
+3. `POST /<ver>/login`, `Content-type: application/json`, body
+   `{"authenticationkey":"...","domain":"..."}` → `Set-Cookie: JSESSIONID=...`.
+4. `PUT /<ver>/logout` → 204.
+
+`credential_type='smc_api'`, plaintext is a **raw string**, not JSON (unlike every other vendor's
+REST credential). Self-signed accepted by default (`device.allow_self_signed_ssl !== false`),
+per device and never process-wide.
+
+⛔ **ELEMENTS LIVE AT `/<version>/elements/<type>`, NEVER `/api/elements/<type>`.** The version is
+in the path. And **there is no `engines` element type** — the guide documents `single_fw` and
+`fw_cluster`; `engine_clusters`/`fw_clusters`/`ips_clusters`/`layer2_clusters` are filter CONTEXTS,
+a different thing. The guide is itself inconsistent about one name (`single_fw` throughout the
+element examples, `fw_single` in one WebSocket passage), which is why `ENGINE_RELS` is INTERSECTED
+with the server's published entry points rather than requested blind.
+
+⛔ **THE ADMINISTRATIVE DOMAIN IS PART OF THE LOGIN, AND IS NEVER DEFAULTED SILENTLY.**
+`devices.smc_domain` (added v2.245.0, nullable). Forcepoint's own client always sends the key,
+substituting the literal `"Shared Domain"` when the caller gives none — verbatim:
+`json = {"domain": self.domain}` with `domain` returning `"Shared Domain" if not ...`. SecVault sends
+it too (omitting the key is a request shape no known client sends, and nothing documents how the
+server treats it) but REPORTS the fallback: `domainConfigured` travels with the result and the
+connectivity sentence says which domain was used. An API client that belongs to a named domain and
+lands in Shared Domain sees a different set of engines, or none.
+
+⛔ **EVERY RETURNED href IS REDUCED TO PATH+QUERY AND REBUILT FROM THE CONFIGURED SCHEME/HOST/PORT**
+(`smcProtocol.rebuildUrl`). Two reasons: the SMC is behind NAT and its hrefs name its own internal
+view of itself (every example in the guide is `http://localhost:8082/...`), and the session cookie
+must not be reachable from a host the response names. `redirect: 'manual'` for the same reason — a
+3xx is refused rather than followed, because node-fetch's default would re-send the Cookie header to
+whatever `Location` says.
+
+⛔ **ONE SESSION PER SMC, SHARED BY EVERY ENGINE BEHIND IT, REFERENCE-COUNTED**
+(`smcSessionRegistry.js`). `collectAndStore()` runs per DEVICE and one SMC fronts many engines, so a
+per-device session meant one logon per engine per method with no logout at all. The refcount is what
+stops two overlapping jobs (the scheduled pass and a "Collect Now") from closing each other's
+session. The registry key is `host:port:domain:<sha256-prefix>` — **never the API key itself**.
+
+⛔ **RETRY IS GET-ONLY ON 429/503, BOUNDED.** A rejected login is never retried (repeating a bad
+credential cannot change the answer and is how an API client gets locked out). A 401 mid-session
+triggers at most ONE re-login per request, bounded per session — Forcepoint's own client recurses on
+401 with no bound, deliberately not copied.
 
 **What is collected**: `testConnectivity`, `getVersion`, `getRules`, `getConfig`, `getObjects` all
 implemented (`index.js`). `getVpnSessionSummary` **not implemented** (absent entirely).
@@ -77,11 +133,21 @@ serviceElements)`, called from `index.js:getRules()`. Config `parsed` → `parse
 caller must redact first (see below).
 
 **Known quirks**:
-1. **HATEOAS href-following is load-bearing, not stylistic.** `smc.js:getElement(conn, href)` and
-   `fetchAllPages(conn, path, {cap})` (follows `page.paging.next`) are the only ways this adapter
-   reaches a resource — never constructs a URL from an element ID. `getConfig()` re-fetches the full
-   engine element via `smc.getElement(conn, engine.href)` even when a cached copy exists, "the href
-   is always authoritative." Engine list capped at `MAX_ENGINES = 100`, one-shot warn on cap.
+1. **href-following is load-bearing, but the href is REBUILT, never followed verbatim.**
+   `smc.js:getElement(session, href)` and `fetchList(session, href, {cap})` are the only ways this
+   adapter reaches a resource, and destinations come from the server's `entry_point` list by `rel` —
+   never from an element ID and never from a hand-written path. ⛔ **Every href then goes through
+   `smcProtocol.rebuildUrl()`**, which keeps only path+query and rebuilds from the configured
+   scheme/host/port: the SMC is behind NAT and names its own internal view of itself, and the
+   session cookie must not be reachable from a host the response chooses. `getConfig()` re-fetches
+   the full engine element via its own href even when a cached copy exists, "the href is always
+   authoritative". Engine list capped at `MAX_ENGINES = 200`, and ⛔ **a capped or partly-refused
+   listing is reported `partial` with a reason, not merely warned about** — a truncated list that
+   looks complete is the more insidious failure. ⛔ **`paging.next` IS GONE**: the word "paging"
+   appears nowhere in the 7.4 guide and nowhere in Forcepoint's own client, so following it was
+   following a guess. An unrecognised paging/truncation field alongside `result` now marks the
+   collection partial and LOGS THE FIELD NAME, so the first real response settles the shape instead
+   of us assuming it.
 2. **Engine identity resolution is name-exact, throw-on-ambiguity.** `parser.js:findEngineByIdentity
    (engines, device)`, called via `index.js:_resolveEngine()`, matches `device.name` case-
    insensitively and EXACTLY against `engine.name` — no substring/fuzzy match, no IP fallback (SMC
@@ -89,12 +155,21 @@ caller must redact first (see below).
    Returns `null` on no match; `_resolveEngine()` then throws, naming candidates via
    `parser.js:describeEngineCandidates()`. This resolver is used by `getVersion`, `getRules`, AND
    `getConfig` — no positional `engines[0]` fallback survives anywhere in the current code.
-3. **Policy resolution is also identity-based, never `policies[0]`.** `getRules()` reads the policy
-   via the *matched engine's own* `fw_policy.href`/`policy.href` reference. No href on the engine →
-   throw, explicitly refusing "to fall back to a positionally-picked policy from the server's full
-   policy list." A no-href-arg `smc.js:getPolicy(conn)` form still exists (lists `/api/elements/
-   fw_policy` positionally) but is **dead code from `index.js`'s perspective** — never called for
-   engine-scoped rule collection; don't be misled into thinking it's the live path.
+3. ⛔ **`getRules()` IS DELIBERATELY NOT IMPLEMENTED AS OF v2.245.0 — it throws a named refusal,
+   and that is more honest than what it did before.** `parser.js:parsePolicy()` requires
+   `policyElement.rules` or `.fw_ipv4_access_rules` to be an ARRAY OF RULE OBJECTS. On a real SMC it
+   is neither: the guide documents `fw_ipv4_access_rules` / `fw_ipv6_access_rules` /
+   `fw_ipv4_nat_rules` / `fw_ipv6_nat_rules` as **LINKS off the policy element**, each resolving to a
+   list of `{href,name,type}` **stubs**, with every rule's content behind its own GET. So neither
+   field name is ever present as a rules array and `parsePolicy()` threw on every real policy. The
+   rebuild (IPv4+IPv6 access rules, NAT rules, sections, inherited template rules, evaluation order,
+   source policy, and a `partial` flag that must stop the analysis reporting a clean result) is the
+   next piece of work. ⛔ The refusal THROWS rather than returning `[]` — `collectAndStore()` DELETEs
+   `firewall_rules` before reinserting, so an empty array wipes the stored ruleset and reports
+   success. Policy resolution was, and will remain, identity-based via the *matched engine's own*
+   `fw_policy`/`policy` reference, never a positionally-picked policy from the server's full list.
+   (`smc.js:getPolicy()` no longer exists; the rule element's own documented fields are
+   `is_disabled`, `rank`, `tag`, `key`, `parent_policy`, `comment`, `read_only`, `system`.)
 4. **`getRules()` throws on true failure, `[]` only for an honestly-empty policy.**
    `parser.js:parsePolicy()` checks field *presence* (`hasOwnProperty`) separately from resolved
    content for both known field names (`rules` / `fw_ipv4_access_rules`) — throws only when NEITHER
@@ -118,14 +193,33 @@ caller must redact first (see below).
    `ruleAnalysis.js`'s `isAny()` never matches, silently defeating `any_any`/`overly_permissive`/
    `shadow`/`redundant`/`reorder_candidate` detection on a genuine Forcepoint allow-any rule. This
    was a real bug, fixed.
-8. **Live Validation Status: NOTHING in this adapter has been confirmed against a real SMC.** Every
-   field name (engine version field precedence, `rules` vs `fw_ipv4_access_rules`, network/service
-   element sub-type shapes, SNMP OIDs) is doc-derived. `[SMC Debug]` one-shot logs exist on
-   `getEngines()`/network/service element fetches specifically so the first live connection can
-   correct `parser.js`.
+8. **Live Validation Status: NOTHING in this adapter has been confirmed against a real SMC**, and
+   the real API is not enabled yet (`:8082` answers ECONNREFUSED today — a provider-side state, not
+   a defect here). ⛔ What CHANGED in v2.245.0 is that the PROTOCOL is no longer doc-derived
+   guesswork: login, logout, version discovery, entry points, element paths and the collection
+   envelope are each quoted from the official 7.4 guide in `smcProtocol.js`'s header, and all of it
+   is exercised against `tests/fixtures/mockSmc.js`, an HTTPS mock that implements those exact
+   shapes. ⛔ Still doc-derived and still unverified: **element FIELD names** (engine version field
+   precedence, network/service element sub-type shapes, the `admin_user` type — which the guide does
+   not mention at all — and the SNMP OIDs). ⛔ **The guide itself is ambiguous about its own
+   version**: the cover says 7.4.0 while every page footer says "SMC 7.3.0 API | User Guide", and its
+   version-list example returns both 7.3 and 7.4 — so it appears to cover both and calls out no
+   7.3-specific difference. Treat per-version field names as unconfirmed regardless.
+   ⛔ `[SMC shape]` one-shot logs (renamed from `[SMC Debug]`) exist so the first live connection can
+   correct `parser.js` — and they now log **field NAMES only, never values**: the old log did
+   `JSON.stringify(engineElement)` unredacted, writing the full element to `engine.log`, which is
+   exactly what `parser.redactEngineElement()` exists to prevent (its pattern covers `phash`,
+   `pre-shared`, `keytab`). `admin_user` was redacted there and the engine element was not.
 9. `getObjects()` deliberately does NOT fail-loud like `getRules()` — each of network/service
    fetch+parse is independently try/caught, degrading to `[]` per sub-array (no destructive
-   DELETE-then-nothing risk for the object catalog the way there is for `firewall_rules`).
+   DELETE-then-nothing risk for the object catalog the way there is for `firewall_rules`). ⛔ Since
+   v2.245.0 both are resolved from the server's own entry points, capped at 5,000, and a 403 on
+   either type is recorded and skipped rather than thrown — a Viewer scoped to one administrative
+   domain is EXPECTED to be refused some element types.
+10. ⛔ **A 403 IS RECORDED AND SKIPPED, NEVER SILENTLY AN EMPTY RESULT (v2.245.0).** `session.skipped`
+   carries `{rel, reason, message}` for every refused or truncated read, and the collection reports
+   `partial` with reasons. **But every engine type being refused THROWS** a permission error rather
+   than returning `[]`: a fleet nobody can read must not look like a fleet with nothing in it.
 
 ---
 

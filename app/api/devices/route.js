@@ -97,6 +97,7 @@ export async function POST(request) {
     mgmt_method,
     smc_host,
     smc_port,
+    smc_domain,
     mgmt_ip,
     mgmt_port,
     allow_self_signed_ssl,
@@ -242,9 +243,9 @@ export async function POST(request) {
   try {
     const result = await pool.query(
       `INSERT INTO devices
-        (name, vendor, mgmt_method, smc_host, smc_port, mgmt_ip, mgmt_port, allow_self_signed_ssl, site, asset_criticality)
+        (name, vendor, mgmt_method, smc_host, smc_port, smc_domain, mgmt_ip, mgmt_port, allow_self_signed_ssl, site, asset_criticality)
        VALUES
-        ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, true), $9, COALESCE($10, 'medium'))
+        ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9, true), $10, COALESCE($11, 'medium'))
        RETURNING *`,
       [
         name,
@@ -252,6 +253,9 @@ export async function POST(request) {
         method,
         smc_host || null,
         smcPortValue,
+        // Blank stays NULL. The adapter reports the "Shared Domain" fallback on
+        // screen rather than storing it as though the operator had chosen it.
+        (typeof smc_domain === 'string' && smc_domain.trim()) ? smc_domain.trim() : null,
         mgmt_ip || null,
         mgmtPortValue,
         allow_self_signed_ssl ?? null,

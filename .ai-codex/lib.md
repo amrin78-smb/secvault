@@ -2768,17 +2768,48 @@ network topology.
 
 ## lib/adapters/forcepoint/index.js
 
-`ForcepointAdapter` (class extends FirewallAdapter) — SMC-only adapter (never SSHes to engines). Methods: `_getConn()`, `testConnectivity()`, `_resolveEngine(conn)` (strict name-match, throws on ambiguity), `getVersion()`, `getRules()` (throws if no policy href, never returns [] on failure), `getConfig()` (redacts via `parser.redactEngineElement`), `getObjects()` (server-wide network/service catalog, degrades per-category), `getSnmpMetrics()` (DELIBERATE exception — polls `device.snmp_host` directly via UDP SNMP, required field for this vendor, always `lowConfidence:true`). [SENSITIVE]
+`ForcepointAdapter` (class extends FirewallAdapter) — SMC-only adapter (never SSHes to engines). Methods: `_getConn()` (adds `domain` from `devices.smc_domain`), `_withSession(fn)` (acquires the SHARED per-SMC session via smcSessionRegistry, releases in `finally`), `testConnectivity()` (v2.245.0: logs in, reads one element, logs out — it previously called the UNAUTHENTICATED `GET /api`, so a wrong key reported "Connected"), `_resolveEngine(session)` (strict name-match, throws on ambiguity, and names a truncated/partly-refused listing so it cannot read as "wrong device name"), `getVersion()`, `getRules()` (⛔ **throws a named refusal as of v2.245.0** — the SMC exposes rules as policy SUB-RESOURCES, not an inline array; never returns [] on failure), `getConfig()` (redacts via `parser.redactEngineElement`; `admin_user` resolved from the entry-point list and reported UNKNOWN rather than zero when absent or refused), `getObjects()` (server-wide network/service catalog, capped, degrades per-category), `getSnmpMetrics()` (DELIBERATE exception — polls `device.snmp_host` directly via UDP SNMP, required field for this vendor, always `lowConfidence:true`). [SENSITIVE]
 
 ## lib/adapters/forcepoint/smc.js
 
-`smcRequest({smcHost, smcPort, apiKey, allowSelfSignedSsl, path, method})` -> `Promise<object|null>` — low-level SMC REST fetch wrapper, 15s timeout, self-signed TLS accept-by-default. [SENSITIVE]
-`getApiInfo(conn)` -> `Promise<object>` — `GET /api/` connectivity/version check.
-`getElement(conn, href)` -> `Promise<object>` — generic HATEOAS href follower.
-`getEngines(conn)` -> `Promise<object[]>` — paginated `/api/elements/engines`, follows href for summary-only entries, logs `[SMC Debug]` on first element.
-`getPolicy(conn, policyHref?)` -> `Promise<object|object[]>` — follows a policy href, or lists `/api/elements/fw_policy` when no href given.
-`getNetworkElements(conn)` -> `Promise<object[]>` — paginated `/api/elements/network_elements`, logs `[SMC Debug]` sample.
-`getServiceElements(conn)` -> `Promise<object[]>` — paginated `/api/elements/service_elements`, logs `[SMC Debug]` sample.
+⛔ **REWRITTEN v2.245.0.** The old surface (`smcRequest`, `getApiInfo`, `getPolicy`,
+`getNetworkElements`, `getServiceElements`, `getAdministrators`) is GONE: it sent an
+`SMC-API-KEY` header the API does not have, to `/api/elements/<type>` paths it does not serve.
+`SmcError` (class) — carries `{category, status, rel, missing}` so callers branch on a key, not a sentence.
+`discoverApi(conn)` -> `Promise<{version, offeredVersions, entryPoints}>` — `GET /api` then `GET /<ver>/api`. Both UNAUTHENTICATED, which is why neither proves a credential works.
+`login(conn)` -> `Promise<session>` — `POST /<ver>/login` with `{authenticationkey, domain}`; captures the session cookie. ⛔ A 200 that sets NO cookie is refused — it is not a session. Never retried. [SENSITIVE]
+`logout(session)` -> `Promise<{ok, status}>` — `PUT /<ver>/logout`. Never throws; a failed logout must not mask the collection's real result.
+`smcGet(session, href, {rel, allow403})` -> `Promise<object>` — the only verb used after logon. Bounded retry on 429/503, ONE re-login per request on 401 (bounded per session), named 403.
+`fetchList(session, href, {rel, cap, allow403})` -> `Promise<{items, forbidden, capped, partial, partialReasons}>` — reads the documented `{"result":[...]}` envelope. ⛔ An unrecognised paging/truncation field marks the result PARTIAL and logs the field NAME rather than assuming completeness.
+`getElement(session, href, {rel, allow403})` -> `Promise<object|null>` — single element; `null` only for a recorded 403.
+`getEngines(session, {cap})` -> `Promise<{engines, absentTypes, partial, partialReasons, skipped}>` — enumerates `ENGINE_RELS` ∩ the server's published entry points. ⛔ A 403 on one type is skipped and recorded; EVERY type refused THROWS rather than returning [].
+`probeAuthorizedRead(session)` -> `Promise<{ok, via, matched}|{ok:false, reason, message}>` — the authorised read Test Connectivity depends on: a `host` lookup filtered to an improbable term, so a 200 proves authentication AND authorisation without serialising the estate.
+`mapWithConcurrency(items, fn, limit?)` -> `Promise<any[]>` — order-preserving, at most `limit` in flight (default 4, `SMC_MAX_CONCURRENCY`).
+`logElementShape(label, element)` / `resetShapeLogForTests()` — one-shot `[SMC shape]` log of field NAMES only. ⛔ Never values: the old `[SMC Debug]` log wrote the whole unredacted engine element to disk.
+`resolveConcurrency()`, `resolveTimeoutMs()`, `ENGINE_RELS`, `MAX_ENGINES`, `MAX_ATTEMPTS`, `MAX_RELOGINS_PER_SESSION`, `DEFAULT_MAX_CONCURRENCY`, `DEFAULT_REQUEST_TIMEOUT_MS`, `PROBE_FILTER`.
+
+## lib/adapters/forcepoint/smcProtocol.js
+
+PURE protocol decisions — no network, no pool, node builtins only. Every endpoint fact is quoted from the official 7.4 guide or Forcepoint's Python client in the file header.
+`pickApiVersion(apiRoot, {verified?})` -> `{ok, version, href, offered}` | `{ok:false, reason, offered, message}` — five outcomes; `unsupported_newer` and `unsupported_older` carry OPPOSITE remedies, and "unreadable" is distinct from "none offered".
+`parseEntryPoints(versionRoot)` -> `{ok, entryPoints: Map}` — rel → href; first duplicate wins so a destination never depends on array order.
+`resolveEntryPoint(entryPoints, rel)` -> `{ok, href}` | `{ok:false, missing, message}` — never `undefined`, which would be concatenated into a URL as the text "undefined".
+`rebuildUrl(href, {smcHost, smcPort, scheme?})` -> `{ok, url, rewritten, originalHost}` — ⛔ keeps only path+query and rebuilds from the CONFIGURED host. Both a NAT fix and a credential boundary; also neutralises a protocol-relative `//other.host` href.
+`isRetryableStatus(status, method?)` / `backoffDelayMs(attempt, opts?)` / `parseRetryAfter(header, now?)` — GET-only on 429/503; an unreadable Retry-After is `null`, never 0.
+`buildLoginBody({apiKey, domain})` -> `{body, domainUsed, domainConfigured}` — ⛔ the `domain` key is ALWAYS sent (matching Forcepoint's client) but a blank is FLAGGED, never silently applied.
+`describeDomain({domainUsed, domainConfigured})` -> `string` — the sentence that stops a blank domain rendering as a bare "Connected".
+`extractSessionCookies(setCookieHeaders)` -> `string|null` — all cookies the server set, per the guide's own instruction.
+`classifyFailure({err, status, phase})` -> `{category, message}` — the five operator-facing messages. ⛔ `phase` decides 401: at login it is a rejected key, mid-session it is an expired session, and conflating them sends the operator to rotate a working credential.
+`scrubSecret(text, secret)` -> `string` — belt-and-braces key removal from anything that leaves the adapter; short secrets left alone rather than corrupting unrelated text.
+`VERIFIED_API_VERSIONS` (`['7.3','7.4']`), `DEFAULT_DOMAIN`, `WRITE_METHODS`, `FAILURE`, `FAILURE_MESSAGE`, `RETRYABLE_STATUSES`, `MIN_SCRUBBABLE_SECRET`, `compareVersions`.
+
+## lib/adapters/forcepoint/smcSessionRegistry.js
+
+⛔ ONE session per SMC, shared by every engine behind it, REFERENCE-COUNTED.
+`acquire(conn)` -> `Promise<{session, release}>` — logs in only if no live session exists; concurrent first-use awaits one in-flight login rather than duplicating it. `release()` is idempotent and logs out only when the LAST lease goes.
+`withSession(conn, fn)` -> `Promise<any>` — runs `fn` with the shared session and releases in a `finally`, so a thrown collection still logs out.
+`sessionKeyFor(conn)` -> `string` — `host:port:domain:<sha256 prefix>`. ⛔ Never the API key itself; a registry key reaches logs and error messages.
+`closeAll()`, `activeSessionCount()`, `leaseCountFor(conn)` — shutdown and test support.
 
 ## lib/adapters/forcepoint/parser.js
 

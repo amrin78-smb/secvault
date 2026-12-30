@@ -1275,7 +1275,41 @@ VDOM-aware analysis status: all detailed in `gotchas.md`'s Vendor adapters / Rul
 
 ## Forcepoint SMC Integration — Condensed
 
-**NEVER SSH directly to Forcepoint engines** — always the SMC REST API on `:8082` (one exception: SNMP, which hits `devices.snmp_host` directly since SMC doesn't proxy per-engine metrics). **Self-signed SSL polarity** is per-device (`devices.allow_self_signed_ssl` column, not the env var — that only seeds the Add Device form default): `rejectUnauthorized: allowSelfSignedSsl === false`, used identically by every vendor adapter — get this backwards and every self-signed endpoint starts failing TLS. SMC responses use HATEOAS `href` links — never construct URLs from element IDs. **CVE data is NVD-only** (Forcepoint has no PSIRT/RSS) — use `virtualMatchString`, never `cpeName` (404s on wildcard CPEs), and query both pre-7.1 (`next_generation_firewall`) and 7.1+ (`flexedge_secure_sd-wan`) CPEs, dedupe by `cve_id`. Full endpoint list and field-mapping history: `.ai-codex/connectors.md` / `cve-pipeline.md`.
+**NEVER SSH directly to Forcepoint engines** — always the SMC REST API on `:8082` (one exception: SNMP, which hits `devices.snmp_host` directly since SMC doesn't proxy per-engine metrics). **Self-signed SSL polarity** is per-device (`devices.allow_self_signed_ssl` column, not the env var — that only seeds the Add Device form default): `rejectUnauthorized: allowSelfSignedSsl === false`, used identically by every vendor adapter — get this backwards and every self-signed endpoint starts failing TLS. SMC responses use HATEOAS `href` links — never construct URLs from element IDs.
+
+⛔ **AND THE AUTHENTICATION THIS SECTION IMPLIED FOR ITS WHOLE LIFE DOES NOT EXIST (corrected
+2026-12-30, v2.245.0).** The adapter sent `SMC-API-KEY: <key>` as a header on every request and
+addressed elements at `/api/elements/<type>`. **A full-text search of the official SMC 7.4 API User
+Guide finds no such header**, and every documented element path carries the VERSION
+(`/<version>/elements/<type>`). The real protocol is a session, quoted from the guide:
+`GET /api` (version list, UNAUTHENTICATED) → `GET /<ver>/api` (entry points, also unauthenticated) →
+`POST /<ver>/login` with `{"authenticationkey":"...","domain":"..."}` → `JSESSIONID` cookie →
+requests → `PUT /<ver>/logout`. None of login, session or logout existed. ⛔ **So nothing past the
+one unauthenticated endpoint could ever have worked against a real SMC** — and because
+`testConnectivity()` called exactly that endpoint, a wrong API key reported "Connected". ⛔ There is
+**no `engines` element type** either; the guide documents `single_fw` and `fw_cluster`, with
+`engine_clusters`/`fw_clusters` as filter CONTEXTS. Full corrected reference, with the quoted
+sources: `.ai-codex/connectors.md`.
+
+⛔ **ONE SESSION PER SMC, SHARED BY EVERY ENGINE BEHIND IT, REFERENCE-COUNTED**
+(`lib/adapters/forcepoint/smcSessionRegistry.js`). `collectAndStore()` runs per DEVICE and one SMC
+fronts many engines, so a per-device session is one logon per engine per method — and the guide's
+documented inactivity timeout is 30 minutes, so abandoned sessions hold server resources for half an
+hour. The refcount is what stops two overlapping jobs (the scheduled pass and a "Collect Now") from
+closing each other's session, and the logout is in a `finally`.
+
+⛔ **EVERY RETURNED href IS REBUILT FROM THE CONFIGURED SCHEME/HOST/PORT, NEVER FOLLOWED VERBATIM.**
+The SMC is behind NAT and its hrefs name its own internal view of itself (every example in the guide
+is `http://localhost:8082/...`). This is also a credential boundary: the host never comes from the
+response, so a hostile or merely misconfigured href cannot send the session cookie elsewhere, and
+`redirect: 'manual'` means a 3xx is refused rather than followed.
+
+⛔ **`devices.smc_domain` IS PART OF THE LOGIN AND IS NEVER DEFAULTED SILENTLY.** Forcepoint's own
+client always sends a domain, substituting the literal `"Shared Domain"` when none is given — so
+SecVault sends it too rather than inventing an undocumented request shape, but it REPORTS the
+fallback on screen. An API client that belongs to a named administrative domain and lands in Shared
+Domain sees a different set of engines, or none, and a bare "Connected" gives the operator nothing
+to go on. **CVE data is NVD-only** (Forcepoint has no PSIRT/RSS) — use `virtualMatchString`, never `cpeName` (404s on wildcard CPEs), and query both pre-7.1 (`next_generation_firewall`) and 7.1+ (`flexedge_secure_sd-wan`) CPEs, dedupe by `cve_id`. Full endpoint list and field-mapping history: `.ai-codex/connectors.md` / `cve-pipeline.md`.
 
 ---
 
@@ -5242,6 +5276,19 @@ ENTRA_CLIENT_SECRET=                       # the secret VALUE, not its ID. Note 
 
 # SMC
 ALLOW_SELF_SIGNED_SSL=true                 # Accept self-signed certs from SMC
+# Forcepoint SMC REST client (v2.245.0). Both OPTIONAL, both CLAMPED, so a typo
+# degrades to the default rather than to a flood or a hang.
+SMC_MAX_CONCURRENCY=4                      # max concurrent requests to ONE SMC; ceiling 16.
+                                           # The Management Server is a single JVM that also
+                                           # serves the Management Client -- not a load-balanced
+                                           # API tier -- so an unbounded fan-out is a
+                                           # self-inflicted DoS on the console an operator may
+                                           # be using at the time.
+SMC_REQUEST_TIMEOUT_MS=15000               # per-request, covers connect AND body read.
+                                           # Floor 100, ceiling 120000. Exists so the TIMEOUT
+                                           # PATH is exercisable in a test without a
+                                           # fifteen-second test, and so a large estate's slow
+                                           # element listing can be accommodated deliberately.
 
 # Feeds
 FEED_POLL_INTERVAL_HOURS=6

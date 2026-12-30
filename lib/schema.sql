@@ -373,6 +373,14 @@ CREATE TABLE IF NOT EXISTS devices (
   mgmt_ip TEXT,
   smc_host TEXT,
   smc_port INTEGER DEFAULT 8082,
+  -- Forcepoint SMC administrative domain for this device's API client (added
+  -- 2026-12-30). NULL means none was configured, which is NOT the same as
+  -- "Shared Domain": the adapter falls back to that literal at login (matching
+  -- Forcepoint's own client, which always sends the key) but reports the
+  -- fallback on screen rather than applying it silently. An API client that
+  -- belongs to a named domain and logs in to Shared Domain sees a different set
+  -- of engines, or none, with nothing saying why.
+  smc_domain TEXT,
   allow_self_signed_ssl BOOLEAN NOT NULL DEFAULT true,
   site TEXT,
   asset_criticality TEXT NOT NULL DEFAULT 'medium', -- 'low' | 'medium' | 'high' | 'critical'
@@ -3612,3 +3620,19 @@ CREATE INDEX IF NOT EXISTS idx_indicator_hits_indicator
   ON indicator_hits (indicator_id, hit_date DESC);
 CREATE INDEX IF NOT EXISTS idx_indicator_hits_device
   ON indicator_hits (device_id, hit_date DESC) WHERE device_id IS NOT NULL;
+
+-- ---------------------------------------------------------------------------
+-- Forcepoint SMC administrative domain (2026-12-30)
+--
+-- /!\ THE COMPANION ALTER IS NOT OPTIONAL. `CREATE TABLE IF NOT EXISTS` guards
+-- table CREATION and says nothing about columns, so the declaration added to the
+-- `devices` body above reaches FRESH INSTALLS ONLY. Every already-deployed
+-- server keeps the old shape and the first query selecting this column crashes
+-- with "column devices.smc_domain does not exist" -- the trap CLAUDE.md names
+-- under "Database", where the CREATE TABLE body still looks correct in the diff.
+--
+-- No grant entry is needed: `devices` is granted at TABLE level in
+-- lib/schema-grants.sql, which that file documents as the reason
+-- devices.last_cve_assessed_at needed no entry of its own either. Checked, not
+-- assumed.
+ALTER TABLE devices ADD COLUMN IF NOT EXISTS smc_domain TEXT;

@@ -167,6 +167,14 @@ export default function DeviceForm({
   const [smcPort, setSmcPort] = useState(() =>
     isEdit && initialDevice.smc_port != null ? String(initialDevice.smc_port) : ''
   );
+  // Forcepoint SMC administrative domain. ⛔ BLANK IS NOT SILENTLY "Shared
+  // Domain": it is stored as NULL and the connectivity result SAYS which domain
+  // was used and that it was a fallback. An API client that belongs to a named
+  // domain but logs in to Shared Domain sees a different set of engines, or
+  // none, and a bare "Connected" gives the operator nothing to go on.
+  const [smcDomain, setSmcDomain] = useState(() =>
+    isEdit ? initialDevice.smc_domain || '' : ''
+  );
   const [mgmtIp, setMgmtIp] = useState(() =>
     isEdit ? initialDevice.mgmt_ip || '' : (seed ? seed.mgmtIp : ''));
   const [mgmtPort, setMgmtPort] = useState(() =>
@@ -337,6 +345,7 @@ export default function DeviceForm({
         body: JSON.stringify({
           smc_host: smcHost,
           smc_port: Number(smcPort) || config.defaultPort,
+          smc_domain: smcDomain,
           api_key: secret,
           allow_self_signed_ssl: allowSelfSignedSsl,
         }),
@@ -397,6 +406,9 @@ export default function DeviceForm({
       if (isSmc) {
         payload.smc_host = smcHost;
         payload.smc_port = willConnect ? (Number(smcPort) || config.defaultPort) : null;
+        // Sent even when blank so an edit can CLEAR a domain; the API stores a
+        // blank as NULL rather than as the literal fallback.
+        payload.smc_domain = smcDomain;
       } else {
         payload.mgmt_ip = mgmtIp;
         payload.mgmt_port = willConnect ? (Number(mgmtPort) || config.defaultPort) : null;
@@ -584,6 +596,35 @@ export default function DeviceForm({
               }}
               className="input"
             />
+          </div>
+          )}
+
+          {/* ⛔ VISIBLE, AND NEVER SILENTLY DEFAULTED (F6). Forcepoint's own
+              client always sends a domain and substitutes the literal "Shared
+              Domain" when none is given, so SecVault sends it too rather than
+              inventing an undocumented request shape with the key omitted — but
+              the fallback is stated in the test result instead of being applied
+              out of sight. Logging an API client that lives in a named domain
+              into Shared Domain shows a different set of engines, or none. */}
+          {willConnect && (
+          <div className="form-field">
+            <label htmlFor="device-smc-domain">Administrative Domain</label>
+            <input
+              id="device-smc-domain"
+              type="text"
+              placeholder="Shared Domain"
+              value={smcDomain}
+              onChange={(e) => {
+                setSmcDomain(e.target.value);
+                invalidateTest();
+              }}
+              className="input"
+            />
+            <p className="hint">
+              The SMC administrative domain this API client belongs to. Leave blank only if
+              this SMC uses no administrative domains — a blank falls back to
+              &quot;Shared Domain&quot;, and Test Connectivity will say so.
+            </p>
           </div>
           )}
         </>

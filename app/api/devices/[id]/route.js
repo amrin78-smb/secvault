@@ -36,6 +36,7 @@ const UPDATABLE_FIELDS = [
   'mgmt_port',
   'smc_host',
   'smc_port',
+  'smc_domain',
   'allow_self_signed_ssl',
   'site',
   'asset_criticality',

@@ -163,6 +163,15 @@ mgmt_ip                TEXT
 mgmt_port              INTEGER                            -- ALTER'd in; NULL = per-adapter default (443 api/22 ssh/8082 smc)
 smc_host               TEXT
 smc_port               INTEGER DEFAULT 8082
+smc_domain             TEXT                               -- ALTER'd in (v2.245.0). Forcepoint SMC administrative
+                                                          -- domain for this device's API client. NULL means NONE WAS
+                                                          -- CONFIGURED, which is NOT "Shared Domain": the adapter sends
+                                                          -- that literal as a fallback (matching Forcepoint's own client,
+                                                          -- which always sends the key) but REPORTS the fallback on screen
+                                                          -- rather than applying it silently. An API client that belongs to
+                                                          -- a named domain and logs in to Shared Domain sees a different set
+                                                          -- of engines, or none. No grant entry needed -- `devices` is
+                                                          -- granted at TABLE level.
 allow_self_signed_ssl  BOOLEAN NOT NULL DEFAULT true
 site                   TEXT
 asset_criticality      TEXT NOT NULL DEFAULT 'medium'    -- 'low'|'medium'|'high'|'critical'
