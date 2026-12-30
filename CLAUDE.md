@@ -1304,6 +1304,27 @@ is `http://localhost:8082/...`). This is also a credential boundary: the host ne
 response, so a hostile or merely misconfigured href cannot send the session cookie elsewhere, and
 `redirect: 'manual'` means a 3xx is refused rather than followed.
 
+⛔ **RULES ARE POLICY SUB-RESOURCES, AND AN INCOMPLETE RULESET IS NOT STORED (v2.246.0).** The SMC
+publishes FOUR rule collections as LINKS off the policy element — `fw_ipv4_access_rules`,
+`fw_ipv6_access_rules`, `fw_ipv4_nat_rules`, `fw_ipv6_nat_rules` — each resolving to `{href,name,type}`
+STUBS with every rule body behind its own GET. The adapter expected an inline array and so threw on
+every real policy. ⛔ **Two field-level bugs fell out of checking the real format, and no test could
+have caught either, because nothing had ever fed the parser a real rule shape:** `action` is a LIST
+on every API version this adapter supports (`{action:["allow"]}`), so no rule's action was readable
+at all; and a match field has THREE states (`{any:true}` / `{none:true}` / `{src:[...]}`), with
+`{none:true}` — a rule that can NEVER fire — previously collapsing to the same `[]` as a rule whose
+objects could not be resolved. ⛔ **A rule SECTION is a heading with no type discriminator** (a body
+with neither `sources` nor `destinations`); stored as a rule it is a row matching nothing, and the
+guide's one and only rule example is itself a section, which is why no source/destination/service
+field name appears anywhere in it. ⛔ **`getRules()` REFUSES to store a ruleset that could make the
+analysis lie**, naming which of two causes applies — `missing` (a rule that exists could not be read,
+so the ruleset is SHORTER than reality and every absence-based finding is unsound) or `order_unknown`
+(all rules read, but the evaluation order across a policy and its template is not exposed by the API,
+and that order is exactly what shadow/redundant/reorder findings are computed from). The two are
+never summed. ⛔ **Forcepoint rules carry NO hit count at all**, so `hit_count` is always NULL for
+this vendor — a measured absence, which is why `unused` can never be raised from it. Full field-level
+reference: `.ai-codex/connectors.md`.
+
 ⛔ **`devices.smc_domain` IS PART OF THE LOGIN AND IS NEVER DEFAULTED SILENTLY.** Forcepoint's own
 client always sends a domain, substituting the literal `"Shared Domain"` when none is given — so
 SecVault sends it too rather than inventing an undocumented request shape, but it REPORTS the

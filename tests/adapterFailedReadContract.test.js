@@ -356,30 +356,59 @@ describe('Check Point Ordered Layers — never pick an access layer positionally
 // Forcepoint (SMC REST) — code-confirmed only, no live SMC in this deployment.
 // ---------------------------------------------------------------------------
 
-describe('Forcepoint parsePolicy() — failed read vs empty policy', () => {
+describe('Forcepoint parseRuleRecords() — failed read vs empty rulebase', () => {
+  // ⛔ THIS USED TO TEST parsePolicy(), WHOSE CONTRACT THE SMC API NEVER HAD. It
+  // fed `{rules:[...]}` and `{fw_ipv4_access_rules:[...]}` as INLINE ARRAYS on a
+  // policy element. Both are LINKS: each resolves to a list of {href,name,type}
+  // stubs with every rule body behind its own GET. So the old tests passed over a
+  // function that threw on every real policy — the fixtures were the only shape it
+  // ever saw, and they were a shape the server does not produce.
+  //
+  // What carries over unchanged is the PROPERTY worth pinning: a failed read must
+  // throw, never return [], because collectAndStore() DELETEs this device's
+  // firewall_rules before reinserting whatever getRules() hands back.
   beforeEach(muteConsole);
   afterEach(restoreConsole);
 
-  it('returns the rules from a well-formed policy element', () => {
-    const rules = fpParser.parsePolicy({ rules: [{ name: 'r1', action: 'allow' }] }, [], []);
+  const accessRule = (tag) => ({
+    rel: 'fw_ipv4_access_rules',
+    kind: 'access',
+    family: 'ipv4',
+    body: {
+      tag,
+      sources: { any: true },
+      destinations: { any: true },
+      services: { any: true },
+      action: { action: ['allow'] },
+    },
+  });
+
+  it('returns the rules from well-formed rule records', () => {
+    const { rules } = fpParser.parseRuleRecords([accessRule('1.0')], [], []);
     assert.equal(rules.length, 1);
+    assert.equal(rules[0].action, 'allow');
   });
 
-  it('returns [] for a genuinely empty policy — the known field is PRESENT but empty', () => {
-    assert.deepEqual(fpParser.parsePolicy({ rules: [] }, [], []), []);
-    assert.deepEqual(fpParser.parsePolicy({ fw_ipv4_access_rules: [] }, [], []), []);
+  it('returns [] for a genuinely empty rulebase — an empty ARRAY is a real answer', () => {
+    assert.deepEqual(fpParser.parseRuleRecords([], [], []).rules, []);
   });
 
-  it('THROWS on a null policy element — smc.getPolicy() returns null for a non-JSON HTTP-200', () => {
-    // Used to console.warn and return []. The comment in index.js named this
-    // exact failure and then guarded only the catch branch.
-    assert.throws(() => fpParser.parsePolicy(null, [], []), /failed read, not an empty rulebase/);
-    assert.throws(() => fpParser.parsePolicy(undefined, [], []), /failed read, not an empty rulebase/);
-    assert.throws(() => fpParser.parsePolicy('<html>proxy</html>', [], []), /failed read/);
+  it('THROWS when handed anything that is not an array of records', () => {
+    // A non-array is the absence of an answer. [] is the affirmative answer "this
+    // firewall has no rules", and the two must never be collapsed.
+    assert.throws(() => fpParser.parseRuleRecords(null, [], []), /failed read, not an empty rulebase/);
+    assert.throws(() => fpParser.parseRuleRecords(undefined, [], []), /failed read, not an empty rulebase/);
+    assert.throws(() => fpParser.parseRuleRecords('<html>proxy</html>', [], []), /failed read/);
+    assert.throws(() => fpParser.parseRuleRecords({ rules: [] }, [], []), /failed read/);
   });
 
-  it('THROWS when neither known rules field exists — a field-name change, not an empty policy', () => {
-    assert.throws(() => fpParser.parsePolicy({ some_new_field: [] }, [], []), /field names may have changed/);
+  it('⛔ an unreadable rule BODY is dropped from the rows and counted, never silently kept', () => {
+    const { rules, fieldGaps } = fpParser.parseRuleRecords(
+      [accessRule('1.0'), { rel: 'fw_ipv4_access_rules', kind: 'access', family: 'ipv4', body: null }],
+      [], []
+    );
+    assert.equal(rules.length, 1, 'the unreadable one must not become a row');
+    assert.ok(fieldGaps.includes('unreadable_rule_body'), 'and the caller must be told');
   });
 });
 

@@ -155,45 +155,100 @@ caller must redact first (see below).
    Returns `null` on no match; `_resolveEngine()` then throws, naming candidates via
    `parser.js:describeEngineCandidates()`. This resolver is used by `getVersion`, `getRules`, AND
    `getConfig` — no positional `engines[0]` fallback survives anywhere in the current code.
-3. ⛔ **`getRules()` IS DELIBERATELY NOT IMPLEMENTED AS OF v2.245.0 — it throws a named refusal,
-   and that is more honest than what it did before.** `parser.js:parsePolicy()` requires
-   `policyElement.rules` or `.fw_ipv4_access_rules` to be an ARRAY OF RULE OBJECTS. On a real SMC it
-   is neither: the guide documents `fw_ipv4_access_rules` / `fw_ipv6_access_rules` /
-   `fw_ipv4_nat_rules` / `fw_ipv6_nat_rules` as **LINKS off the policy element**, each resolving to a
-   list of `{href,name,type}` **stubs**, with every rule's content behind its own GET. So neither
-   field name is ever present as a rules array and `parsePolicy()` threw on every real policy. The
-   rebuild (IPv4+IPv6 access rules, NAT rules, sections, inherited template rules, evaluation order,
-   source policy, and a `partial` flag that must stop the analysis reporting a clean result) is the
-   next piece of work. ⛔ The refusal THROWS rather than returning `[]` — `collectAndStore()` DELETEs
-   `firewall_rules` before reinserting, so an empty array wipes the stored ruleset and reports
-   success. Policy resolution was, and will remain, identity-based via the *matched engine's own*
-   `fw_policy`/`policy` reference, never a positionally-picked policy from the server's full list.
-   (`smc.js:getPolicy()` no longer exists; the rule element's own documented fields are
-   `is_disabled`, `rank`, `tag`, `key`, `parent_policy`, `comment`, `read_only`, `system`.)
-4. **`getRules()` throws on true failure, `[]` only for an honestly-empty policy.**
-   `parser.js:parsePolicy()` checks field *presence* (`hasOwnProperty`) separately from resolved
-   content for both known field names (`rules` / `fw_ipv4_access_rules`) — throws only when NEITHER
-   field exists on the element at all; returns `[]` when a known field is present but empty.
-5. **Redaction: `parser.js:redactEngineElement(value, depth)`**, keyword pattern
+3. ⛔ **RULES ARE POLICY SUB-RESOURCES, NOT AN INLINE ARRAY (rebuilt v2.246.0).** The guide
+   documents FOUR links off the policy element, quoted verbatim: `fw_ipv4_access_rules`,
+   `fw_ipv6_access_rules`, `fw_ipv4_nat_rules`, `fw_ipv6_nat_rules`. Each resolves to a list of
+   `{href,name,type}` **stubs**, and every rule's body is behind its OWN GET
+   (`/7.4/elements/fw_policy/56/fw_ipv4_access_rule/514`). `parser.parsePolicy()` required
+   `policyElement.rules` or `.fw_ipv4_access_rules` to be an array of rule OBJECTS, so it threw on
+   every real policy. Replaced by `parser.parseRuleRecords()` + `smcRuleModel.assembleRuleset()`.
+   ⛔ **THE PER-RULE FIELD MAPPING WAS ALREADY RIGHT and that is the useful half of this finding** —
+   `sources.src`, `destinations.dst`, `services.service`, `is_disabled`, `key`, `comment` and
+   `options.log_level` were all confirmed field by field against Forcepoint's own client. The
+   RETRIEVAL model was wrong, not the fields.
+   ⛔ Policy resolution is still identity-based via the matched engine's own `fw_policy`/`policy`
+   reference, never a positionally-picked policy from the server's full list.
+4. ⛔ **TWO FIELD-LEVEL BUGS FELL OUT OF CHECKING THE RULE FORMAT, AND NEITHER WAS VISIBLE TO ANY
+   TEST, because nothing had ever fed the parser a real rule shape.**
+   **(a) `action` IS A LIST on every version this adapter supports.** Forcepoint's `ActionMixin`:
+   API `<= 6.5` writes `dict(action="allow")`, *otherwise* `dict(action=["allow"])`, and `rule.py`
+   states "SMC version >= 6.6.0 requires the use of a list of strings for rule actions". SecVault
+   speaks 7.3/7.4, so the LIST is the normal form — and the old code passed `rule.action.action`
+   straight into `mapAction()`, which would have been handed `["allow"]` and matched no verb. A rule
+   whose action cannot be read cannot be judged to ALLOW, which is what `any_any`,
+   `overly_permissive` and every shadow/redundancy finding turns on. Both forms are accepted.
+   **(b) A MATCH FIELD HAS THREE STATES.** `{any:true}` / `{none:true}` / `{src:[hrefs]}` (the key
+   is the class's `typeof`: `src`/`dst`/`service`). The old parser read only the list form and
+   `{any:true}`; `{none:true}` fell through to `[]`, making a rule that can NEVER FIRE
+   indistinguishable from a rule whose objects failed to resolve. Opposite facts. `none` now
+   survives to the stored row as the literal `'none'`, and an unrecognised shape is counted rather
+   than silently emptied.
+5. ⛔ **A RULE SECTION IS A HEADING AND HAS NO TYPE DISCRIMINATOR.** There is no `RuleSection` class
+   and no section `typeof` anywhere: `create_rule_section` posts `{"comment": name}` through the
+   SAME rule class, and the library's own and only test is a shape heuristic — a body with neither
+   `sources` nor `destinations`. ⛔ **[G]'s ONE AND ONLY RULE EXAMPLE IS ITSELF A SECTION**, which is
+   why no source/destination/service field name appears anywhere in the guide: it prints rule @514.0
+   as `{comment,is_disabled,key,link,parent_policy,rank,read_only,system,tag}` and remarks that it
+   "seems to be a comment rule". Do not take that example for a rule's shape. A section stored as a
+   rule would be a row with no source, no destination, no service and no action — which
+   `ruleAnalysis.js` reads as a rule matching nothing, and which pads every rule count with headings.
+6. ⛔ **NAT LIVES INSIDE `options`, BESIDE THE LOG SETTINGS — there is no `nat` key.**
+   `dynamic_src_nat` / `static_src_nat` / `static_dst_nat`, with `used_on` alongside. ⛔ **A NAT rule
+   carries NO action at all** (`def action(self) -> None: pass`), so an absent action on a NAT rule
+   is CORRECT and must not be counted as unreadable — counting it would mark every NAT-bearing
+   policy unanalysable.
+7. ⛔ **AN INCOMPLETE RULESET IS NOT STORED (v2.246.0).** `collectAndStore()` DELETEs
+   `firewall_rules` and reinserts, and every engine downstream reads the result as the complete,
+   ordered rulebase; there is no column yet to carry "partial". So `getRules()` REFUSES by name,
+   leaving the previously stored ruleset untouched. ⛔ **TWO CAUSES, NEVER SUMMED:**
+   `missing:*` (a rule that exists could not be read — 403, result cap, unrecognised paging field,
+   unreadable body or match field; the ruleset would be SHORTER than reality, so every
+   absence-based finding is unsound) and `order_unknown:*` (every rule was read, but the evaluation
+   order across a policy and its template could not be established; nothing is hidden, the SEQUENCE
+   is uncertain — and sequence is exactly what `shadow`/`redundant`/`reorder_candidate` are computed
+   from). ⛔ **ABSENT IS NOT PARTIAL**: a policy publishing no `fw_ipv6_access_rules` link has no
+   IPv6 collection to read, which is a measurement, not a gap in ours — marking it partial would
+   flag almost every IPv4-only policy and make the flag meaningless.
+8. ⛔ **TEMPLATE RULES ARE A SEPARATE FETCH AND THE SERVER MAY ALREADY INCLUDE THEM.** A policy
+   carries a `template` href; Forcepoint's client does NO merging and reaches inherited rules
+   through `policy.template.fw_ipv4_access_rules`. Whether the server's own listing ALSO returns
+   them is documented nowhere, so both are read and deduplicated on `(parent_policy, tag)`.
+   ⛔ **Where the template's insert point places the policy's own rules is NOT exposed by the API**,
+   so any policy with a template is `order_unknown` and its ruleset is refused rather than stored in
+   a guessed order. **This is the single most likely thing to need revisiting on first live
+   contact** — if a template's rule listing turns out to include insert-point entries, the real
+   position becomes readable and the refusal can be lifted.
+9. ⛔ **FORCEPOINT RULES CARRY NO HIT COUNT, AND THAT IS A MEASURED ABSENCE.** Nothing in the rule
+   element holds one — checked across the whole guide and Forcepoint's entire rule model.
+   `hit_count` is therefore ALWAYS `null` (NOT MEASURED) for this vendor, so `ruleAnalysis.js` can
+   never raise `unused` from it. A `0` here would fabricate an unused-rule finding for every
+   Forcepoint rule in the estate — the `hit_count DEFAULT 0` bug CLAUDE.md names as canonical.
+10. **`getRules()` throws on true failure, `[]` only for an honestly-empty policy.** Unchanged in
+   principle and re-expressed for the new model: `parser.js:parseRuleRecords()` throws when handed
+   anything that is not an ARRAY of rule records, and returns `[]` only for a genuinely empty array.
+   ⛔ The old wording described `parsePolicy()`'s `hasOwnProperty` check over `rules` /
+   `fw_ipv4_access_rules`, which guarded a contract the API never had — those are links, not inline
+   arrays. Corrected rather than deleted, because a wrong note outlives the code it describes.
+11. **Redaction: `parser.js:redactEngineElement(value, depth)`**, keyword pattern
    `/secret|password|passwd|psk|private[-_]?key|community|credential|token|api[-_]?key|phash|
    pre[-_]?shared|keytab/i` (widened 2026-07-19 after `phash`/`pre-shared`/`keytab` were found
    missing in an audit — this is the SAME class of gap that caused a real production secret leak
    documented in CLAUDE.md's config-diff section). Called in `index.js:getConfig()` **before**
    `parser.parseConfig()` and before the object leaves the adapter — confirmed to run before
    persistence, not after.
-6. **SNMP is the one deliberate, documented exception to "never touch anything but the SMC."**
+12. **SNMP is the one deliberate, documented exception to "never touch anything but the SMC."**
    `getSnmpMetrics()` requires `device.snmp_host` explicitly — **throws if unset, no fallback to
    `smc_host` or `mgmt_ip`**. Does not call `_getConn()`/`smc.js`/`_resolveEngine()` at all; uses a
    completely separate `credential_type='snmp'`. Every other method still goes exclusively through
    the SMC. OIDs are from STONESOFT-FIREWALL-MIB (Forcepoint NGFW's legacy Stonesoft branding) —
    `lowConfidence: true` is hardcoded unconditionally for this vendor, unlike Cisco ASA/Fortinet.
-7. **`{any: true}` ref resolution.** SMC's convention for an unrestricted src/dst/service is the
+13. **`{any: true}` ref resolution.** SMC's convention for an unrestricted src/dst/service is the
    object `{any: true}`, not a string — `parser.js:resolveRef()` special-cases this to the literal
    string `'any'`. Without this, `String({any:true})` → `"[object Object]"`, which
    `ruleAnalysis.js`'s `isAny()` never matches, silently defeating `any_any`/`overly_permissive`/
    `shadow`/`redundant`/`reorder_candidate` detection on a genuine Forcepoint allow-any rule. This
    was a real bug, fixed.
-8. **Live Validation Status: NOTHING in this adapter has been confirmed against a real SMC**, and
+14. **Live Validation Status: NOTHING in this adapter has been confirmed against a real SMC**, and
    the real API is not enabled yet (`:8082` answers ECONNREFUSED today — a provider-side state, not
    a defect here). ⛔ What CHANGED in v2.245.0 is that the PROTOCOL is no longer doc-derived
    guesswork: login, logout, version discovery, entry points, element paths and the collection
@@ -210,13 +265,13 @@ caller must redact first (see below).
    `JSON.stringify(engineElement)` unredacted, writing the full element to `engine.log`, which is
    exactly what `parser.redactEngineElement()` exists to prevent (its pattern covers `phash`,
    `pre-shared`, `keytab`). `admin_user` was redacted there and the engine element was not.
-9. `getObjects()` deliberately does NOT fail-loud like `getRules()` — each of network/service
+15. `getObjects()` deliberately does NOT fail-loud like `getRules()` — each of network/service
    fetch+parse is independently try/caught, degrading to `[]` per sub-array (no destructive
    DELETE-then-nothing risk for the object catalog the way there is for `firewall_rules`). ⛔ Since
    v2.245.0 both are resolved from the server's own entry points, capped at 5,000, and a 403 on
    either type is recorded and skipped rather than thrown — a Viewer scoped to one administrative
    domain is EXPECTED to be refused some element types.
-10. ⛔ **A 403 IS RECORDED AND SKIPPED, NEVER SILENTLY AN EMPTY RESULT (v2.245.0).** `session.skipped`
+16. ⛔ **A 403 IS RECORDED AND SKIPPED, NEVER SILENTLY AN EMPTY RESULT (v2.245.0).** `session.skipped`
    carries `{rel, reason, message}` for every refused or truncated read, and the collection reports
    `partial` with reasons. **But every engine type being refused THROWS** a permission error rather
    than returning `[]`: a fleet nobody can read must not look like a fleet with nothing in it.

@@ -383,24 +383,24 @@ test('⛔ the registry key never contains the API key', async () => {
   assert.match(key, /smc\.example\.test:8082:thaiunion:[0-9a-f]{12}/);
 });
 
-// ── getRules is honestly refused until Batch B ──────────────────────────────
+// ── getRules collects, and refuses to store an unsound ruleset ──────────────
 
-test('⛔ getRules THROWS rather than returning [] while it is being rebuilt', async () => {
-  // collectAndStore() DELETEs this device's firewall_rules before reinserting
-  // whatever getRules() returns, so an empty array would wipe the stored ruleset
-  // and report success. The refusal names why.
+test('⛔ getRules collects every rule family rather than throwing a placeholder', async () => {
+  // In the previous release this threw a named refusal, because the rule model
+  // had not been rebuilt yet. It now collects. The detailed rule assertions live
+  // in tests/forcepointRules.test.js; this one only pins that the refusal is gone
+  // and that the shape handed back is a real ruleset.
   const mock = await startMockSmc();
   try {
     const adapter = new ForcepointAdapter({ device: deviceFor(mock), pool: fakePool });
-    await assert.rejects(
-      () => adapter.getRules(),
-      (err) => {
-        assert.match(err.message, /being rebuilt against the real SMC rule model/);
-        assert.match(err.message, /fw_ipv4_access_rules/);
-        assert.match(err.message, /Refusing to return an empty ruleset/);
-        return true;
-      }
-    );
+    const rules = await adapter.getRules();
+
+    assert.ok(Array.isArray(rules), 'getRules returns NormalizedRule[]');
+    assert.ok(rules.length > 0);
+    for (const rule of rules) {
+      assert.ok(Object.prototype.hasOwnProperty.call(rule, 'sequence_number'));
+      assert.equal(rule.hit_count, null, 'the SMC publishes no hit count at all');
+    }
   } finally {
     await mock.close();
   }

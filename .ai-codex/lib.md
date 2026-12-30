@@ -2768,7 +2768,7 @@ network topology.
 
 ## lib/adapters/forcepoint/index.js
 
-`ForcepointAdapter` (class extends FirewallAdapter) — SMC-only adapter (never SSHes to engines). Methods: `_getConn()` (adds `domain` from `devices.smc_domain`), `_withSession(fn)` (acquires the SHARED per-SMC session via smcSessionRegistry, releases in `finally`), `testConnectivity()` (v2.245.0: logs in, reads one element, logs out — it previously called the UNAUTHENTICATED `GET /api`, so a wrong key reported "Connected"), `_resolveEngine(session)` (strict name-match, throws on ambiguity, and names a truncated/partly-refused listing so it cannot read as "wrong device name"), `getVersion()`, `getRules()` (⛔ **throws a named refusal as of v2.245.0** — the SMC exposes rules as policy SUB-RESOURCES, not an inline array; never returns [] on failure), `getConfig()` (redacts via `parser.redactEngineElement`; `admin_user` resolved from the entry-point list and reported UNKNOWN rather than zero when absent or refused), `getObjects()` (server-wide network/service catalog, capped, degrades per-category), `getSnmpMetrics()` (DELIBERATE exception — polls `device.snmp_host` directly via UDP SNMP, required field for this vendor, always `lowConfidence:true`). [SENSITIVE]
+`ForcepointAdapter` (class extends FirewallAdapter) — SMC-only adapter (never SSHes to engines). Methods: `_getConn()` (adds `domain` from `devices.smc_domain`), `_withSession(fn)` (acquires the SHARED per-SMC session via smcSessionRegistry, releases in `finally`), `testConnectivity()` (v2.245.0: logs in, reads one element, logs out — it previously called the UNAUTHENTICATED `GET /api`, so a wrong key reported "Connected"), `_resolveEngine(session)` (strict name-match, throws on ambiguity, and names a truncated/partly-refused listing so it cannot read as "wrong device name"), `getVersion()`, `getRules()` (⛔ **rebuilt v2.246.0** — collects all FOUR documented families (IPv4/IPv6 access + IPv4/IPv6 NAT) by following the policy element's own links, fetching each rule body with bounded concurrency, plus the template policy's rules when one is set; ⛔ **REFUSES to store an incomplete or order-uncertain ruleset** rather than letting the analysis read a short one as complete; never returns [] on failure), `getConfig()` (redacts via `parser.redactEngineElement`; `admin_user` resolved from the entry-point list and reported UNKNOWN rather than zero when absent or refused), `getObjects()` (server-wide network/service catalog, capped, degrades per-category), `getSnmpMetrics()` (DELIBERATE exception — polls `device.snmp_host` directly via UDP SNMP, required field for this vendor, always `lowConfidence:true`). [SENSITIVE]
 
 ## lib/adapters/forcepoint/smc.js
 
@@ -2783,6 +2783,10 @@ network topology.
 `fetchList(session, href, {rel, cap, allow403})` -> `Promise<{items, forbidden, capped, partial, partialReasons}>` — reads the documented `{"result":[...]}` envelope. ⛔ An unrecognised paging/truncation field marks the result PARTIAL and logs the field NAME rather than assuming completeness.
 `getElement(session, href, {rel, allow403})` -> `Promise<object|null>` — single element; `null` only for a recorded 403.
 `getEngines(session, {cap})` -> `Promise<{engines, absentTypes, partial, partialReasons, skipped}>` — enumerates `ENGINE_RELS` ∩ the server's published entry points. ⛔ A 403 on one type is skipped and recorded; EVERY type refused THROWS rather than returning [].
+`linkRel(element, rel)` -> `string|null` — reads a rel from an ELEMENT's own `link` array (rule collections hang off the policy element, not off the server-wide entry points).
+`getRuleCollection(session, policyElement, familyDef, {cap})` -> `Promise<{entries, partialReasons, absent}>` — one rule family: the stub list, then every rule body with bounded concurrency. ⛔ An ABSENT link is `absent:true` with NO partial reason (nothing to read is a measurement); a 403 or a cap IS `missing:*`.
+`getPolicyRuleCollections(session, policyElement, {cap})` -> `Promise<{collections, policyHref, hasTemplate}>` — all four families off the policy, plus all four off its `template` policy when it has one.
+`MAX_RULES_PER_FAMILY` (2000) — every rule needs its own GET, so this is the one place the request count is unbounded by the data.
 `probeAuthorizedRead(session)` -> `Promise<{ok, via, matched}|{ok:false, reason, message}>` — the authorised read Test Connectivity depends on: a `host` lookup filtered to an improbable term, so a 200 proves authentication AND authorisation without serialising the estate.
 `mapWithConcurrency(items, fn, limit?)` -> `Promise<any[]>` — order-preserving, at most `limit` in flight (default 4, `SMC_MAX_CONCURRENCY`).
 `logElementShape(label, element)` / `resetShapeLogForTests()` — one-shot `[SMC shape]` log of field NAMES only. ⛔ Never values: the old `[SMC Debug]` log wrote the whole unredacted engine element to disk.
@@ -2811,10 +2815,21 @@ PURE protocol decisions — no network, no pool, node builtins only. Every endpo
 `sessionKeyFor(conn)` -> `string` — `host:port:domain:<sha256 prefix>`. ⛔ Never the API key itself; a registry key reaches logs and error messages.
 `closeAll()`, `activeSessionCount()`, `leaseCountFor(conn)` — shutdown and test support.
 
+## lib/adapters/forcepoint/smcRuleModel.js
+
+PURE. The SMC rule model: which families exist, how a match field is shaped, how a section is told from a rule, and how a ruleset is assembled in evaluation order with its completeness recorded. Every fact is quoted from the 7.4 guide or Forcepoint's own client in the file header.
+`RULE_FAMILIES` — the four documented policy links and their per-rule element types: `fw_ipv4_access_rules`/`fw_ipv6_access_rules`/`fw_ipv4_nat_rules`/`fw_ipv6_nat_rules`.
+`matchField(value, listKey)` -> `{state, refs}` — ⛔ FOUR outcomes: `any` (`{any:true}`), `none` (`{none:true}`), `list` (`{src|dst|service:[...]}`), `unknown`. `none` and `unknown` are OPPOSITE facts (a rule that can never fire vs a rule we could not read) and were previously both `[]`.
+`normaliseAction(value)` -> `{verb, verbs, readable}` — ⛔ accepts the LIST form (`{action:["allow"]}`), which is what API 6.6+ and therefore 7.3/7.4 send, as well as the legacy string. The first verb is the action; the rest are modifiers.
+`isRuleSection(body)` -> `boolean` — a body with neither `sources` nor `destinations`. ⛔ There is no type discriminator for a section; this heuristic is Forcepoint's own.
+`natSummary(body)` -> `{present, kinds}` — NAT lives inside `options`, beside the log settings; `NAT_KEYS` are `dynamic_src_nat`/`static_src_nat`/`static_dst_nat`.
+`assembleRuleset(collections, {policyHref, hasTemplate})` -> `{rules, sections, skipped, partial, partialReasons, missing, orderUnknown}` — evaluation order is the server's list order; template rules come first and are labelled `inherited` with their source policy; duplicates across the policy/template fetch collapse on `(parent_policy, tag)`.
+`INCOMPLETENESS` — ⛔ `missing` (a rule that exists could not be read) and `order_unknown` (all rules read, sequence uncertain) are separate verdicts and are never summed.
+
 ## lib/adapters/forcepoint/parser.js
 
 `parseEngineVersion(engineElement)` -> `{version_string, version_tuple, model}` — checks `software_version`/`version`/`engine_version`/`dynamic_package` candidates in that preference order.
-`parsePolicy(policyElement, networkElements, serviceElements)` -> `NormalizedRule[]` — throws when neither `rules` nor `fw_ipv4_access_rules` field is present at all (retrieval failure, not empty ruleset).
+`parseRuleRecords(records, networkElements, serviceElements)` -> `{rules: NormalizedRule[], fieldGaps: string[]}` — normalises already-fetched rule BODIES. ⛔ Throws when handed anything that is not an array (a failed read, not an empty rulebase). Replaces `parsePolicy()`, whose inline-array contract the SMC API never had. `fieldGaps` reports rules that were READ but could not be understood (unreadable action or match field on an ACCESS rule), which the caller treats as `missing`.
 `parseConfig(engineElement)` -> `{raw, parsed}` — wraps an ALREADY-REDACTED engine element; caller must redact first.
 `findEngineByIdentity(engines, device)` -> `object|null` — strict case-insensitive name match, never falls back to positional pick.
 `describeEngineCandidates(engines, limit?)` -> `string` — human-readable candidate list for error messages.

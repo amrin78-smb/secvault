@@ -51,6 +51,7 @@ const ENGINES = Object.freeze({
       element: {
         name: 'MOCK-FW-ALPHA',
         engine_version: 'version 7.3.5 #1234',
+        fw_policy: { href: 'ELEM/fw_policy/56' },
         key: 1001,
         read_only: false,
         system: false,
@@ -89,6 +90,144 @@ const ENGINES = Object.freeze({
   ],
 });
 
+// Invented rules. ⛔ EVERY SHAPE HERE IS THE DOCUMENTED ONE, not a convenient one:
+// a match field is {any:true} / {none:true} / {src:[hrefs]}, the action is an
+// OBJECT whose `action` key holds a LIST (the form API 6.6+ requires, which is
+// what 7.3/7.4 are), `is_disabled` is the enable flag, `tag` is the stable rule
+// id, and NAT lives inside `options` beside the log settings. A rule SECTION is a
+// body with neither `sources` nor `destinations` — there is no type
+// discriminator for one, which is the whole reason it has to be detected by shape.
+const RULES = Object.freeze({
+  fw_ipv4_access_rule: [
+    {
+      id: 501,
+      body: {
+        name: 'Allow web out',
+        tag: '501.0',
+        key: 2501,
+        rank: 1,
+        is_disabled: false,
+        comment: 'invented rule',
+        sources: { src: ['ELEM/network_elements/9001'] },
+        destinations: { any: true },
+        services: { service: ['ELEM/service_elements/8001'] },
+        action: { action: ['allow'] },
+        options: { log_level: 'stored' },
+      },
+    },
+    {
+      id: 502,
+      body: {
+        // A rule SECTION: no sources, no destinations. Must not become a rule row.
+        comment: 'Branch office rules',
+        tag: '502.0',
+        key: 2502,
+        rank: 2,
+        is_disabled: false,
+      },
+    },
+    {
+      id: 503,
+      body: {
+        name: 'Disabled catch-all',
+        tag: '503.0',
+        key: 2503,
+        rank: 3,
+        is_disabled: true,
+        sources: { any: true },
+        destinations: { any: true },
+        services: { any: true },
+        action: { action: ['discard'] },
+        options: { log_level: 'none' },
+      },
+    },
+    {
+      id: 504,
+      body: {
+        name: 'Matches nothing',
+        tag: '504.0',
+        key: 2504,
+        rank: 4,
+        is_disabled: false,
+        // ⛔ The third match state. Collapsing this to [] makes a rule that can
+        // never fire indistinguishable from one whose objects failed to resolve.
+        sources: { none: true },
+        destinations: { any: true },
+        services: { any: true },
+        action: { action: ['refuse'] },
+      },
+    },
+  ],
+  fw_ipv6_access_rule: [
+    {
+      id: 601,
+      body: {
+        name: 'Allow IPv6 web out',
+        tag: '601.0',
+        key: 2601,
+        rank: 1,
+        is_disabled: false,
+        sources: { any: true },
+        destinations: { any: true },
+        services: { service: ['ELEM/service_elements/8001'] },
+        action: { action: ['allow'] },
+      },
+    },
+  ],
+  fw_ipv4_nat_rule: [
+    {
+      id: 701,
+      body: {
+        name: 'Branch source NAT',
+        tag: '701.0',
+        key: 2701,
+        rank: 1,
+        is_disabled: false,
+        sources: { src: ['ELEM/network_elements/9001'] },
+        destinations: { any: true },
+        services: { any: true },
+        used_on: { any: true },
+        // ⛔ NAT sits INSIDE options, beside the log settings — there is no `nat`
+        // key. And a NAT rule carries NO action, which is correct rather than a gap.
+        options: {
+          log_level: 'stored',
+          dynamic_src_nat: {
+            automatic_proxy: true,
+            translation_values: [{ ip_descriptor: '198.51.100.7', min_port: 1024, max_port: 65535 }],
+          },
+        },
+      },
+    },
+  ],
+  fw_ipv6_nat_rule: [],
+});
+
+// One inherited rule, served only by the template policy.
+const TEMPLATE_RULES = Object.freeze([
+  {
+    id: 801,
+    body: {
+      name: 'Template deny all',
+      tag: '801.0',
+      key: 2801,
+      rank: 1,
+      is_disabled: false,
+      sources: { any: true },
+      destinations: { any: true },
+      services: { any: true },
+      action: { action: ['discard'] },
+    },
+  },
+]);
+
+// Invented objects, so rule references resolve to names rather than hrefs.
+const NETWORK_ELEMENTS = Object.freeze([
+  { id: 9001, name: 'MOCK-BRANCH-NET', type: 'network', body: { name: 'MOCK-BRANCH-NET', ipv4_network: '10.77.1.0/24' } },
+]);
+const SERVICE_ELEMENTS = Object.freeze([
+  { id: 8001, name: 'MOCK-HTTPS', type: 'tcp_service', body: { name: 'MOCK-HTTPS', min_dst_port: 443, max_dst_port: 443 } },
+]);
+
 // Element types the mock publishes in its entry-point list. `host` is here
 // because the guide's own examples use it and because SecVault's connectivity
 // probe reads it.
@@ -118,6 +257,8 @@ const ELEMENT_RELS = Object.freeze([
  * @param {number}   [options.busyStatus]      503 (default) or 429.
  * @param {object}   [options.extraListFields] Extra top-level fields on list responses.
  * @param {boolean}  [options.noCookieOnLogin] Return 200 from login but set no cookie.
+ * @param {boolean}  [options.withTemplate]   Give the policy a `template` href with its own rules.
+ * @param {string[]} [options.absentRuleRels] Rule-family rels to OMIT from the policy's link array.
  * @param {string[]} [options.redirectPaths]  Path substrings answered with a 302 to `redirectTo`.
  * @param {string}   [options.redirectTo]     Absolute Location for those redirects.
  */
@@ -136,6 +277,8 @@ async function startMockSmc(options = {}) {
     busyStatus = 503,
     extraListFields = null,
     noCookieOnLogin = false,
+    withTemplate = false,
+    absentRuleRels = [],
     redirectPaths = [],
     redirectTo = 'https://evil.test/7.4/elements/host',
   } = options;
@@ -175,9 +318,22 @@ async function startMockSmc(options = {}) {
 
     const base = `${hrefScheme}://${hrefHost || `127.0.0.1:${server.address().port}`}`;
 
+    // The fixtures above hold `ELEM/<type>/<id>` placeholders, because the real
+    // base URL is not known until a request arrives (the port is assigned at
+    // listen time, and `hrefHost` may override the host to simulate NAT). They
+    // are expanded here so every href the mock emits is a genuine absolute URL,
+    // exactly as the SMC returns.
+    // ⛔ The version is derived from the PATH here rather than read from the
+    // `version` binding below: `send` is defined before that const, so touching
+    // it from here is a temporal-dead-zone ReferenceError at the first response.
+    const verFromPath = (/^\/(\d+\.\d+)(\/|$)/.exec(path) || [])[1] || versions[versions.length - 1];
+    const expand = (value) =>
+      JSON.parse(JSON.stringify(value).split('ELEM/').join(`${base}/${verFromPath}/elements/`));
+
     const send = (status, body, headers = {}) => {
       const finish = () => {
-        const payload = typeof body === 'string' ? body : JSON.stringify(body);
+        const resolved = typeof body === 'string' ? body : expand(body);
+        const payload = typeof resolved === 'string' ? resolved : JSON.stringify(resolved);
         res.writeHead(status, { 'content-type': 'application/json', ...headers });
         res.end(status === 204 ? undefined : payload);
       };
@@ -289,19 +445,92 @@ async function startMockSmc(options = {}) {
       return send(403, { message: 'permission denied' });
     }
 
+    const ruleRels = ['fw_ipv4_access_rules', 'fw_ipv6_access_rules', 'fw_ipv4_nat_rules', 'fw_ipv6_nat_rules'];
+    const ruleTypeFor = (r) => r.replace(/s$/, '');
+
+    // A rule family listing hanging off a policy:
+    //   /<ver>/elements/fw_policy/56/fw_ipv4_access_rules
+    const familyMatch = /^\/[\d.]+\/elements\/(fw_policy|fw_template_policy)\/(\d+)\/(fw_\w+_rules)$/.exec(path);
+    if (familyMatch) {
+      const [, holder, holderId, familyRel] = familyMatch;
+      if (forbidden.has(familyRel)) return send(403, { message: 'permission denied' });
+      const type = ruleTypeFor(familyRel);
+      // The template serves ONLY its own single inherited rule, so a test can
+      // tell an inherited rule from an own one.
+      const pool = holder === 'fw_template_policy'
+        ? (type === 'fw_ipv4_access_rule' ? TEMPLATE_RULES : [])
+        : (RULES[type] || []);
+      return send(200, {
+        result: pool.map((r) => ({
+          href: `${base}/${version}/elements/${holder}/${holderId}/${type}/${r.id}`,
+          name: r.body.name || `Rule @${r.body.tag}`,
+          type,
+        })),
+        ...(extraListFields || {}),
+      });
+    }
+
+    // One rule body:
+    //   /<ver>/elements/fw_policy/56/fw_ipv4_access_rule/501
+    const ruleMatch = /^\/[\d.]+\/elements\/(fw_policy|fw_template_policy)\/(\d+)\/(fw_\w+_rule)\/(\d+)$/.exec(path);
+    if (ruleMatch) {
+      const [, holder, holderId, type, ruleId] = ruleMatch;
+      const pool = holder === 'fw_template_policy'
+        ? (type === 'fw_ipv4_access_rule' ? TEMPLATE_RULES : [])
+        : (RULES[type] || []);
+      const found = pool.find((r) => String(r.id) === ruleId);
+      if (!found) return send(404, { message: 'rule not found' });
+      return send(200, {
+        ...found.body,
+        // ⛔ parent_policy is how an inherited rule is told from an own one when
+        // the server includes both in one listing.
+        parent_policy: `${base}/${version}/elements/${holder}/${holderId}`,
+        link: [{ href: `${base}/${version}/elements/${holder}/${holderId}/${type}/${ruleId}`, rel: 'self', type }],
+      });
+    }
+
+    // The policy element itself, carrying its rule-family links.
+    const policyMatch = /^\/[\d.]+\/elements\/(fw_policy|fw_template_policy)\/(\d+)$/.exec(path);
+    if (policyMatch) {
+      const [, holder, holderId] = policyMatch;
+      const self = `${base}/${version}/elements/${holder}/${holderId}`;
+      const links = [{ href: self, rel: 'self', type: holder }];
+      for (const r of ruleRels) {
+        if (absentRuleRels.includes(r)) continue;
+        links.push({ href: `${self}/${r}`, rel: r, type: ruleTypeFor(r) });
+      }
+      const body = { name: holder === 'fw_template_policy' ? 'MOCK-TEMPLATE' : 'MOCK-POLICY', key: Number(holderId), link: links };
+      if (holder === 'fw_policy' && withTemplate) {
+        body.template = `${base}/${version}/elements/fw_template_policy/900`;
+      }
+      return send(200, body);
+    }
+
     // A specific element.
     if (rel && id) {
       const pool = ENGINES[rel] || [];
       const found = pool.find((e) => String(e.id) === id);
-      if (!found) return send(404, { message: 'element not found' });
-      return send(200, {
-        ...found.element,
-        link: [{ href: `${base}/${version}/elements/${rel}/${id}`, rel: 'self', type: rel }],
-      });
+      if (found) {
+        return send(200, {
+          ...found.element,
+          link: [{ href: `${base}/${version}/elements/${rel}/${id}`, rel: 'self', type: rel }],
+        });
+      }
+      const objPool = rel === 'network_elements' ? NETWORK_ELEMENTS
+        : rel === 'service_elements' ? SERVICE_ELEMENTS : [];
+      const obj = objPool.find((o) => String(o.id) === id);
+      if (obj) return send(200, obj.body);
+      return send(404, { message: 'element not found' });
     }
 
     // A listing.
     const listFor = (name) => {
+      if (name === 'network_elements') {
+        return NETWORK_ELEMENTS.map((o) => ({ href: `${base}/${version}/elements/network_elements/${o.id}`, name: o.name, type: o.type }));
+      }
+      if (name === 'service_elements') {
+        return SERVICE_ELEMENTS.map((o) => ({ href: `${base}/${version}/elements/service_elements/${o.id}`, name: o.name, type: o.type }));
+      }
       if (ENGINES[name]) {
         return ENGINES[name].map((e) => ({
           href: `${base}/${version}/elements/${name}/${e.id}`,
