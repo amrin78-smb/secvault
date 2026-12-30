@@ -322,7 +322,25 @@ const STATIC_ROUTES = [
   { path: '/reports', markers: ['Point-in-time PDFs you can hand to an auditor'] },
   { path: '/devices', markers: ['Firewalls sending syslog from an address that is not in the inventory', 'Add firewall'] },
   { path: '/devices/discovered', markers: ['Discovered Senders'] },
-  { path: '/devices/new', markers: ['Add firewall'] },
+  // ⛔ THE MARKER IS THE SMC DOMAIN FIELD, AND IT IS DELIBERATELY THE ONLY ONE.
+  // Markers are ANY-match (`route.markers.find`), so a second, laxer marker does
+  // not strengthen this entry — it REPLACES it, because the laxer one satisfies
+  // the check first. This used to be 'Add firewall', which is also /devices's
+  // marker and renders from the page shell, so it proved the route resolved and
+  // nothing about the form inside it.
+  //
+  // `Administrative Domain` (v2.245.0) is the Forcepoint SMC domain input. It is
+  // a good marker precisely because it is CONDITIONAL: it renders only for an
+  // SMC-connected vendor that will actually be dialled, and the form opens on
+  // `forcepoint` by default — so this one string asserts that the route
+  // resolved, that DeviceForm mounted, and that its vendor-conditional branch
+  // ran. A client component is exactly what `npm test` cannot see.
+  //
+  // ⛔ If the form's default vendor is ever changed to a non-SMC one, this marker
+  // must change in the SAME commit. That is not fragility — it is the sweep
+  // correctly reporting that the Add Device form no longer opens on an SMC
+  // vendor, which is a decision somebody should have to make on purpose.
+  { path: '/devices/new', markers: ['Administrative Domain'] },
   // ⛔ TWO MARKERS, AND THE SECOND IS THE ONE THAT PROVES THE TAB RENDERED.
   // The subtitle is the PageHeader's, so it is satisfied as soon as page.js
   // returns — it says nothing about the query tab mounted beneath it, which is
