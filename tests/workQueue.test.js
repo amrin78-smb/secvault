@@ -620,8 +620,14 @@ describe('the licence source', () => {
 });
 
 describe('the rule-cleanup source', () => {
+  // ⛔ A ROW DEFAULTS TO A **COMPLETE** RULESET (v2.247.0). The gather now projects
+  // devices.last_rules_partial, and the item is graded `unmeasured` when the
+  // ruleset is stale OR incomplete. Left undefined this reads as NULL —
+  // completeness never measured — which correctly demotes every fixture,
+  // including the ones whose whole point is the MEASURED path.
   const cleanupRow = (over) => ({
-    device_id: 'd1', device_name: 'TSR-TL', n: 2, unused: 0, shadow: 2, redundant: 0, ...over,
+    device_id: 'd1', device_name: 'TSR-TL', n: 2, unused: 0, shadow: 2, redundant: 0,
+    rules_partial: false, rules_partial_reason: null, ...over,
   });
 
   it('⛔ does NOT claim measured-zero backing for a device with no unused rules', async () => {

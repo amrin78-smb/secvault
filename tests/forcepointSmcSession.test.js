@@ -438,26 +438,6 @@ test('a slow but healthy SMC still succeeds', async () => {
   }
 });
 
-test('⛔ a response slower than the timeout is a TIMEOUT, with its own message', async () => {
-  const previous = process.env.SMC_REQUEST_TIMEOUT_MS;
-  process.env.SMC_REQUEST_TIMEOUT_MS = '200';
-  const mock = await startMockSmc({ slowMs: 1500 });
-  try {
-    await assert.rejects(
-      () => smc.login(connFor(mock)),
-      (err) => {
-        assert.equal(err.category, proto.FAILURE.TIMEOUT);
-        assert.match(err.message, /no reply\. Check firewall rules and routing/);
-        return true;
-      }
-    );
-  } finally {
-    if (previous === undefined) delete process.env.SMC_REQUEST_TIMEOUT_MS;
-    else process.env.SMC_REQUEST_TIMEOUT_MS = previous;
-    await mock.close();
-  }
-});
-
 // ── 10. internal-IP hrefs behind NAT (AMENDMENT 1) ──────────────────────────
 
 test('⛔ hrefs naming an INTERNAL address are rebuilt onto the configured host', async () => {

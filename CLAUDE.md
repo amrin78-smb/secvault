@@ -546,6 +546,44 @@ query, a renderer, or an engine; sort with `NULLS LAST`.
 
 ### Adapter contract
 
+⛔ **"WAS THIS RULESET COLLECTED COMPLETELY" HAS EXACTLY ONE DEFINITION, AND IT LIVES IN
+`lib/engines/ruleCollectionCompleteness.js` (v2.247.0).** A FAILED rules pull was already safe —
+`getRules()` throws, the transaction never opens, and `last_rules_collected_at` is not stamped. A
+PARTIAL pull was not: it succeeds, overwrites the good ruleset with a short one, stamps the
+timestamp, and every absence-based answer computed from it is then wrong in the dangerous direction.
+⛔ **THE SHARPEST CONSUMER IS RULE-CHANGE VERIFICATION, WHICH DECIDES A RULE WAS REMOVED BY ITS
+ABSENCE.** `verifyRequestsForDevice`'s own comment says it exists so that *"a device whose rule
+collection has been failing for a week would [not] report every requested rule as removed — turning
+a collection outage into a fabricated success"*. The guard it implements covers a FAILED pull; it
+did not cover a SHORT one, and a short one stamps the very timestamp that guard reads.
+⛔ **`getRules()` MAY RETURN `NormalizedRule[]` OR `{rules, partial, partialReasons, skipped}`, AND A
+BARE ARRAY MEANS COMPLETE.** That is a decision with a reason, not an assumption: five adapters still
+return an array and for them it genuinely IS the complete answer, since each collects the whole
+rulebase or THROWS. Reading an array as "not measured" would look safer and would leave every
+Sangfor, Cisco ASA, Check Point and Palo Alto ruleset permanently unconcluded. ⛔ **The cost is
+named: an adapter that CAN return a short ruleset and does not say so is indistinguishable from one
+that cannot.** A new adapter with a degrade path MUST return the declaring form.
+⛔ **`devices.last_rules_partial` IS TRI-STATE AND ONLY AN EXPLICIT `false` PERMITS AN ABSENCE-BASED
+CONCLUSION.** NULL means completeness was never measured — never collected, or a pull predating the
+column — and not-measured is not permission to conclude. It is written in the SAME statement as
+`last_rules_collected_at` so a fresh stamp can never sit beside a stale verdict.
+⛔ **THREE CONSUMERS READ IT**: rule-change verification (a removal becomes `unverifiable`, while
+`still_present` survives — finding the rule proves it is there whatever else was missed);
+`configAuditor`'s three rule-reading predicate types (`na`, NOT `warning` — an incomplete collection
+is SecVault's limitation, so it leaves the denominator rather than scoring against the customer, and
+the completeness read FAILS CLOSED); and the work queue's `rule_cleanup` item (`unmeasured`, exactly
+as for a stale ruleset).
+⛔ **TWO ADAPTERS DECLARE TODAY.** Forcepoint, which has real partial paths; and **Fortinet REST,
+whose VDOM-enumeration failure was a SILENT partial** — `_discoverVdoms()` returning `null` degrades
+to the single implicit VDOM, so a multi-VDOM FortiGate whose enumeration failed stored only its
+default VDOM's rules AS THE COMPLETE RULESET. CLAUDE.md records that degrade as "investigated, found
+NOT a bug" and **that reasoning stands** — REST has no independent multi-VDOM signal, and hard-failing
+a box that has always worked is the worse trade. What changed is only that it is no longer silent.
+⛔ `vdoms.length <= 1` is NOT the same case and is NOT labelled: an enumeration that SUCCEEDED and
+returned one VDOM is a measurement, and marking it partial would flag every single-VDOM FortiGate on
+the fleet.
+
+
 ⛔ **"DID THIS COLLECTION PRODUCE ANYTHING" HAS EXACTLY ONE DEFINITION, AND IT LIVES IN
 `lib/engines/collectionOutcome.js` (v2.244.30).** It decides three things that must never disagree:
 whether `devices.last_collected_at` is stamped, whether the `device_connectivity_history` row says

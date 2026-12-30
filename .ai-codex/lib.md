@@ -2815,6 +2815,20 @@ PURE protocol decisions — no network, no pool, node builtins only. Every endpo
 `sessionKeyFor(conn)` -> `string` — `host:port:domain:<sha256 prefix>`. ⛔ Never the API key itself; a registry key reaches logs and error messages.
 `closeAll()`, `activeSessionCount()`, `leaseCountFor(conn)` — shutdown and test support.
 
+## lib/engines/ruleCollectionCompleteness.js
+
+PURE. ONE definition of "was this ruleset collected completely", shared by the write path (`lib/adapters/index.js`) and by every consumer that would otherwise conclude something from a short rulebase.
+`normaliseRulesResult(result)` -> `{rules, partial, partialReasons, skipped, declared}` — accepts the legacy `NormalizedRule[]` AND the declaring form `{rules, partial, partialReasons, skipped}`. ⛔ **A BARE ARRAY MEANS COMPLETE**, and that is a decision with a reason: five adapters still return one and for them the array genuinely IS the complete answer (each collects the whole rulebase or THROWS). Reading it as "not measured" would leave every Sangfor/Cisco ASA/Check Point/Palo Alto ruleset permanently unconcluded. ⛔ An unreadable shape THROWS rather than degrading to `[]`. ⛔ **The REASONS decide, not the boolean** — `partial:false` with reasons is partial, because the safe reading of a self-contradiction is the one that withholds a conclusion.
+`storedCompleteness(normalised)` -> `{partial, reason, skipped}` — what gets written to `devices`. Reason capped at 500 chars.
+`allowsAbsenceClaim(partial)` -> `boolean` — ⛔ ONLY an explicit `false`. `null` (never measured) BLOCKS: not-measured is not permission to conclude.
+`describeCompleteness({partial, reason, skipped})` -> `string|null` — the operator sentence; distinguishes partial from never-collected, and says nothing at all when complete.
+`COMPLETENESS_CLAIM` — "Complete is never inferred from the absence of an error." `PARTIAL_STATE` — the tri-state.
+
+⛔ **THE THREE CONSUMERS THAT READ IT**, and what each would otherwise get wrong:
+· `ruleChangeRequests.verifyRequestsForDevice` — decides a rule was REMOVED by its ABSENCE. A partial pull makes a removal `unverifiable` (self-clearing); `still_present` survives, because finding the rule proves it is there whatever else was missed.
+· `configAuditor` — `rule_scan`, `rule_property` and `ruleset_property` all return `na` on a partial ruleset. `na` not `warning`: an incomplete collection is SecVault's limitation, so it leaves the denominator rather than scoring against the customer. The completeness read FAILS CLOSED.
+· `workQueueData.gatherRuleCleanup` — grades the item `unmeasured` (→ `verify` band) when the ruleset is stale OR incomplete, and says which.
+
 ## lib/adapters/forcepoint/smcRuleModel.js
 
 PURE. The SMC rule model: which families exist, how a match field is shaped, how a section is told from a rule, and how a ruleset is assembled in evaluation order with its completeness recorded. Every fact is quoted from the 7.4 guide or Forcepoint's own client in the file header.

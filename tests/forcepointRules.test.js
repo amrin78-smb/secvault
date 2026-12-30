@@ -324,7 +324,13 @@ test('⛔ every family is collected in evaluation order, with the section exclud
   const mock = await startMockSmc();
   try {
     const adapter = new ForcepointAdapter({ device: deviceFor(mock), pool: fakePool });
-    const rules = await adapter.getRules();
+    // ⛔ Forcepoint ALWAYS returns the declaring form, complete or not — it is the
+    // one adapter with real partial paths, so a branch that sometimes returned a
+    // bare array would mean two shapes to reason about for no benefit. The bare
+    // array remains the contract for the five adapters that cannot be partial,
+    // and tests/ruleCompleteness.test.js pins that both are accepted.
+    const { rules, partial } = await adapter.getRules();
+    assert.equal(partial, false, 'a clean mock collection is complete');
 
     // 3 IPv4 access (4 minus the section) + 1 IPv6 access + 1 IPv4 NAT.
     assert.equal(rules.length, 5);
@@ -346,7 +352,7 @@ test('the list action, the disabled flag and object names all resolve', async ()
   const mock = await startMockSmc();
   try {
     const adapter = new ForcepointAdapter({ device: deviceFor(mock), pool: fakePool });
-    const rules = await adapter.getRules();
+    const { rules } = await adapter.getRules();
     const byId = Object.fromEntries(rules.map((r) => [r.rule_id_vendor, r]));
 
     assert.equal(byId['501.0'].action, 'allow', '{"action":["allow"]} must resolve to allow');
@@ -367,22 +373,26 @@ test('the list action, the disabled flag and object names all resolve', async ()
   }
 });
 
-test('⛔ a 403 on ONE rule family refuses the whole ruleset rather than storing a short one', async () => {
+test('⛔ a 403 on ONE rule family is DECLARED partial, not passed off as complete', async () => {
   // This is the dangerous direction: a ruleset missing its IPv6 rules, stored and
   // then analysed as complete, reports "no IPv6 exposure on this firewall".
+  //
+  // ⛔ In v2.246.0 this THREW, because nothing downstream could carry "incomplete"
+  // and a short ruleset read as whole is worse than none. v2.247.0 stores it and
+  // labels it instead: devices.last_rules_partial carries the verdict and the
+  // three consumers that would conclude from a short rulebase refuse to.
   const mock = await startMockSmc({ forbiddenRels: ['fw_ipv6_access_rules'] });
   try {
     const adapter = new ForcepointAdapter({ device: deviceFor(mock), pool: fakePool });
-    await assert.rejects(
-      () => adapter.getRules(),
-      (err) => {
-        assert.match(err.message, /INCOMPLETE and has not been stored/);
-        assert.match(err.message, /permission_denied/);
-        assert.match(err.message, /fw_ipv6_access_rules/);
-        assert.match(err.message, /previously stored ruleset is left untouched/);
-        return true;
-      }
+    const out = await adapter.getRules();
+
+    assert.ok(Array.isArray(out.rules), 'the rules it DID read are still returned');
+    assert.equal(out.partial, true, 'and the result declares itself incomplete');
+    assert.ok(
+      out.partialReasons.some((r) => r.startsWith('missing:') && r.includes('permission_denied')),
+      `expected a missing:permission_denied reason, got ${JSON.stringify(out.partialReasons)}`
     );
+    assert.ok(out.partialReasons.some((r) => r.includes('fw_ipv6_access_rules')));
   } finally {
     await mock.close();
   }
@@ -395,7 +405,9 @@ test('⛔ a family the policy does not publish is NOT partial — absent is a me
   const mock = await startMockSmc({ absentRuleRels: ['fw_ipv6_access_rules', 'fw_ipv6_nat_rules'] });
   try {
     const adapter = new ForcepointAdapter({ device: deviceFor(mock), pool: fakePool });
-    const rules = await adapter.getRules();
+    const { rules, partial, partialReasons } = await adapter.getRules();
+    assert.equal(partial, false, 'an absent family is not a gap in OUR collection');
+    assert.deepEqual(partialReasons, []);
     assert.equal(rules.length, 4, 'the IPv4 families still collected cleanly');
     assert.ok(!rules.some((r) => r.rule_id_vendor === '601.0'), 'and no IPv6 rule appeared');
   } finally {
@@ -403,38 +415,33 @@ test('⛔ a family the policy does not publish is NOT partial — absent is a me
   }
 });
 
-test('⛔ a policy based on a TEMPLATE collects the inherited rule and then refuses to store', async () => {
+test('⛔ a policy based on a TEMPLATE collects the inherited rule and declares order_unknown', async () => {
   const mock = await startMockSmc({ withTemplate: true });
   try {
     const adapter = new ForcepointAdapter({ device: deviceFor(mock), pool: fakePool });
-    await assert.rejects(
-      () => adapter.getRules(),
-      (err) => {
-        // It read MORE rules, not fewer — the template's rule is in the count.
-        assert.match(err.message, /read 6 rule\(s\)/);
-        assert.match(err.message, /order_unknown:template_insert_point_not_exposed/);
-        assert.match(err.message, /combined evaluation order cannot be established/);
-        assert.match(err.message, /confident wrong answers/);
-        return true;
-      }
+    const out = await adapter.getRules();
+
+    // It read MORE rules, not fewer — the template's rule is in the count.
+    assert.equal(out.rules.length, 6);
+    assert.equal(out.partial, true);
+    assert.ok(out.partialReasons.includes('order_unknown:template_insert_point_not_exposed'));
+    // ⛔ And NOT as `missing`: nothing is absent, only the sequence is uncertain.
+    assert.ok(
+      !out.partialReasons.some((r) => r.startsWith('missing:')),
+      `nothing is missing here, got ${JSON.stringify(out.partialReasons)}`
     );
   } finally {
     await mock.close();
   }
 });
 
-test('⛔ an unknown paging field on a rule listing also refuses the ruleset', async () => {
+test('⛔ an unknown paging field on a rule listing marks the ruleset partial', async () => {
   const mock = await startMockSmc({ extraListFields: { truncated: true } });
   try {
     const adapter = new ForcepointAdapter({ device: deviceFor(mock), pool: fakePool });
-    await assert.rejects(
-      () => adapter.getRules(),
-      (err) => {
-        assert.match(err.message, /INCOMPLETE/);
-        assert.match(err.message, /unknown_paging_field/);
-        return true;
-      }
-    );
+    const out = await adapter.getRules();
+    assert.equal(out.partial, true);
+    assert.ok(out.partialReasons.some((r) => r.includes('unknown_paging_field')));
   } finally {
     await mock.close();
   }

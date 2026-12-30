@@ -393,9 +393,10 @@ test('⛔ getRules collects every rule family rather than throwing a placeholder
   const mock = await startMockSmc();
   try {
     const adapter = new ForcepointAdapter({ device: deviceFor(mock), pool: fakePool });
-    const rules = await adapter.getRules();
+    const { rules, partial } = await adapter.getRules();
 
-    assert.ok(Array.isArray(rules), 'getRules returns NormalizedRule[]');
+    assert.ok(Array.isArray(rules), 'the declaring form carries NormalizedRule[] under `rules`');
+    assert.equal(partial, false, 'and declares the collection complete');
     assert.ok(rules.length > 0);
     for (const rule of rules) {
       assert.ok(Object.prototype.hasOwnProperty.call(rule, 'sequence_number'));

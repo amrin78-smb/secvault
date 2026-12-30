@@ -48,7 +48,7 @@ const STAMPED_AT = new Date('2026-09-02T10:00:00Z'); // strictly after SUBMITTED
 const isStampWrite = (sql) =>
   /UPDATE\s+devices/i.test(sql) && /SET[\s\S]*last_rules_collected_at\s*=\s*now\(\)/i.test(sql);
 const isVerifierDeviceRead = (sql) =>
-  /SELECT\s+last_rules_collected_at\s+FROM\s+devices/i.test(sql);
+  /SELECT\s+last_rules_collected_at[\s\S]*FROM\s+devices/i.test(sql);
 const isVerifierItemRead = (sql) => /FROM\s+rule_change_request_items/i.test(sql);
 const isItemOutcomeWrite = (sql) => /UPDATE\s+rule_change_request_items/i.test(sql);
 const isLiveRulesRead = (sql) =>
@@ -63,7 +63,11 @@ const isLiveRulesRead = (sql) =>
 function stubPool(opts = {}) {
   const calls = [];
   // Simulates the real column: null until collectAndStore stamps it.
-  const device = { last_rules_collected_at: null };
+  // ⛔ `last_rules_partial` IS PART OF THE STAMP (v2.247.0) and is written in the
+  // SAME statement as the timestamp. The verifier reads both: a fresh stamp over
+  // a SHORT ruleset must not let an absent rule read as removed. `false` here is
+  // a COMPLETE pull — the case this suite's happy path is about.
+  const device = { last_rules_collected_at: null, last_rules_partial: null, last_rules_partial_reason: null };
 
   async function query(sql, params) {
     const text = String(sql);
@@ -71,10 +75,18 @@ function stubPool(opts = {}) {
 
     if (isStampWrite(text)) {
       device.last_rules_collected_at = STAMPED_AT;
+      device.last_rules_partial = false;
       return { rows: [], rowCount: 1 };
     }
     if (isVerifierDeviceRead(text)) {
-      return { rows: [{ last_rules_collected_at: device.last_rules_collected_at }], rowCount: 1 };
+      return {
+        rows: [{
+          last_rules_collected_at: device.last_rules_collected_at,
+          last_rules_partial: device.last_rules_partial,
+          last_rules_partial_reason: device.last_rules_partial_reason,
+        }],
+        rowCount: 1,
+      };
     }
     if (isVerifierItemRead(text)) {
       if (opts.failItemRead) throw new Error('relation "rule_change_request_items" does not exist');
@@ -209,6 +221,28 @@ describe('collectAndStore: devices.last_rules_collected_at', () => {
       'the stamp must precede the read, or verification judges this pull by the previous pull'
     );
     assert.equal(pool.device.last_rules_collected_at, STAMPED_AT);
+  });
+
+  it('⛔ the completeness verdict is written in the SAME statement as the stamp', async () => {
+    // ⛔ THEY MUST NOT BE ABLE TO DIVERGE (v2.247.0). The timestamp is what
+    // verifyRequestsForDevice() reads to decide whether "the rule is absent"
+    // means anything; if completeness were a second statement there would be a
+    // window in which a fresh stamp sat beside a stale verdict, and the absence
+    // test would run against a ruleset whose shortness nobody had recorded yet.
+    patchAdapter({ rules: ONE_RULE });
+    const pool = stubPool();
+
+    await collectAndStore(DEVICE, pool);
+
+    const stamp = pool.calls.find((c) => isStampWrite(c.sql));
+    assert.ok(stamp, 'the stamp statement ran');
+    assert.match(stamp.sql, /last_rules_partial\s*=/, 'it writes the completeness verdict');
+    assert.match(stamp.sql, /last_rules_partial_reason\s*=/);
+    assert.match(stamp.sql, /last_rules_skipped_count\s*=/);
+    // A bare array from the adapter means COMPLETE, so a measured false is stored
+    // — never NULL, which would mean "never measured" and would withhold every
+    // later removal verdict.
+    assert.equal(stamp.params[1], false, 'a complete pull stores a measured false');
   });
 
   it('stamps only after the ruleset transaction COMMITted', async () => {

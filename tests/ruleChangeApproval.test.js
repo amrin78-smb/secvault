@@ -909,8 +909,13 @@ const SUBMITTED_AT = '2026-09-01T10:00:00Z';
 
 function verifyPool({ lastRulesAt, items, liveRules }) {
   return makePool((sql) => {
-    if (/last_rules_collected_at\s+FROM\s+devices/i.test(sql)) {
-      return { rows: [{ last_rules_collected_at: lastRulesAt }] };
+    if (/last_rules_collected_at[\s\S]*FROM\s+devices/i.test(sql)) {
+      // ⛔ `last_rules_partial: false` means the pull was COMPLETE (v2.247.0).
+      // Omitted, it reads as NULL — completeness never measured — and the
+      // verifier correctly refuses to call an absent rule "removed". That is the
+      // guard working, not a fixture detail: these cases are about a healthy
+      // collection, so they have to say the collection was healthy.
+      return { rows: [{ last_rules_collected_at: lastRulesAt, last_rules_partial: false, last_rules_partial_reason: null }] };
     }
     if (/FROM\s+rule_change_request_items\s+i/i.test(sql)) return { rows: items };
     if (/FROM\s+firewall_rules\s+WHERE/i.test(sql)) {

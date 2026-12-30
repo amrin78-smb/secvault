@@ -281,11 +281,23 @@ describe('status transitions', () => {
 
 const SUBMITTED_AT = '2026-09-01T10:00:00Z';
 
-function verifyPool({ lastRulesAt, items, liveRules, fail }) {
+function verifyPool({ lastRulesAt, items, liveRules, fail, partial }) {
   return makePool((sql) => {
     if (fail && fail(sql)) return new Error('db exploded');
-    if (/last_rules_collected_at\s+FROM\s+devices/i.test(sql)) {
-      return { rows: [{ last_rules_collected_at: lastRulesAt }] };
+    if (/last_rules_collected_at[\s\S]*FROM\s+devices/i.test(sql)) {
+      // ⛔ `last_rules_partial: false` says the pull was COMPLETE (v2.247.0). The
+      // verifier now needs BOTH facts: a pull that succeeded after submission
+      // AND one that collected the whole rulebase, because the absence test
+      // reads a missing rule as proof of removal. Omitted, this reads NULL —
+      // completeness never measured — and every removal correctly degrades to
+      // `unverifiable`. The partial case has its own cases below.
+      return {
+        rows: [{
+          last_rules_collected_at: lastRulesAt,
+          last_rules_partial: partial === undefined ? false : partial,
+          last_rules_partial_reason: partial ? 'missing:test_fixture' : null,
+        }],
+      };
     }
     if (/FROM\s+rule_change_request_items\s+i/i.test(sql)) return { rows: items };
     if (/FROM\s+firewall_rules\s+WHERE/i.test(sql)) {
@@ -419,6 +431,11 @@ describe('verifyRequestsForDevice', () => {
       stillPresent: 0,
       unverifiable: 0,
       notSupported: 0,
+      // ⛔ null, not a sentence: with nothing outstanding there is nothing whose
+      // verification could be blocked, so claiming an incomplete ruleset here
+      // would attach a caveat to an empty set — which is how a caveat becomes
+      // boilerplate and gets discounted where it matters.
+      incompleteRuleset: null,
       error: null,
     });
     assert.equal(sqlOf(pool, /UPDATE rule_change_request/i).length, 0);

@@ -163,6 +163,21 @@ mgmt_ip                TEXT
 mgmt_port              INTEGER                            -- ALTER'd in; NULL = per-adapter default (443 api/22 ssh/8082 smc)
 smc_host               TEXT
 smc_port               INTEGER DEFAULT 8082
+last_rules_partial     BOOLEAN                            -- ALTER'd in (v2.247.0). TRI-STATE: NULL = no ruleset has
+                                                          -- ever been collected so completeness was never measured;
+                                                          -- false = the adapter collected every rule (or threw);
+                                                          -- true = it collected a SHORT ruleset and said so.
+                                                          -- /!\ ONLY AN EXPLICIT false PERMITS AN ABSENCE-BASED
+                                                          -- CONCLUSION. Read by rule-change verification (which
+                                                          -- decides a rule was REMOVED by its absence, so a short
+                                                          -- pull would turn a collection gap into a fabricated
+                                                          -- cleanup success), by configAuditor's three rule-reading
+                                                          -- predicate types, and by the work queue's rule_cleanup
+                                                          -- item. Written in the SAME statement as
+                                                          -- last_rules_collected_at so the two cannot diverge.
+                                                          -- See lib/engines/ruleCollectionCompleteness.js.
+last_rules_partial_reason TEXT                             -- why, capped at 500 chars. NULL when complete.
+last_rules_skipped_count  INTEGER                          -- elements skipped on that pull; 0 when complete.
 smc_domain             TEXT                               -- ALTER'd in (v2.245.0). Forcepoint SMC administrative
                                                           -- domain for this device's API client. NULL means NONE WAS
                                                           -- CONFIGURED, which is NOT "Shared Domain": the adapter sends

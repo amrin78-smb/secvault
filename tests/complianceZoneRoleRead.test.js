@@ -118,9 +118,20 @@ describe('⛔ zone names are TRIMMED on BOTH sides of the comparison', () => {
 // A pool stub that answers every query runComplianceAuditForDevice makes, and
 // lets one of them be made to throw. `connect()` hands back a client whose
 // INSERTs are recorded, because the finding DETAIL is what this file is about.
-function auditPool({ zonesThrow = false } = {}) {
+function auditPool({ zonesThrow = false, rulesPartial = false } = {}) {
   const inserted = [];
   const answer = (sql) => {
+    // The ruleset-completeness read added in v2.247.0. `false` = collected in
+    // full, which is what every case here assumes; omitted it reads as NULL and
+    // the rule checks correctly decline to answer at all.
+    if (/last_rules_partial/i.test(sql)) {
+      return {
+        rows: [{
+          last_rules_partial: rulesPartial,
+          last_rules_partial_reason: rulesPartial ? 'missing:permission_denied:fw_ipv6_access_rules' : null,
+        }],
+      };
+    }
     if (/FROM devices WHERE id/i.test(sql)) return { rows: [{ id: DEVICE_ID, vendor: 'paloalto' }] };
     if (/FROM audit_checks/i.test(sql)) return { rows: [CHECK] };
     if (/COUNT\(\*\)/i.test(sql)) return { rows: [{ count: RULES.length }] };
@@ -178,5 +189,54 @@ describe('⛔ the audit run distinguishes the two states end to end', () => {
     await runComplianceAuditForDevice(DEVICE_ID, pool);
     assert.equal(pool.inserted.length, 1);
     assert.equal(pool.inserted[0].status, 'na');
+  });
+});
+
+// ── a short ruleset may not answer a question about the rulebase (v2.247.0) ──
+
+describe('⛔ an INCOMPLETE ruleset makes the rule-reading checks `na`', () => {
+  it('a partial ruleset yields na, not a verdict computed from rules nobody read', async () => {
+    // ⛔ THE DIRECTION THAT MATTERS. `ruleset_property` asks EXISTENTIAL questions
+    // and `rule_property` UNIVERSAL ones — and a short ruleset answers the
+    // universal kind VACUOUSLY TRUE, which is a compliance PASS computed from
+    // rules nobody read. An existential check on a short ruleset merely fails,
+    // which is pessimistic; a universal one passes, which is a false all-clear on
+    // a document that leaves the building as audit evidence.
+    const pool = auditPool({ rulesPartial: true });
+    await runComplianceAuditForDevice(DEVICE_ID, pool);
+
+    assert.equal(pool.inserted.length, 1);
+    assert.equal(pool.inserted[0].status, 'na');
+    assert.match(pool.inserted[0].detail, /INCOMPLETE/);
+    assert.match(pool.inserted[0].detail, /permission_denied/);
+    // ⛔ `na`, NOT `warning`: CLAUDE.md's own division is that `warning` is a fact
+    // about THIS DEVICE and counts against its score, while `na` is a fact about
+    // SECVAULT and is dropped from the denominator. An incomplete collection is
+    // ours, not the customer's, so it must not be scored against them.
+    assert.notEqual(pool.inserted[0].status, 'warning');
+    assert.notEqual(pool.inserted[0].status, 'pass');
+  });
+
+  it('and a COMPLETE ruleset still evaluates the check for real', async () => {
+    // The other end of the guard — if everything went `na` the checks would stop
+    // measuring anything at all.
+    const pool = auditPool({ rulesPartial: false });
+    await runComplianceAuditForDevice(DEVICE_ID, pool);
+    assert.equal(pool.inserted.length, 1);
+    assert.notEqual(pool.inserted[0].status, 'na');
+  });
+
+  it('⛔ an UNREADABLE completeness verdict fails closed to na', async () => {
+    // If we cannot read whether the ruleset was complete, we do not get to assume
+    // it was — that assumption is what produces the vacuous pass.
+    const pool = auditPool({ rulesPartial: false });
+    const realQuery = pool.query;
+    pool.query = async (sql) => {
+      if (/last_rules_partial/i.test(String(sql))) throw new Error('connection terminated');
+      return realQuery(sql);
+    };
+    await runComplianceAuditForDevice(DEVICE_ID, pool);
+    assert.equal(pool.inserted[0].status, 'na');
+    assert.match(pool.inserted[0].detail, /completeness could not be read/);
   });
 });

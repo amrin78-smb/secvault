@@ -373,6 +373,19 @@ CREATE TABLE IF NOT EXISTS devices (
   mgmt_ip TEXT,
   smc_host TEXT,
   smc_port INTEGER DEFAULT 8082,
+  -- Rule-collection completeness (added 2026-12-30, v2.247.0). TRI-STATE:
+  -- NULL = no ruleset has ever been collected, so completeness was never
+  -- measured; false = the adapter collected every rule (or threw); true = the
+  -- adapter collected a SHORT ruleset and said so.
+  --
+  -- /!\ A PARTIAL RULESET MUST NOT SUPPORT AN ABSENCE-BASED CONCLUSION. The
+  -- sharpest consumer is rule-change verification, which decides a rule was
+  -- REMOVED by its absence from the re-collected ruleset -- so a short pull that
+  -- still stamps last_rules_collected_at turns a collection gap into a
+  -- fabricated cleanup success. See lib/engines/ruleCollectionCompleteness.js.
+  last_rules_partial BOOLEAN,
+  last_rules_partial_reason TEXT,
+  last_rules_skipped_count INTEGER,
   -- Forcepoint SMC administrative domain for this device's API client (added
   -- 2026-12-30). NULL means none was configured, which is NOT the same as
   -- "Shared Domain": the adapter falls back to that literal at login (matching
@@ -3636,3 +3649,16 @@ CREATE INDEX IF NOT EXISTS idx_indicator_hits_device
 -- devices.last_cve_assessed_at needed no entry of its own either. Checked, not
 -- assumed.
 ALTER TABLE devices ADD COLUMN IF NOT EXISTS smc_domain TEXT;
+
+-- ---------------------------------------------------------------------------
+-- Rule-collection completeness (2026-12-30, v2.247.0)
+--
+-- /!\ COMPANION ALTERS, same reason as smc_domain above: `CREATE TABLE IF NOT
+-- EXISTS` guards table creation only, so the declarations added to the `devices`
+-- body reach FRESH INSTALLS ONLY. Every deployed server keeps the old shape and
+-- the first query selecting these columns crashes.
+--
+-- No grant entry needed: `devices` is granted at TABLE level.
+ALTER TABLE devices ADD COLUMN IF NOT EXISTS last_rules_partial BOOLEAN;
+ALTER TABLE devices ADD COLUMN IF NOT EXISTS last_rules_partial_reason TEXT;
+ALTER TABLE devices ADD COLUMN IF NOT EXISTS last_rules_skipped_count INTEGER;
